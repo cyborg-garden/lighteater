@@ -42,6 +42,9 @@ SLICE_EMA = 0.1
 # one slice in a frame: the unit's rule for consumers, kept by age_of().
 SLICE_SLEW = 0.5
 
+# The most averaging taps per axis the write takes (write.frag has four).
+WRITE_TAPS_MAX = 4
+
 
 def layout(tier="full"):
     """The tier's row of HISTORY plus what follows from it: `slices`,
@@ -61,6 +64,19 @@ def tile_rect(index, tier="full"):
     lay = layout(tier)
     col, row = index % lay["cols"], index // lay["cols"]
     return (col * lay["tile_w"], row * lay["tile_h"], lay["tile_w"], lay["tile_h"])
+
+
+def write_taps(src, tile):
+    """(taps, step) on one axis for a write of a source `src` texels long
+    into a tile `tile` texels long: how many taps write.frag averages and
+    the uv between neighbouring ones. Each tap is bilinear, so it covers two
+    source texels: one tap per two source texels under a tile texel, at
+    least two and at most WRITE_TAPS_MAX, spread evenly over the tile texel.
+    A source no larger than the tile takes its one tap at the centre."""
+    if src <= tile:
+        return 1, 0.0
+    taps = min(max(-(-src // (2 * tile)), 2), WRITE_TAPS_MAX)
+    return taps, 1.0 / (taps * tile)
 
 
 def tile_for_age(head, age, slices):

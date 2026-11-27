@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import os
 
-from .history import HistoryRing, layout, tile_rect
+from .history import HistoryRing, layout, tile_rect, write_taps
 
 SHADERS_ROOT = os.path.join(os.path.dirname(__file__), "shaders")
 HISTORY_DIR = os.path.join(SHADERS_ROOT, "history")
@@ -131,8 +131,9 @@ class HistoryGL:
                 self.ctx.disable(gl.BLEND)
                 src.use(0)
                 self.prog["u_src"].value = 0
-                self.prog["u_tap"].value = (0.25 / tw if src.width > tw else 0.0,
-                                            0.25 / th if src.height > th else 0.0)
+                (nx, dx), (ny, dy) = write_taps(src.width, tw), write_taps(src.height, th)
+                self.prog["u_taps"].value = (float(nx), float(ny))
+                self.prog["u_tapStep"].value = (dx, dy)
                 self.fbo.use()
                 for i in (range(self.slices) if ring.writes == 0 else (ring.head,)):
                     self.fbo.viewport = tile_rect(i, self.tier)

@@ -166,8 +166,8 @@ two slices around it. `uv` is the uv the pushed texture was sampled with.
   The next frame fills every slice, so no age shows the old input.
 - **GL state.** A write turns blending off and leaves the atlas's framebuffer
   bound. Bind the mode's target and re-enable blending after `push()`.
-- **Cost.** One write is 0.11 ms of GPU time (timer query, 1280x720 into a
-  480x270 tile, M4 Max), and it runs every second frame.
+- **Cost.** One write is 0.08 to 0.14 ms of GPU time (timer query, 1280x720
+  into a 480x270 tile, M4 Max), and it runs every second frame.
 - **Changing the layout.** Edit `HISTORY` in `dtouch/history.py`, then run
   `python -m dtouch.history_looks`. `dtouch/shaders/history/README.md` is the
   contract the browser page vendors: uniform names, tile numbering, the tiers.

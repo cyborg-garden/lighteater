@@ -831,12 +831,13 @@ def test_a_source_larger_on_one_axis_is_averaged_on_that_axis_alone(ctx, size):
 
 
 @pytest.mark.parametrize("axis", [0, 1])
-@pytest.mark.parametrize("ratio", [2, 4])
-def test_a_source_two_or_four_times_the_tile_is_a_true_average(ctx, ratio, axis):
+@pytest.mark.parametrize("ratio", [2, 4, 6, 8])
+def test_a_source_up_to_eight_times_the_tile_is_a_true_average(ctx, ratio, axis):
     """One white line every `ratio` source texels, so every stored texel
     covers exactly one and the true mean is 255 / ratio wherever the line
     falls inside it. A tap pattern that skips source texels stores 0 for
-    some offsets and too much for others."""
+    some offsets and too much for others. 6x is a 1920 x 1080 source into
+    the low tier; 8x is 3840 x 2160 into the full one."""
     from dtouch.history_gl import HistoryGL
     hist = HistoryGL(ctx, "low")
     w, h = hist.tile
@@ -849,6 +850,78 @@ def test_a_source_two_or_four_times_the_tile_is_a_true_average(ctx, ratio, axis)
         got = _tile(hist, 0)[..., :3].astype(float)
         assert np.abs(got - 255.0 / ratio).max() <= 1.0, (offset, got.min(), got.max())
     hist.release()
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_a_ratio_between_the_even_ones_still_reads_every_source_texel(ctx, axis):
+    """Five times the tile: the taps do not sit where a plain mean needs them,
+    so the weights are uneven, but a line at any offset still shows."""
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    w, h = hist.tile
+    size = (w * 5, h) if axis == 0 else (w, h * 5)
+    for offset in range(5):
+        hist.reset()
+        src = _tex(ctx, _lines(size, 5, offset, axis))
+        hist.push(src)
+        src.release()
+        got = _tile(hist, 0)[..., :3].astype(float)
+        assert got.min() >= 0.5 * 51.0 and got.max() <= 1.7 * 51.0, (offset, got.min(), got.max())
+    hist.release()
+
+
+def test_past_eight_times_the_tile_fine_detail_aliases(ctx):
+    """The limit the README states: four taps per axis are the most, so at
+    twelve times the tile a one-texel line falls between them at some
+    offsets and is stored as black."""
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    w, h = hist.tile
+    lows = []
+    for offset in range(12):
+        hist.reset()
+        src = _tex(ctx, _lines((w * 12, h), 12, offset, 0))
+        hist.push(src)
+        src.release()
+        lows.append(int(_tile(hist, 0)[..., 0].min()))
+    assert min(lows) == 0 and max(lows) > 0, lows
+    hist.release()
+
+
+def test_the_write_reads_a_mipmapped_source_at_full_size(ctx):
+    """A consumer's texture may carry a mip chain and a mipmap filter. The
+    taps are placed for the full-size level, so that is the one read: here
+    it is red and every smaller level is green."""
+    import moderngl
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    w, h = hist.tile[0] * 4, hist.tile[1] * 4
+    src = _flat(ctx, (255, 0, 0, 255), (w, h))
+    src.build_mipmaps()
+    level = 1
+    while max(w >> level, h >> level) >= 1:
+        lw, lh = max(w >> level, 1), max(h >> level, 1)
+        src.write(bytes([0, 255, 0, 255]) * (lw * lh), level=level)
+        level += 1
+    src.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+    hist.push(src)
+    assert (_tile(hist, 0) == np.array([255, 0, 0, 255], np.uint8)).all()
+    hist.release()
+
+
+def test_write_taps_is_the_table_the_readme_gives():
+    """(taps, uv step) per axis: one tap for a source no larger than the
+    tile, else ceil(src / (2 x tile)) held to 2..4, spread evenly over one
+    tile texel."""
+    from dtouch.history import WRITE_TAPS_MAX, write_taps
+    assert WRITE_TAPS_MAX == 4
+    assert write_taps(320, 320) == (1, 0.0)
+    assert write_taps(64, 320) == (1, 0.0)
+    for src, n in ((321, 2), (640, 2), (1280, 2), (1281, 3), (1600, 3), (1920, 3),
+                   (1921, 4), (2560, 4), (3840, 4), (10 ** 6, 4)):
+        assert write_taps(src, 320) == (n, 1.0 / (n * 320)), src
+    assert write_taps(1280, 480) == (2, 0.5 / 480)
+    assert write_taps(3840, 480) == (4, 0.25 / 480)
 
 
 def test_a_write_replaces_the_tile_even_with_blending_left_on(ctx):
@@ -1047,9 +1120,9 @@ def test_an_unknown_tier_is_refused(ctx):
 
 # One push that writes (the blit into one tile, then glFinish), best of 100,
 # as a multiple of the suite's reference pass (tests/conftest.py). Measured
-# on an M4 Max over six runs at load average 9 to 12 on 14 cores: 0.42x to
-# 0.56x (0.15 to 0.20 ms against a 0.33 to 0.36 ms reference; the GL timer
-# query put the blit itself at 0.09 to 0.12 ms). The budget is PERF_MARGIN x
+# on an M4 Max over six runs at load average 8 to 10 on 14 cores: 0.43x to
+# 0.59x (0.15 to 0.20 ms against a 0.31 to 0.37 ms reference; the GL timer
+# query put the blit itself at 0.08 to 0.14 ms). The budget is PERF_MARGIN x
 # this.
 PUSH_RATIO = 0.55
 

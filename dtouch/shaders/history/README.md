@@ -44,9 +44,21 @@ bound, then sets `head = (head + 1) mod slices`. The very first write goes
 into every tile, so no age ever reads a tile nobody wrote.
 
 `write.frag` uniforms: `u_src` (the frame; sampled with `v_uv`, so the tile
-keeps the source's orientation) and `u_tap` (vec2, uv offset of the four
-averaging taps: `0.25 / tile` on an axis where the source is larger than the
-tile, `0` where it is not, which stores a tile-sized source byte for byte).
+keeps the source's orientation), `u_taps` (vec2: the bilinear taps averaged
+on each axis, whole numbers 1 to 4) and `u_tapStep` (vec2: the uv between
+neighbouring taps). The host sets both per axis, from `src`, the source's
+length in texels, and `tile`, the tile's:
+
+- `src <= tile`: `taps = 1`, `step = 0`. A tile-sized source is stored byte
+  for byte.
+- otherwise: `taps = min(max(ceil(src / (2 x tile)), 2), 4)` and
+  `step = 1 / (taps x tile)`.
+
+Each stored texel is then the plain mean of the source texels under it when
+the source is 2, 4, 6 or 8 times the tile. At a ratio between those the
+weights are uneven. Past 8 times the tile, four taps no longer reach every
+source texel and fine detail aliases. `dtouch.history.write_taps` is the
+desktop's copy of this rule.
 
 ## Reading
 
