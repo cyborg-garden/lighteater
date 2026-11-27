@@ -275,3 +275,95 @@ def test_a_server_that_cannot_write_its_session_file_does_not_stay_up(
         with pytest.raises(OSError):
             other.start()
         assert other.port is None and other.session_file is None
+
+
+# ------------------------------------------- the session file and its folder
+
+posix = pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+
+
+@posix
+def test_writing_over_a_file_that_is_already_there_keeps_the_token_private(
+        tmp_path):
+    rt = str(tmp_path / "rt")
+    d = session_mod.sessions_dir(rt)
+    os.makedirs(d)
+    path = os.path.join(d, "%d.json" % os.getpid())
+    with open(path, "w") as f:
+        f.write("{}")
+    os.chmod(path, 0o644)
+    assert session_mod.write(1234, "t" * 40, runtime_dir=rt) == path
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert json.load(open(path))["token"] == "t" * 40
+
+
+@posix
+def test_the_token_is_never_written_through_a_link(tmp_path):
+    rt = str(tmp_path / "rt")
+    d = session_mod.sessions_dir(rt)
+    os.makedirs(d)
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("untouched")
+    path = os.path.join(d, "%d.json" % os.getpid())
+    os.symlink(str(target), path)
+    session_mod.write(1234, "t" * 40, runtime_dir=rt)
+    assert target.read_text() == "untouched"
+    assert not os.path.islink(path)
+    assert stat.S_IMODE(os.lstat(path).st_mode) == 0o600
+    assert json.load(open(path))["token"] == "t" * 40
+
+
+@posix
+def test_a_runtime_folder_that_is_a_link_is_refused(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    os.symlink(str(real), str(tmp_path / "rt"))
+    with pytest.raises(OSError):
+        session_mod.write(1234, "t" * 40, runtime_dir=str(tmp_path / "rt"))
+    assert list(real.iterdir()) == []
+
+
+@posix
+def test_a_runtime_folder_someone_else_owns_is_refused(tmp_path, monkeypatch):
+    rt = tmp_path / "rt"
+    rt.mkdir()
+    real_uid = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: real_uid + 1)
+    with pytest.raises(OSError):
+        session_mod.write(1234, "t" * 40, runtime_dir=str(rt))
+    assert list(rt.iterdir()) == []
+    assert session_mod.list_sessions(str(rt)) == []
+
+
+@posix
+def test_a_folder_that_cannot_be_made_private_is_an_error(tmp_path,
+                                                         monkeypatch):
+    from dtouch import paths
+
+    def no_chmod(*a, **k):
+        raise PermissionError("not yours")
+    monkeypatch.setattr(os, "chmod", no_chmod)
+    with pytest.raises(OSError):
+        paths.ensure_dir(str(tmp_path / "x"), private=True)
+
+
+@posix
+def test_sessions_planted_in_a_folder_others_can_write_are_not_trusted(
+        tmp_path):
+    """The client side of the same door: a session file names a port that
+    commands and the token are sent to."""
+    rt = str(tmp_path / "rt")
+    session_mod.write(1111, "a" * 40, runtime_dir=rt, pid=os.getpid())
+    d = session_mod.sessions_dir(rt)
+    assert [s["port"] for s in session_mod.list_sessions(rt)] == [1111]
+    os.chmod(d, 0o777)
+    assert session_mod.list_sessions(rt) == []
+    s, problem = session_mod.find(runtime_dir=rt)
+    assert s is None and "not private" in problem
+    os.chmod(d, 0o700)
+    # a link in the folder is not a session, wherever it points
+    elsewhere = tmp_path / "planted.json"
+    elsewhere.write_text(json.dumps({"pid": os.getppid(), "port": 2222,
+                                     "token": "b" * 40}))
+    os.symlink(str(elsewhere), os.path.join(d, "%d.json" % os.getppid()))
+    assert [s["port"] for s in session_mod.list_sessions(rt)] == [1111]

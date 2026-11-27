@@ -466,6 +466,9 @@ def _value(text):
 
 
 def cmd_sessions(args):
+    problem = _session.folder_problem()
+    if problem is not None:
+        raise ClientError(problem)
     live = _session.list_sessions()
     rows = []
     for s in live:

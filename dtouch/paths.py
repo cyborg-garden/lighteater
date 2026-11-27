@@ -26,8 +26,10 @@ looks.
 """
 from __future__ import annotations
 
+import errno
 import os
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -94,14 +96,45 @@ def runtime_dir(environ=None, platform=None):
     return os.path.join(tempfile.gettempdir(), name)
 
 
+def private_dir_problem(path):
+    """Why `path` cannot be trusted as this user's private folder, or None.
+
+    Private means: a real directory (not a link to one), owned by this
+    user, that nobody else can read, write or enter. On a system with no
+    POSIX ownership the per-user temp folder is the boundary and there is
+    nothing to check."""
+    if os.name != "posix":
+        return None
+    try:
+        st = os.lstat(path)
+    except OSError as e:
+        return "%s: %s" % (path, e.strerror or e)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        return "%s is not a real folder" % path
+    if st.st_uid != os.getuid():
+        return "%s belongs to another user" % path
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        return "%s is open to other users" % path
+    return None
+
+
 def ensure_dir(path, private=False):
-    """Create `path` (and parents). `private` keeps it to this user."""
+    """Create `path` (and parents). `private` keeps it to this user, and
+    raises OSError when that cannot be had: a folder that already exists is
+    only used if it is a real directory this user owns, and it is closed to
+    everyone else before anything is written into it. A token is never put
+    in a folder somebody else made."""
     os.makedirs(path, exist_ok=True)
     if private and os.name == "posix":
-        try:
-            os.chmod(path, 0o700)
-        except OSError:
-            pass
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise OSError(errno.ENOTDIR, "not a real folder", path)
+        if st.st_uid != os.getuid():
+            raise PermissionError(errno.EPERM, "belongs to another user", path)
+        os.chmod(path, 0o700)
+        problem = private_dir_problem(path)
+        if problem is not None:
+            raise PermissionError(errno.EPERM, problem, path)
     return path
 
 
