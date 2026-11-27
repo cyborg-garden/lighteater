@@ -139,3 +139,22 @@ def perf_reference():
     ~6 ms per perf test to re-time it, which is nothing next to being wrong.
     """
     return reference_ms()
+
+
+@pytest.fixture(autouse=True)
+def _private_user_folders(tmp_path_factory, monkeypatch):
+    """Every test gets its own data and runtime folders.
+
+    The entry point resolves looks, state, recordings and session files to
+    per-user folders (dtouch.paths). A test must never read or write the
+    real ones, so both are pointed at a fresh temporary folder for every
+    test, and the consent switches for the camera and the microphone are
+    cleared: no test opens either.
+    """
+    base = tmp_path_factory.mktemp("lighteater")
+    monkeypatch.setenv("LIGHTEATER_HOME", str(base / "home"))
+    monkeypatch.setenv("LIGHTEATER_RUNTIME", str(base / "run"))
+    monkeypatch.delenv("LIGHTEATER_RECORDINGS", raising=False)
+    monkeypatch.delenv("LIGHTEATER_ALLOW_CAMERA", raising=False)
+    monkeypatch.delenv("LIGHTEATER_ALLOW_MIC", raising=False)
+    yield

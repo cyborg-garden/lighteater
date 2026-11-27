@@ -542,7 +542,7 @@ class Host:
                  mirror=True, seed=1, preset="abstract", audio=False,
                  panel=True, show=True, max_frames=None, still=None,
                  presets_path="presets.json", state_path="state.json",
-                 now=time.monotonic):
+                 rec_dir=None, now=time.monotonic):
         self.mode = None
         # injectable clock, same pattern as PerformState: the error rate limit
         # is a TIME window, and a window nothing can advance is untestable
@@ -569,6 +569,9 @@ class Host:
         self.max_frames = max_frames
         self.presets_path = presets_path
         self.state_path = state_path
+        # where takes are written; None keeps REC_DIR beside the launch dir.
+        # The entry point passes the per-user folder (dtouch.paths).
+        self.rec_dir = rec_dir
 
         self.ui = None
         self.hud = Hud()
@@ -1396,7 +1399,8 @@ class Host:
         used to reuse the name and silently truncate the first file — the
         take you just made, gone. Same same-second suffix pattern the preset
         auto-namer uses."""
-        base = os.path.join(REC_DIR, "rec_%s" % time.strftime("%Y%m%d_%H%M%S"))
+        base = os.path.join(self.rec_dir or REC_DIR,
+                            "rec_%s" % time.strftime("%Y%m%d_%H%M%S"))
         path, n = base + ".mp4", 2
         while os.path.exists(path):
             path, n = "%s_%d.mp4" % (base, n), n + 1
@@ -1413,7 +1417,7 @@ class Host:
         the recordings, not the show."""
         path = None
         try:
-            os.makedirs(REC_DIR, exist_ok=True)
+            os.makedirs(self.rec_dir or REC_DIR, exist_ok=True)
             path = self._rec_path()
             self.writer = imageio.get_writer(path, fps=24, macro_block_size=8)
         except Exception as e:                       # noqa: BLE001 — §6.4
