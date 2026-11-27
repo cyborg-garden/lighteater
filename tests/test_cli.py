@@ -284,14 +284,28 @@ def test_a_missing_source_file_is_a_plain_message(capsys, tmp_path):
     assert code == 2 and "no such file" in err
 
 
+def _no_devices(monkeypatch):
+    """Stand-ins for every cv2 call that could open a camera or a window,
+    recording what was asked for. The launch tests below expect an empty
+    record; with these in place a regression fails the test instead of
+    opening a real device on the machine running it."""
+    import cv2
+    opened = []
+    monkeypatch.setattr(cv2, "VideoCapture", lambda *a, **k: opened.append("cam"))
+    for name in ("namedWindow", "imshow", "setMouseCallback",
+                 "destroyAllWindows"):
+        monkeypatch.setattr(cv2, name,
+                            lambda *a, _n=name, **k: opened.append(_n))
+    monkeypatch.setattr(cv2, "waitKey", lambda *a, **k: 255)
+    monkeypatch.setattr(cv2, "getWindowProperty", lambda *a, **k: 1.0)
+    return opened
+
+
 def test_a_launch_that_wants_the_camera_is_refused_without_a_person(
         capsys, monkeypatch):
     """No terminal, no consent flag: the camera is not opened, no window
     appears, and the message says what to do instead."""
-    import cv2
-    opened = []
-    monkeypatch.setattr(cv2, "namedWindow", lambda *a, **k: opened.append("win"))
-    monkeypatch.setattr(cv2, "VideoCapture", lambda *a, **k: opened.append("cam"))
+    opened = _no_devices(monkeypatch)
     code, out, err = run(capsys, "run", "--mode", "dithergirl", "--no-control",
                          "--frames", "1")
     assert code == 2 and opened == []
@@ -300,9 +314,7 @@ def test_a_launch_that_wants_the_camera_is_refused_without_a_person(
 
 
 def test_camera_consent_zero_is_a_hard_no(capsys, monkeypatch):
-    import cv2
-    opened = []
-    monkeypatch.setattr(cv2, "VideoCapture", lambda *a, **k: opened.append("cam"))
+    opened = _no_devices(monkeypatch)
     monkeypatch.setenv("LIGHTEATER_ALLOW_CAMERA", "0")
     code, out, err = run(capsys, "run", "--mode", "dithergirl", "--no-control",
                          "--frames", "1")
