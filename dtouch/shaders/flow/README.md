@@ -1,0 +1,108 @@
+# flow shaders: shared with the browser
+
+Flow and stillness: the shared input that tells a mode which way each part of
+the picture is moving and how long each part of the performer has held still.
+The single source of truth for the Python GPU host (`dtouch/flow_gl.py`,
+moderngl, GL 3.3 core) and for any WebGL2 host that vendors this directory
+verbatim. The numpy twin (`dtouch/flow.py`, `FlowField`) runs the same passes
+for the modes that have no GL context; `tests/test_flow_gl.py` holds the two
+together and `tests/test_flow.py` runs the behaviour checks on both.
+
+It makes no picture. It publishes three textures, all 208x117, linear
+filter, clamped at the edge:
+
+| texture  | format | sampler    | what |
+|----------|--------|------------|------|
+| `flow`   | RG16F  | `u_flow`   | motion in uv per second: `r` to the right, `g` down the picture |
+| `energy` | R16F   | `u_energy` | 0..1, a decaying map of where motion was |
+| `charge` | R16F   | `u_charge` | 0..1, how long each part of the matte has held still |
+
+A still scene gives exactly zero flow, sensor noise included, so a consumer
+that moves pixels by flow never moves by itself.
+
+## Reading it from a shader
+
+The host prepends `flow.glsl` to the consumer's fragment source (there is no
+`#include`) and binds the three textures. On the desktop:
+
+```python
+frag = GLSL_VERSION_LINE + flow_include() + my_fragment_body
+unit = flow.bind(program, first_unit)      # sets u_flow, u_energy, u_charge
+```
+
+```glsl
+vec2 f = flowAt(uv);                 // uv per second
+vec2 from = uv - f * u_dt;           // where this part was one frame ago
+float s = flowSpeed(uv);             // grid texels per second
+float e = flowEnergy(uv);            // 0..1
+float c = flowCharge(uv);            // 0..1
+```
+
+**Space.** The unit works in the uv space of the picture it is given, and
+its textures share it. `dtouch.flow_gl.FlowGL.step` uploads row 0 of the
+camera frame at v = 0, so on the desktop +v is down the picture. A consumer
+that draws with v up samples at `vec2(uv.x, 1.0 - uv.y)` and negates `f.y`.
+
+## Files
+
+| file         | pass |
+|--------------|------|
+| `flow.vert`  | the passes' full-screen triangle, attribute-less (`gl_VertexID`); `v_uv` 0..1 |
+| `luma.frag`  | pass 0, texture hosts: the camera picture's Rec. 601 luma at 208x117, 4x4 taps per texel |
+| `mean.frag`  | pass 0, texture hosts: the luma plane's frame mean into a 1x1 target, in two draws |
+| `blur.frag`  | pass 1: one axis of a Gaussian blur, mirrored border; `u_box` reads the source through a 2x2 box (the wide scale) |
+| `grad.frag`  | pass 2, per scale: Sobel gradient, the change since the last frame minus its frame mean, the evidence weight |
+| `solve.frag` | pass 3, per scale: weighted least-squares flow over a 5x5 window, plus the window's evidence |
+| `merge.frag` | pass 4: picks a scale per texel, blurs, mixes over time, floors; writes flow, energy and charge to three targets |
+| `flow.glsl`  | the consumer include: the three samplers and `flowAt`, `flowSpeed`, `flowEnergy`, `flowCharge` |
+| `flow.json`  | the constants, `dtouch.flow.TABLE` key for key, by `python -m dtouch.flow_looks` |
+
+**Pass order**, nine draws a frame: blur rows and columns at 208x117; blur
+rows (through the 2x2 box) and columns at 104x58; grad and solve at 208x117;
+grad and solve at 104x58; merge. The blurred planes and the 1x1 mean are kept
+for the next frame. On the first frame after a reset the last frame is this
+frame, so the flow is zero.
+
+**Inputs.** A luma plane at 208x117 in a float texture (`u_src` of the blur
+passes), its frame mean in a 1x1 texture, and the matte (`u_mask`, sampled
+by uv, on where it is over one half). A host with the camera on the CPU uploads the
+luma and writes the mean itself (`FlowGL.step`, through
+`dtouch.flow.flow_luma`); a host with the camera in a texture draws them with
+`luma.frag` and `mean.frag` (`FlowGL.step_texture`).
+
+**Targets.** The working planes (luma, the blurred scales, the mean, grad,
+solve) are float32 (`R32F` / `RGBA32F`): the wide scale reads differences
+of a few thousandths, which half floats round away. The three published
+textures are half floats. All working reads are `texelFetch`, so nothing
+needs float32 filtering.
+
+## Uniforms
+
+Every constant is a uniform the host sets from `flow.json`; the shaders carry
+no tuning numbers of their own.
+
+| pass | uniform | `flow.json` |
+|------|---------|-------------|
+| luma | `u_src`, `u_texel` (1 / 208, 1 / 117) | `size` |
+| mean | `u_src`, `u_axis` | |
+| blur | `u_src`, `u_dir`, `u_sigma`, `u_radius`, `u_box` | `blur` at `size`, `coarseBlur` at `coarse` |
+| grad | `u_cur`, `u_prev`, `u_meanCur`, `u_meanPrev`, `u_deadband`, `u_sigma` | `deadband` and the `blur` sigma; the wide scale gets `deadband` times `coarseGain` and the `coarseBlur` sigma |
+| solve | `u_grad`, `u_lambda`, `u_maxStep`, `u_window` | `lambda`, `maxStep`, `window`; the wide scale gets `lambda` times `coarseGain` squared, and `coarseMaxStep` |
+| merge | `u_fine`, `u_coarse`, `u_prevFlow`, `u_prevEnergy`, `u_prevCharge`, `u_mask`, `u_dt` | |
+| merge | `u_select`, `u_mix`, `u_floor` | `select`, `mix`, `speedFloor` |
+| merge | `u_energyFull`, `u_energyDecay`, `u_refFps`, `u_energyFloor` | `energyFull`, `energyDecay`, `energyRefFps`, `energyFloor` |
+| merge | `u_tau`, `u_collapse` | `tau`, `collapse` |
+
+`u_dt` is the frame time in seconds, clamped to `dt` in `flow.json`.
+
+## Rules
+
+The physarum unit's (see `../physarum/README.md`): no `#version` and no
+`precision` lines (each host prepends its own), the GLSL 3.30 and ES 3.00
+intersection only, no integer `%`, `layout(location = 0)` on every fragment
+output, `sampler2D` only. `tests/test_flow_gl.py` lints every file, compiles
+every pass under `#version 330 core`, checks that this page lists every file
+and that the host sets every declared uniform.
+
+Changing a uniform name, a texture format or the shape of `flow.json` is an
+API change for every host and every consumer; call it out in the PR.
