@@ -81,6 +81,8 @@ class VideoSource:
         self.frames = frames
         self._i = 0
         if isinstance(spec, int):
+            from .consent import require_camera
+            require_camera()          # never open a camera unasked
             self._cap = cv2.VideoCapture(spec, cv2.CAP_AVFOUNDATION)
         else:
             self._cap = cv2.VideoCapture(spec)

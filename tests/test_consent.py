@@ -87,3 +87,13 @@ def test_the_camera_source_passes_a_refusal_straight_up(monkeypatch):
 def test_the_env_names_are_the_documented_ones():
     assert consent.CAMERA_ENV == "LIGHTEATER_ALLOW_CAMERA"
     assert consent.MIC_ENV == "LIGHTEATER_ALLOW_MIC"
+
+
+def test_the_old_webcam_source_asks_too(monkeypatch):
+    from dtouch import sources
+    opened = []
+    monkeypatch.setattr(sources.cv2, "VideoCapture",
+                        lambda *a, **k: opened.append(a))
+    with pytest.raises(NotAllowed):
+        sources.VideoSource(0, 8, 8)
+    assert opened == []
