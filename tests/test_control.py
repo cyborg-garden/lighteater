@@ -177,6 +177,21 @@ def test_get_reads_one_value_or_all_of_them(rig):
     assert values["global.overlay"] == "hud"
 
 
+def test_the_full_get_says_which_controls_act_now(rig):
+    """A view keeps its gated rows in step from one read: Depth acts only
+    while Invert is on."""
+    rig.at(2, lambda: rig.core.get(), "before")
+    rig.at(3, lambda: rig.core.set("toy.invert", True, actor="human"))
+    rig.at(30, lambda: rig.core.get(), "after")
+    rig.run()
+    before, after = rig.out["before"], rig.out["after"]
+    assert set(before["visible"]) == set(before["values"])
+    assert before["visible"]["toy.depth"] is False
+    assert before["visible"]["toy.gain"] is True
+    assert after["values"]["toy.invert"] is True
+    assert after["visible"]["toy.depth"] is True
+
+
 def test_a_small_slider_move_applies_at_once(rig):
     rig.at(2, lambda: rig.core.set("toy.gain", 1.02), "r")
     rig.at(3, lambda: rig.core.get("toy.gain"), "g")
