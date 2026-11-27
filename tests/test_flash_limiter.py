@@ -250,7 +250,7 @@ def test_the_host_takes_no_flag_to_drop_the_limiter():
 
 # ---------- size changes and odd input ----------
 
-def test_a_resolution_change_resets_cleanly():
+def test_a_resolution_change_is_taken_in_stride():
     lim = FlashLimiter()
     lim.process(_flat(10), 0.0)
     big = np.full((216, 384, 3), 200, np.uint8)
@@ -480,3 +480,273 @@ def test_random_flicker_never_puts_a_general_area_past_the_floor(seed):
         counts = meter.feed(_cell_lums(out, grid), t)
         worst = max(worst, int((counts >= 8).sum()))
     assert worst <= allowed, (seed, worst, allowed)
+
+
+# ---------- patterns that keep a region's mean steady ----------
+
+def _checks(shape, size, offset, phase):
+    """Black and white checks `size` px a side, shifted by `offset` px."""
+    h, w = shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    on = (((yy + offset) // size) + ((xx + offset) // size) + phase) % 2 == 0
+    f = np.zeros((h, w, 3), np.uint8)
+    f[on] = 255
+    return f
+
+
+def _one_check(frame, size, offset):
+    """One whole check, well inside the frame."""
+    y0 = 3 * size - offset
+    x0 = 4 * size - offset
+    return frame[y0:y0 + size, x0:x0 + size]
+
+
+@pytest.mark.parametrize("shape,size,offset", [
+    ((720, 1280), 80, 40),       # a ninth of the frame height, half a step off
+    ((720, 1280), 80, 20),
+    ((720, 1280), 72, 31),
+    ((720, 1280), 40, 0),
+    ((720, 1280), 40, 10),
+    ((720, 1280), 36, 7),        # a twentieth of the frame height
+    ((1080, 1920), 120, 60),
+    ((1080, 1920), 108, 13),
+    ((1080, 1920), 60, 15),
+    ((1080, 1920), 54, 5),
+    ((360, 640), 40, 20),
+], ids=lambda v: "x".join(map(str, v)) if isinstance(v, tuple) else str(v))
+def test_a_counter_phase_strobe_is_limited_wherever_its_checks_fall(
+        shape, size, offset):
+    """Checks that swap light for dark every frame keep the mean of any
+    region that holds both steady, and every check is still flashing at 15
+    a second. Wherever the checks fall on the limiter's own grid, one whole
+    check comes out at three flashes a second or fewer."""
+    a, b = _checks(shape, size, offset, 0), _checks(shape, size, offset, 1)
+    lim = FlashLimiter()
+    lums, raw, times = [], [], []
+    for i in range(120):
+        f = a if i % 2 else b
+        t = i / FPS
+        out = lim.process(f, t)
+        lums.append(_mean_lum(_one_check(out, size, offset)))
+        raw.append(_mean_lum(_one_check(f, size, offset)))
+        times.append(t)
+    assert count_flashes(raw, times) > 3            # the meter sees it go in
+    assert count_flashes(lums, times) <= 3
+    assert lim.limited_frames > 0
+
+
+def test_grey_checks_a_tenth_of_the_frame_high_are_limited_at_ten_percent():
+    """Not only black and white: at the general tile's scale any swing of a
+    tenth of full luminance counts, wherever the checks sit."""
+    shape, size = (720, 1280), 72
+    for offset in (0, 17, 36):
+        a = np.where(_checks(shape, size, offset, 0) > 0, 200, 150).astype(np.uint8)
+        b = np.where(_checks(shape, size, offset, 1) > 0, 200, 150).astype(np.uint8)
+        lim = FlashLimiter()
+        lums, times = [], []
+        for i in range(120):
+            out = lim.process(a if i % 2 else b, i / FPS)
+            lums.append(_mean_lum(_one_check(out, size, offset)))
+            times.append(i / FPS)
+        assert count_flashes(lums, times) <= 3, offset
+        assert lim.limited_frames > 0, offset
+
+
+def test_the_default_dither_look_is_not_held(tmp_path):
+    """The other side of the tile-size trade: Dither's default look
+    (Floyd-Steinberg, cells a seventy-second of the frame height) redraws
+    its cells as the picture moves, and that grain is not a strobe."""
+    from dtouch.framesource import SyntheticSource
+    from dtouch.modes.dithergirl import DitherGirlMode
+    mode = DitherGirlMode()
+    assert mode.BUILTIN["classic"]["algorithm"] == "Floyd-Steinberg"
+    host = Host(mode, source=SyntheticSource((1280, 720)), res=(1280, 720),
+                show=False, preset="classic", max_frames=45,
+                presets_path=str(tmp_path / "presets.json"),
+                state_path=str(tmp_path / "state.json"))
+    clock = [0.0]
+    real = host.limiter.process
+
+    def at_30fps(frame, now=None):
+        clock[0] += 1 / FPS
+        return real(frame, clock[0])
+
+    host.limiter.process = at_30fps
+    try:
+        host.run()
+    finally:
+        mode.stop()
+    assert host.limiter.frames == 45
+    assert host.limiter.limited_frames == 0
+
+
+def test_cells_aligned_to_the_grid_and_not_come_out_the_same():
+    """The control for the test above: the same checks give the same answer
+    aligned to the limiter's grid and half a step off it."""
+    shape, size = (720, 1280), 80
+    for offset in (0, 40):
+        a, b = _checks(shape, size, offset, 0), _checks(shape, size, offset, 1)
+        lim = FlashLimiter()
+        lums, times = [], []
+        for i in range(120):
+            out = lim.process(a if i % 2 else b, i / FPS)
+            lums.append(_mean_lum(_one_check(out, size, offset)))
+            times.append(i / FPS)
+        assert count_flashes(lums, times) <= 3, offset
+
+
+def test_moving_stripes_are_measured_where_they_are():
+    """Bars that step half their period every frame: each bar's strip of
+    the picture alternates light and dark while the frame mean holds."""
+    shape, period = (720, 1280), 100
+    xx = np.arange(shape[1])
+    frames = []
+    for phase in (0, period // 2):
+        f = np.zeros(shape + (3,), np.uint8)
+        f[:, ((xx + phase) // (period // 2)) % 2 == 0] = 255
+        frames.append(f)
+    lim = FlashLimiter()
+    lums, times = [], []
+    for i in range(120):
+        out = lim.process(frames[i % 2], i / FPS)
+        lums.append(_mean_lum(out[:, 200:250]))
+        times.append(i / FPS)
+    assert count_flashes(lums, times) <= 3
+    assert lim.limited_frames > 0
+
+
+# ---------- red flashes ----------
+
+RED, GREEN = (255, 0, 0), (0, 148, 0)      # the same relative luminance
+
+
+def _solid(rgb, shape=(H, W)):
+    f = np.empty(shape + (3,), np.uint8)
+    f[:] = rgb
+    return f
+
+
+def _redness(frame):
+    """(linear R - G - B floored at zero, is it a saturated red) of a frame,
+    measured here from its own pixels."""
+    lin = flashguard._LINEAR[frame.reshape(-1, 3)].astype(np.float64).mean(axis=0)
+    r, total = lin[0], lin.sum()
+    return max(2 * r - total, 0.0), r >= 0.8 * max(total, 1e-9)
+
+
+def count_red_flashes(series, times, window=1.0):
+    """The most red flashes inside any `window` seconds: opposing changes of
+    20/320 or more in R - G - B where the redder side is a saturated red,
+    two of them making one flash. Independent of the limiter."""
+    swings = []
+    lo = hi = series[0][0]
+    hi_sat = series[0][1]
+    last = 0
+    for t, (v, sat) in zip(times[1:], series[1:]):
+        if v < lo:
+            lo = v
+        if v > hi:
+            hi, hi_sat = v, sat
+        if last <= 0 and v - lo >= 20 / 320 and sat:
+            swings.append(t)
+            last, lo, hi, hi_sat = +1, v, v, sat
+        elif last >= 0 and hi - v >= 20 / 320 and hi_sat:
+            swings.append(t)
+            last, lo, hi, hi_sat = -1, v, v, sat
+    worst = 0
+    for i, t0 in enumerate(swings):
+        worst = max(worst, sum(1 for t in swings[i:] if t - t0 < window) // 2)
+    return worst
+
+
+def test_the_two_colours_of_the_red_strobe_have_the_same_luminance():
+    assert abs(_mean_lum(_solid(RED)) - _mean_lum(_solid(GREEN))) < 0.005
+
+
+def test_a_saturated_red_strobe_with_no_luminance_change_is_limited():
+    """Red against a green of the same luminance: no general flash at all,
+    and fifteen red flashes a second going in."""
+    frames = [_solid(RED if i % 2 else GREEN) for i in range(150)]
+    times = [i / FPS for i in range(150)]
+    assert count_flashes([_mean_lum(f) for f in frames], times) == 0
+    assert count_red_flashes([_redness(f) for f in frames], times) > 3
+    lim, out, times = _run(frames)
+    assert count_red_flashes([_redness(f) for f in out], times) <= 3
+    assert lim.limited_frames > 0
+
+
+def test_a_red_and_black_strobe_is_limited_on_both_measures():
+    frames = [_solid(RED if i % 2 else (0, 0, 0)) for i in range(150)]
+    lim, out, times = _run(frames)
+    assert count_red_flashes([_redness(f) for f in out], times) <= 3
+    assert count_flashes([_mean_lum(f) for f in out], times) <= 3
+
+
+def test_steady_and_slowly_changing_red_passes_as_the_same_object():
+    lim = FlashLimiter()
+    for i in range(120):
+        f = _solid((int(120 + 100 * i / 120), 0, 0))       # a slow red fade
+        assert lim.process(f, i / FPS) is f
+    assert lim.limited_frames == 0
+
+
+def test_three_red_flashes_a_second_are_allowed_through_untouched():
+    frames = [_solid(RED if (i % 10) < 5 else GREEN) for i in range(240)]
+    lim, out, _ = _run(frames)
+    assert lim.limited_frames == 0
+    for a, b in zip(frames, out):
+        assert np.array_equal(a, b)
+
+
+def test_a_flicker_that_is_not_saturated_red_is_not_a_red_flash():
+    """Pink against grey of the same luminance: R - G - B never clears a
+    saturated red, so nothing is held."""
+    pink, grey = (200, 150, 150), (163, 163, 163)
+    frames = [_solid(pink if i % 2 else grey) for i in range(120)]
+    lim, out, _ = _run(frames)
+    assert lim.limited_frames == 0
+
+
+# ---------- the history belongs to the picture, not to the array shape ----------
+
+def test_a_strobe_whose_frame_size_keeps_changing_is_still_limited():
+    """Two pixels of width on and off every frame used to start the history
+    afresh every frame, and the strobe went straight through."""
+    lim = FlashLimiter()
+    lums, times = [], []
+    for i in range(150):
+        f = np.full((H, W + 2 * (i % 2), 3), 255 if i % 2 else 0, np.uint8)
+        t = i / FPS
+        lums.append(_mean_lum(lim.process(f, t)))
+        times.append(t)
+    assert count_flashes(lums, times) <= 3
+    assert lim.limited_frames > 0
+
+
+def test_a_resolution_switch_in_the_middle_of_a_strobe_does_not_forget_it():
+    lim = FlashLimiter()
+    lums, times = [], []
+    for i in range(150):
+        shape = (H, W, 3) if i < 61 else (2 * H, 2 * W, 3)
+        f = np.full(shape, 255 if i % 2 else 0, np.uint8)
+        t = i / FPS
+        lums.append(_mean_lum(lim.process(f, t)))
+        times.append(t)
+    assert count_flashes(lums, times) <= 3
+
+
+def test_a_size_change_carries_each_region_to_the_same_place():
+    """The left third strobes, then the frame doubles in size: the left
+    third is still the part that is held, and the rest is untouched."""
+    lim = FlashLimiter()
+    region, times = [], []
+    for i in range(150):
+        h, w = (H, W) if i < 61 else (2 * H, 2 * W)
+        f = np.full((h, w, 3), 60, np.uint8)
+        f[:, : w // 3] = 255 if i % 2 else 0
+        t = i / FPS
+        out = lim.process(f, t)
+        region.append(_mean_lum(out[:, : w // 3]))
+        times.append(t)
+        assert int(out[:, w // 2:].min()) == 60 == int(out[:, w // 2:].max())
+    assert count_flashes(region, times) <= 3
