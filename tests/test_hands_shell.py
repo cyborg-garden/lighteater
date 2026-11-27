@@ -522,14 +522,27 @@ def test_hud_marks_never_reach_the_output_or_the_recorder(tmp_path,
     assert np.array_equal(out_on, before)
 
 
-def test_no_marks_while_hands_is_off(tmp_path):
-    host = _host(tmp_path, 3, hands_on=False)
-    _c, out = host.run()
-    host.hud.toasts._hints, host.hud.toasts._center = [], None
-    plain = cv2.cvtColor(out, cv2.COLOR_RGB2BGR)
-    canvas = plain.copy()
-    host.hand_rig.draw_hud(canvas, OverlayState.HUD)
-    assert np.array_equal(canvas, plain)
+def test_no_marks_once_hands_is_switched_off(tmp_path):
+    """Hands were on and tracked, then switched off mid-run, with the
+    window in HUD state the whole time. The frame drawn straight after the
+    switch carries no marks: nothing stale is left to draw."""
+    tr = StreamTracker(_stream(lambda t: [hand_points(0.3, 0.5),
+                                          hand_points(0.7, 0.5)]))
+    marks = {}
+
+    def on_read(i, host):
+        if i in (10, 14):
+            # what the present half would draw over frame i - 1
+            canvas = np.zeros((108, 192, 3), np.uint8)
+            host.hand_rig.draw_hud(canvas, OverlayState.HUD)
+            marks[i] = int(canvas.any(axis=2).sum())
+        if i == 12:
+            host.ui.hands = False
+
+    host = _host(tmp_path, 16, tracker=tr, on_read=on_read)
+    host.run()
+    assert marks[10] > 50                       # on: the marks are there
+    assert marks[14] == 0                       # off: none
 
 
 # ----- pinch knobs through the shell ------------------------------------------------------

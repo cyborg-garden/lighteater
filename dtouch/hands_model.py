@@ -35,11 +35,11 @@ class FetchError(RuntimeError):
     """The download did not produce the expected file."""
 
 
-def fetch(dest=None, url=MODEL_URL, sha256=MODEL_SHA256,
-          opener=urllib.request.urlopen):
+def fetch(dest=None, url=MODEL_URL, sha256=MODEL_SHA256, opener=None):
     """Download the model to `dest` (default: `hands_track.model_path()`),
     verified against `sha256`. Returns the path. Nothing is left at `dest`
-    unless the hash matched."""
+    unless the hash matched. `opener(url)` defaults to urllib's urlopen."""
+    opener = opener or urllib.request.urlopen
     dest = dest or hands_track.model_path()
     folder = os.path.dirname(os.path.abspath(dest))
     os.makedirs(folder, exist_ok=True)
