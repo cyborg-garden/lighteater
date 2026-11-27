@@ -1,0 +1,98 @@
+"""Fetch the hand model. The one place hands touch the network.
+
+Hand tracking needs MediaPipe's hand landmarker model, a 7.8 MB file the
+mediapipe wheel does not ship. The show never downloads it: with the file
+absent, Hands toasts how to get it and stays off. Getting it is this
+command, run once, by a person:
+
+    python -m dtouch.hands_model            fetch, verify, install
+    python -m dtouch.hands_model --where    print where the model goes
+    python -m dtouch.hands_model --check    say whether Hands can run here
+
+The download is pinned to one published version and checked against its
+sha256 before it is moved into place, so a truncated or altered file is
+refused. The model is Google's (MediaPipe Hand Landmarker, float16,
+Apache-2.0); it lands in `dtouch/assets/`, which git ignores, or at
+`$LIGHTEATER_HAND_MODEL` when that is set.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import sys
+import urllib.request
+
+from . import hands_track
+
+MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
+             "hand_landmarker/float16/1/hand_landmarker.task")
+MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+MODEL_BYTES = 7819105
+
+
+class FetchError(RuntimeError):
+    """The download did not produce the expected file."""
+
+
+def fetch(dest=None, url=MODEL_URL, sha256=MODEL_SHA256,
+          opener=urllib.request.urlopen):
+    """Download the model to `dest` (default: `hands_track.model_path()`),
+    verified against `sha256`. Returns the path. Nothing is left at `dest`
+    unless the hash matched."""
+    dest = dest or hands_track.model_path()
+    folder = os.path.dirname(os.path.abspath(dest))
+    os.makedirs(folder, exist_ok=True)
+    part = dest + ".part"
+    digest = hashlib.sha256()
+    try:
+        with opener(url) as resp, open(part, "wb") as out:
+            while True:
+                chunk = resp.read(1 << 16)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != sha256:
+            raise FetchError("sha256 mismatch: got %s, expected %s"
+                             % (digest.hexdigest(), sha256))
+        os.replace(part, dest)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return dest
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog="python -m dtouch.hands_model",
+        description="Fetch the MediaPipe hand model that Hands needs.")
+    ap.add_argument("--where", action="store_true",
+                    help="print where the model goes and exit")
+    ap.add_argument("--check", action="store_true",
+                    help="say whether Hands can run here and exit")
+    args = ap.parse_args(argv)
+    path = hands_track.model_path()
+    if args.where:
+        print(path)
+        return 0
+    if args.check:
+        why = hands_track.availability()
+        print("hands: ready (%s)" % path if why is None else "hands: " + why)
+        return 0 if why is None else 1
+    if os.path.isfile(path):
+        print("already installed:", path)
+        return 0
+    print("fetching %s\n  (%.1f MB) -> %s" % (MODEL_URL, MODEL_BYTES / 1e6,
+                                              path))
+    try:
+        fetch(path)
+    except (FetchError, OSError) as e:
+        print("could not fetch the hand model:", e)
+        return 1
+    print("installed:", path)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
