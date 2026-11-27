@@ -242,3 +242,4 @@ def test_the_table_carries_the_live_constants():
     assert t["presence"]["lost_s"] == H.LOST_S == 0.5
     assert t["uniforms"] == {"uHand": [2, 4], "uTip": [10, 2]}
     assert t["landmarks"]["tips"] == list(H.TIPS)
+    assert t["knobs"]["grab_hold_s"] == 0.3 and t["knobs"]["lag_s"] == 0.15

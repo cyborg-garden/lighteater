@@ -74,6 +74,10 @@ class Slider:
     engine_snaps: bool = True        # engine lands on the grid itself (see above)
     nudge: bool = True               # reachable by ','/'.' — see `nudgeable`
     show_when: Optional[Callable] = None   # see `visible`
+    # "L" or "R": the hand whose pinch grabs this slider (dtouch.hands_knobs).
+    # At most one slider per hand per mode. Only Slider has the field, so a
+    # pinch can never step a cycle or flip a toggle.
+    hand: Optional[str] = None
 
     @property
     def store_key(self):

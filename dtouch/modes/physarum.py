@@ -604,6 +604,7 @@ class PhysarumMode:
                       tip="How the mold behaves in the rest of the room, "
                           "away from you."),
                 Slider("Tempo", "ph_gain", 0.4, 2.5, save_key="gain",
+                       hand="R",
                        tip="Global speed — scales every agent's stride and reach."),
                 Slider("Decay", "ph_decay", 0.80, 0.99, save_key="decay",
                        tip="How long trails persist. High: durable veins. "
@@ -615,6 +616,7 @@ class PhysarumMode:
                        tip="The mold rearranges itself over time, even when "
                            "nothing moves. Zero holds one structure."),
                 Slider("React", "ph_react", 0.0, 1.0, save_key="react",
+                       hand="L",
                        tip="How hard your movement carves it. High: motion "
                            "pours mold into the path you sweep."),
             ]),

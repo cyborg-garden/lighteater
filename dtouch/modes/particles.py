@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 from ..glow import GlowRenderer
+from ..hands_knobs import tag_hands
 from ..hud import AMBER
 from ..imgui import ACC
 from ..matte import MatteUnavailable, make_matte, select_matte
@@ -123,7 +124,9 @@ class ParticlesMode:
     # ----- panel / commands -----
     def panel_spec(self):
         """The mode's own sections; the shell appends SIGNAL + global rows."""
-        return build_particles_sections(list(PALETTES), MATTES)
+        # hand knobs (dtouch.hands_knobs): left pinch holds Flow, right Trails
+        return tag_hands(build_particles_sections(list(PALETTES), MATTES),
+                         L="curl", R="fade")
 
     def commands(self):
         """Mode-local perform keys (DESIGN.md §6.2): F flock, V video bg."""

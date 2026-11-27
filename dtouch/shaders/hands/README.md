@@ -70,8 +70,8 @@ Prepend `hands.glsl` after the ES header (`#version 300 es` and the
 `uHand` with `uniform4fv` (8 floats) and `uTip` with `uniform2fv` (20
 floats), in the layout above. `hands.json` holds the numbers that make a
 browser tracker publish the same hands: the landmark indices, the tracker's
-frame size and rate, the presence timings, the smoothing constants and the
-pinch thresholds.
+frame size and rate, the presence timings, the smoothing constants, the
+pinch thresholds and the pinch-knob timings (`dtouch/hands_knobs.py`).
 
 `hands.json` is generated:
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import os
 
-from . import hands, hands_track
+from . import hands, hands_knobs, hands_track
 
 HANDS_JSON_PATH = os.path.join(os.path.dirname(__file__), "shaders", "hands",
                                "hands.json")
@@ -46,6 +46,8 @@ def payload():
             "beta": hands.BETA,
             "d_cutoff_hz": hands.D_CUTOFF_HZ,
             "vel_cutoff_hz": hands.VEL_CUTOFF_HZ,
+            "lead_min": hands.LEAD_MIN,
+            "lead_full": hands.LEAD_FULL,
         },
         "pinch": {
             "closed": hands.PINCH_CLOSED,
@@ -55,6 +57,16 @@ def payload():
         "match": {
             "min": hands.MATCH_MIN,
             "spans": hands.MATCH_SPANS,
+        },
+        "knobs": {
+            "grab_hold_s": hands_knobs.GRAB_HOLD_S,
+            "lag_s": hands_knobs.LAG_S,
+            "travel": hands_knobs.TRAVEL,
+            "pinch_on": hands_knobs.PINCH_ON,
+            "pinch_off": hands_knobs.PINCH_OFF,
+            "facing_min": hands_knobs.FACING_MIN,
+            "arm_speed_max": hands_knobs.ARM_SPEED_MAX,
+            "settle": hands_knobs.SETTLE,
         },
     }
 

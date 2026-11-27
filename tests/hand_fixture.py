@@ -73,14 +73,18 @@ def hand_points(cx, cy, size=0.25, pinch=0.0, yaw=0.0, pitch=0.0, roll=0.0,
 def dance_stream(seconds=20.0, hz=15.0, seed=11, aspect=ASPECT):
     """A dancer's two open hands: [(t, [points, ...]), ...] at `hz`.
 
-    The hands sweep wide loops, turn through edge-on, swing in the picture
-    plane, come nearer and further, tremble, and drop out for single frames
-    and for a few longer gaps. Fingers stay open (a loose curl at most)."""
+    The hands sweep wide loops, turn through edge-on, point at the camera,
+    swing in the picture plane, come nearer and further, tremble, and drop
+    out for single frames and for a few longer gaps. Fingers stay open (a
+    loose curl at most). Now and then the detector misplaces the thumb tip
+    onto the index tip for a frame or two, as a real one does on a blurred
+    hand."""
     rng = np.random.default_rng(seed)
     out = []
     n = int(seconds * hz)
     gaps = {int(n * f): int(hz * 0.3) for f in (0.22, 0.47, 0.81)}
     gap_left = [0, 0]
+    glitch = [0, 0]
     for i in range(n):
         t = i / hz
         hands = []
@@ -97,13 +101,19 @@ def dance_stream(seconds=20.0, hz=15.0, seed=11, aspect=ASPECT):
             cx = 0.5 + s * 0.22 + 0.20 * math.sin(1.9 * t + ph)
             cy = 0.5 + 0.28 * math.sin(2.7 * t + 0.6 + ph)
             yaw = 1.45 * math.sin(1.3 * t + ph)          # through edge-on
-            pitch = 0.5 * math.sin(0.9 * t + 2.0 * ph)
+            pitch = 1.35 * math.sin(0.9 * t + 2.0 * ph)  # points at camera
             roll = 0.9 * math.sin(1.1 * t + ph)
             size = 0.24 + 0.07 * math.sin(0.7 * t + ph)
             curl = 0.12 + 0.10 * math.sin(2.3 * t + ph)  # loose, never closed
-            hands.append(hand_points(cx, cy, size=size, pinch=curl, yaw=yaw,
-                                     pitch=pitch, roll=roll, mirror=(k == 0),
-                                     aspect=aspect, jitter=0.004, rng=rng))
+            pts = hand_points(cx, cy, size=size, pinch=curl, yaw=yaw,
+                              pitch=pitch, roll=roll, mirror=(k == 0),
+                              aspect=aspect, jitter=0.004, rng=rng)
+            if glitch[k] == 0 and rng.random() < 0.04:
+                glitch[k] = int(rng.integers(1, 3))      # 1 or 2 frames
+            if glitch[k] > 0:
+                glitch[k] -= 1
+                pts[4] = pts[8] + rng.normal(0.0, 0.003, 2)
+            hands.append(pts)
         out.append((t, hands))
     return out
 

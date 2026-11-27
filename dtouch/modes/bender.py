@@ -351,7 +351,7 @@ class BenderMode:
                           "movement); the next six bend the JPEG file, the "
                           "last three the sensor."),
                 Slider("Amount", "bd_amount", 0.0, 1.0, save_key="amount",
-                       status="{:.0%}",
+                       status="{:.0%}", hand="R",
                        tip="How hard the bend bites. B steps 25/50/75/100%. "
                            "A bend that breaks the frame backs itself off."),
                 Readout(self._draw_rate),

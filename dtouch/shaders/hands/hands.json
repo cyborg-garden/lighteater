@@ -127,7 +127,9 @@
   "min_cutoff_hz": 1.0,
   "beta": 8.0,
   "d_cutoff_hz": 1.0,
-  "vel_cutoff_hz": 4.0
+  "vel_cutoff_hz": 4.0,
+  "lead_min": 0.05,
+  "lead_full": 0.15
  },
  "pinch": {
   "closed": 0.2,
@@ -137,5 +139,15 @@
  "match": {
   "min": 0.3,
   "spans": 2.0
+ },
+ "knobs": {
+  "grab_hold_s": 0.3,
+  "lag_s": 0.15,
+  "travel": 0.4,
+  "pinch_on": 0.8,
+  "pinch_off": 0.4,
+  "facing_min": 0.5,
+  "arm_speed_max": 0.4,
+  "settle": 0.005
  }
 }
