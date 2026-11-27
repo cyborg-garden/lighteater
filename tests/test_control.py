@@ -1179,6 +1179,107 @@ def test_a_look_by_a_persons_key_drops_the_glide_as_well(rig):
     assert rig.host.ui.toy_gain == pytest.approx(1.8)
 
 
+# ------------------------------------------------------------ cues, checked
+
+def test_check_follows_the_mode_the_list_puts_the_instrument_in(rig):
+    """A list is rehearsed against the mode it will be in at each cue, not
+    against every mode at once."""
+    cues = [{"at": 0, "mode": "toy2"},
+            {"at": 2, "set": {"toy.gain": 1.2}},          # toy is not active
+            {"at": 3, "do": "toy.poke"},
+            {"at": 4, "mode": "toy"},
+            {"at": 6, "set": {"toy.gain": 1.2}},          # fine now
+            {"at": 7, "set": {"toy2.rate": 0.3}},         # and this is not
+            {"at": 8, "look": "calm"},                    # a toy2 look: switches
+            {"at": 10, "set": {"toy2.rate": 0.3}}]        # fine again
+    rig.at(2, lambda: rig.core.cue(cues, action="check"), "r")
+    rig.run()
+    r = rig.out["r"]
+    assert r["ok"] is False and r["error"] == "bad_cues"
+    text = "\n".join(r["problems"])
+    assert len(r["problems"]) == 3
+    assert "cue 1" in text and "toy.gain belongs to Toy" in text
+    assert "cue 2" in text and "toy.poke" in text
+    assert "cue 5" in text and "toy2.rate belongs to Second Toy" in text
+
+
+def test_check_starts_from_the_mode_that_is_running(rig):
+    cues = [{"at": 0, "set": {"toy2.rate": 0.3}}]
+    rig.at(2, lambda: rig.core.cue(cues, action="check"), "r")
+    rig.run()
+    assert "belongs to Second Toy" in rig.out["r"]["problems"][0]
+
+
+def test_check_wants_room_for_a_mode_switch_to_land(rig):
+    """A switch takes the flash budget and lands on the next frame: a set
+    for the new mode at the same instant is refused at play time, so it is
+    a problem in rehearsal."""
+    cues = [{"at": 0, "mode": "toy2"}, {"at": 0.1, "set": {"toy2.rate": 0.3}}]
+    rig.at(2, lambda: rig.core.cue(cues, action="check"), "r")
+    rig.run()
+    r = rig.out["r"]
+    assert r["ok"] is False and "cue 1" in r["problems"][0]
+    assert "1 s" in r["problems"][0]
+
+
+def test_check_flags_sound_react_the_way_play_would_refuse_it(rig,
+                                                              monkeypatch):
+    cues = [{"at": 0, "set": {"global.audio": True}}]
+    rig.at(2, lambda: rig.core.cue(cues, action="check"), "no")
+    rig.at(3, lambda: rig.core.cue([{"at": 0, "set": {"global.audio": False}}],
+                                   action="check"), "off")
+    rig.run()
+    assert rig.out["no"]["ok"] is False
+    assert "microphone" in rig.out["no"]["problems"][0]
+    assert rig.out["off"]["result"] == "checked"
+
+
+def test_every_problem_is_listed_in_one_pass(rig):
+    """One cue with a broken shape used to hide every other problem: it
+    took a rehearsal round per kind of mistake."""
+    cues = [{"at": 0, "mode": "nope"},
+            {"at": 1, "look": "nolook"},
+            {"at": 2, "set": {"toy.nope": 1}},
+            {"at": 3, "ramp": {"toy.gain": 1.5}},                 # no over
+            {"at": 4, "ramp": {"toy.shape": "dots"}, "over": 2},
+            {"at": 5, "look": "hot", "mode": "toy"},              # two actions
+            {"at": -1, "do": "toy.poke"},
+            {"at": 6, "do": "toy.poke"}]                          # fine
+    rig.at(2, lambda: rig.core.cue(cues, action="check"), "r")
+    rig.at(3, lambda: rig.core.cue(cues), "play")
+    rig.run()
+    r = rig.out["r"]
+    assert r["ok"] is False and len(r["problems"]) == 7
+    text = "\n".join(r["problems"])
+    for word in ("no mode nope", "no look nolook", "no parameter toy.nope",
+                 "ramp needs over", "not a slider", "exactly one", "between"):
+        assert word in text, word
+    assert [p.split(":")[0].split(" (")[0] for p in r["problems"]] == [
+        "cue %d" % i for i in range(7)]            # in the file's order
+    assert r["reason"].startswith("7 problems")
+    assert rig.out["play"]["error"] == "bad_cues"
+
+
+def test_a_second_list_says_it_replaced_the_first(rig):
+    c = rig.core
+    first = [{"at": 0, "do": "toy.poke"}, {"at": 0.2, "do": "toy.poke"},
+             {"at": 5, "do": "toy.poke"}, {"at": 6, "do": "toy.poke"}]
+    rig.at(2, lambda: c.cue({"title": "one", "cues": first}), "a")
+    rig.at(20, lambda: c.cue([{"at": 0, "do": "toy.poke"}]), "b")
+    rig.at(40, lambda: c.watch(), "w")
+    rig.run()
+    assert "replaced" not in rig.out["a"]["message"]
+    b = rig.out["b"]
+    assert b["result"] == "playing"
+    assert "replaced a list" in b["message"] and "2 of 4" in b["message"]
+    assert b["replaced"]["fired"] == 2 and b["replaced"]["total"] == 4
+    assert b["replaced"]["title"] == "one"
+    stops = [e for e in rig.out["w"]["events"] if e["event"] == "cue_stop"]
+    assert stops and stops[0]["reason"] == "replaced"
+    assert stops[0]["fired"] == 2 and stops[0]["total"] == 4
+    assert rig.host.mode.poked == 3
+
+
 # --------------------------------------------- a set that would not hold
 
 def test_the_still_input_is_refused_when_no_still_is_loaded(tmp_path):
@@ -1190,6 +1291,8 @@ def test_the_still_input_is_refused_when_no_still_is_loaded(tmp_path):
     rig.at(3, lambda: c.set("dithergirl.input", "still"), "still")
     rig.at(3, lambda: c.set("dithergirl.input", "still..."), "old")
     rig.at(4, lambda: c.set("dithergirl.input", "camera"), "cam")
+    rig.at(5, lambda: c.cue([{"at": 0, "set": {"dithergirl.input": "still"}}],
+                            action="check"), "cue")
     rig.at(6, lambda: c.get("dithergirl.input"), "g")
     rig.at(6, lambda: c.describe(), "d")
     try:
@@ -1201,6 +1304,8 @@ def test_the_still_input_is_refused_when_no_still_is_loaded(tmp_path):
     assert "--still" in r["reason"]
     assert rig.out["old"]["ok"] is False
     assert rig.out["cam"]["ok"] and rig.out["g"]["value"] == "camera"
+    assert rig.out["cue"]["error"] == "bad_cues"         # rehearsal says so too
+    assert "--still" in rig.out["cue"]["problems"][0]
     p = rig.out["d"]["modes"]["dithergirl"]["params"]["dithergirl.input"]
     assert p["options"] == ["camera", "still"]
 

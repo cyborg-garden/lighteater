@@ -25,9 +25,12 @@ optional ``title``) is accepted in place of the bare list.
 
 `parse_cues` checks the shape only. The control core checks every id, value,
 look, mode and command against the running instrument before it plays one
-(`ControlCore.check_cues`). Cues go through the same doors as a live call:
-the flash budget, the slew limit and the pilot lease all apply, so a cue
-that fires while a person is flying is refused and the clock keeps running.
+(`ControlCore.check_cues`), following the mode the list itself puts the
+instrument in from cue to cue. Cues go through the same doors as a live
+call: the flash budget, the slew limit and the pilot lease all apply, so a
+cue that fires while a person is flying is refused and the clock keeps
+running. Playing a list while another plays replaces it, and the reply
+says so.
 
 `Scheduler.tick(dt)` has the autopilot's shape: advance a clock, return what
 is due. It holds no reference to the instrument.
@@ -73,8 +76,55 @@ def _seconds(raw, what, index, minimum=0.0):
     return v
 
 
-def parse_cues(obj) -> List[Cue]:
-    """A cue list from parsed JSON, sorted by time. Raises `CueError`."""
+def _parse_one(i, raw) -> Cue:
+    """One cue from parsed JSON. Raises `CueError` naming the cue."""
+    if not isinstance(raw, dict):
+        raise CueError("cue %d: a cue is an object like "
+                       '{"at": 0, "look": "veinwork"}' % i)
+    unknown = set(raw) - set(KINDS) - _EXTRA
+    if unknown:
+        raise CueError("cue %d: unknown key %s (a cue has at, plus one of %s)"
+                       % (i, ", ".join(sorted(map(str, unknown))),
+                          ", ".join(KINDS)))
+    if "at" not in raw:
+        raise CueError("cue %d: missing at (seconds from the start)" % i)
+    at = _seconds(raw["at"], "at", i)
+    kinds = [k for k in KINDS if k in raw]
+    if len(kinds) != 1:
+        raise CueError("cue %d: needs exactly one of %s" % (i, ", ".join(KINDS)))
+    kind = kinds[0]
+    value, seconds = raw[kind], 0.0
+    if kind in ("set", "ramp"):
+        if not isinstance(value, dict) or not value:
+            raise CueError('cue %d: %s takes an object of ids to values, like '
+                           '{"physarum.gain": 1.8}' % (i, kind))
+        if not all(isinstance(k, str) for k in value):
+            raise CueError("cue %d: parameter ids are strings" % i)
+        if kind == "ramp":
+            if "over" not in raw:
+                raise CueError("cue %d: ramp needs over (seconds)" % i)
+            seconds = _seconds(raw["over"], "over", i, minimum=0.0)
+        elif "glide" in raw:
+            seconds = _seconds(raw["glide"], "glide", i)
+    else:
+        if not isinstance(value, str) or not value.strip():
+            raise CueError("cue %d: %s takes a name" % (i, kind))
+        value = value.strip()
+    if kind != "ramp" and "over" in raw:
+        raise CueError("cue %d: over belongs to ramp" % i)
+    if kind != "set" and "glide" in raw:
+        raise CueError("cue %d: glide belongs to set" % i)
+    return Cue(i, at, kind, value, seconds)
+
+
+def parse_cues(obj, problems=None) -> List[Cue]:
+    """A cue list from parsed JSON, sorted by time.
+
+    Raises `CueError` at the first cue with a broken shape. With a
+    `problems` list, every such cue is recorded there as ``(index,
+    message)`` and left out, and the cues that do parse are returned: a
+    rehearsal gets every problem in one pass. A file that is not a cue list
+    at all raises either way."""
     if isinstance(obj, dict) and isinstance(obj.get("cues"), list):
         obj = obj["cues"]
     if not isinstance(obj, list):
@@ -83,43 +133,12 @@ def parse_cues(obj) -> List[Cue]:
         raise CueError("too many cues (%d, the limit is %d)" % (len(obj), MAX_CUES))
     cues = []
     for i, raw in enumerate(obj):
-        if not isinstance(raw, dict):
-            raise CueError("cue %d: a cue is an object like "
-                           '{"at": 0, "look": "veinwork"}' % i)
-        unknown = set(raw) - set(KINDS) - _EXTRA
-        if unknown:
-            raise CueError("cue %d: unknown key %s (a cue has at, plus one of %s)"
-                           % (i, ", ".join(sorted(map(str, unknown))),
-                              ", ".join(KINDS)))
-        if "at" not in raw:
-            raise CueError("cue %d: missing at (seconds from the start)" % i)
-        at = _seconds(raw["at"], "at", i)
-        kinds = [k for k in KINDS if k in raw]
-        if len(kinds) != 1:
-            raise CueError("cue %d: needs exactly one of %s" % (i, ", ".join(KINDS)))
-        kind = kinds[0]
-        value, seconds = raw[kind], 0.0
-        if kind in ("set", "ramp"):
-            if not isinstance(value, dict) or not value:
-                raise CueError('cue %d: %s takes an object of ids to values, like '
-                               '{"physarum.gain": 1.8}' % (i, kind))
-            if not all(isinstance(k, str) for k in value):
-                raise CueError("cue %d: parameter ids are strings" % i)
-            if kind == "ramp":
-                if "over" not in raw:
-                    raise CueError("cue %d: ramp needs over (seconds)" % i)
-                seconds = _seconds(raw["over"], "over", i, minimum=0.0)
-            elif "glide" in raw:
-                seconds = _seconds(raw["glide"], "glide", i)
-        else:
-            if not isinstance(value, str) or not value.strip():
-                raise CueError("cue %d: %s takes a name" % (i, kind))
-            value = value.strip()
-        if kind != "ramp" and "over" in raw:
-            raise CueError("cue %d: over belongs to ramp" % i)
-        if kind != "set" and "glide" in raw:
-            raise CueError("cue %d: glide belongs to set" % i)
-        cues.append(Cue(i, at, kind, value, seconds))
+        try:
+            cues.append(_parse_one(i, raw))
+        except CueError as e:
+            if problems is None:
+                raise
+            problems.append((i, str(e)))
     cues.sort(key=lambda c: (c.at, c.index))
     return cues
 

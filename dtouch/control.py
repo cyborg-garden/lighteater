@@ -93,6 +93,9 @@ AGENT_DENIED = {
     "param.up.big": "use set with a parameter id",
 }
 MIC_COMMANDS = ("audio.toggle",)
+# How long a parameter or command cue waits after the cue that switches to
+# its mode: the switch takes the flash budget and lands on the next frame.
+MODE_SETTLE_S = 1.0
 
 # run.py's historical spelling of the particles mode
 MODE_ALIASES = {"flow": "particles"}
@@ -1079,12 +1082,15 @@ class ControlCore:
 
         return self._scene(run, "mode %s" % cls.id, "mode %s" % cls.id, info)
 
-    def _all_looks(self):
-        """[(mode class, [look names])], the active mode first."""
+    def _all_looks(self, first=None):
+        """[(mode class, [look names])], the active mode first (or the mode
+        `first`, for a cue list rehearsing where it will be)."""
         from .modes import REGISTRY
         host = self.host
-        order = [c for c in REGISTRY if c.id == host.mode.id] + [
-            c for c in REGISTRY if c.id != host.mode.id]
+        if first is None and host.mode is not None:
+            first = host.mode.id
+        order = [c for c in REGISTRY if c.id == first] + [
+            c for c in REGISTRY if c.id != first]
         return [(cls, [r["name"] for r in self._looks(cls)]) for cls in order]
 
     def _look_owner(self, name, looks=None):
@@ -1221,69 +1227,155 @@ class ControlCore:
 
     # ----- cues -----
     def check_cues(self, cues):
-        """Every problem that would stop a cue list from playing, checked
-        against the real tables: ids, values, ramp targets, looks, modes and
-        commands. An empty list means it can play."""
+        """Every problem that would stop a cue from landing when the list
+        plays, as sentences in the list's own order. An empty list means it
+        can play. See `_check_cues`."""
+        return [text for _, text in
+                sorted(self._check_cues(cues), key=lambda p: p[0])]
+
+    def _check_cues(self, cues):
+        """[(cue index, problem)] against the real tables: ids, values,
+        ramp targets, looks, modes and commands.
+
+        The list is walked in time order with the mode it would be in at
+        each cue: it starts in the mode that is running, and a `mode` cue
+        or a `look` owned by another mode moves it. A parameter or command
+        of a mode the list is not in at that moment is a problem here, the
+        way it is a refusal when the list plays; so is one that comes
+        sooner than `MODE_SETTLE_S` after the switch to its mode, and so is
+        switching sound react on where the microphone may not be opened."""
         from .modes import REGISTRY
+        host = self.host
         problems = []
-        known = {}
-        for cls in REGISTRY:
-            for p in self._static_table(cls):
-                known.setdefault(p.id, p)
-        for p in agent_params("global", self._shell_agent_params()):
-            known.setdefault(p.id, p)
-        commands = set()
-        for cls in REGISTRY:
-            commands |= set(getattr(cls, "COMMAND_HELP", {}))
-        commands |= {c.name for c in self.host.reg.commands()}
-        looks = self._all_looks()
+        tables = {cls.id: {p.id: p for p in self._static_table(cls)}
+                  for cls in REGISTRY}
+        shell = {p.id: p for p in
+                 agent_params("global", self._shell_agent_params())}
+        titles = {cls.id: cls.title for cls in REGISTRY}
+        mode_cmds = {cls.id: set(getattr(cls, "COMMAND_HELP", {}))
+                     for cls in REGISTRY}
+        every_mode_cmd = set().union(*mode_cmds.values()) if mode_cmds else set()
+        shell_cmds = {c.name for c in host.reg.commands()} - every_mode_cmd
+        # where the list is: None until it says (nothing is running)
+        at_mode = host.mode.id if host.mode is not None else None
+        switched_at = None
+
+        def too_soon(c, what, scope):
+            """A cue for the mode the list has only just switched to."""
+            if (switched_at is None or scope != at_mode
+                    or c.at - switched_at >= MODE_SETTLE_S):
+                return False
+            problems.append((c.index, "%s: %s comes %g s after the switch to "
+                             "%s; allow %g s for the switch to land"
+                             % (where, what, c.at - switched_at,
+                                titles[at_mode], MODE_SETTLE_S)))
+            return True
+
+        def find_param(pid):
+            """(ParamDef, None), or (None, why it is not there now)."""
+            if at_mode is None:
+                for table in list(tables.values()) + [shell]:
+                    if pid in table:
+                        return table[pid], None
+                return None, "no parameter %s" % pid
+            p = tables[at_mode].get(pid) or shell.get(pid)
+            if p is not None:
+                return p, None
+            scope = pid.split(".", 1)[0]
+            for mid, table in tables.items():
+                if pid in table:
+                    if scope == mid:
+                        return None, ("%s belongs to %s and the list is in "
+                                      "%s at this cue; switch with a mode "
+                                      "cue first" % (pid, titles[mid],
+                                                     titles[at_mode]))
+                    return None, ("%s is not available in %s (the mode has "
+                                  "its own control for it)"
+                                  % (pid, titles[at_mode]))
+            return None, "no parameter %s" % pid
+
         for c in cues:
             where = "cue %d (at %g)" % (c.index, c.at)
             if c.kind in ("set", "ramp"):
                 for pid, val in c.value.items():
-                    p = known.get(pid)
+                    p, why = find_param(pid)
                     if p is None:
-                        problems.append("%s: no parameter %s" % (where, pid))
+                        problems.append((c.index, "%s: %s" % (where, why)))
                         continue
                     if p.locked:
-                        problems.append("%s: %s" % (where, p.locked))
+                        problems.append((c.index, "%s: %s" % (where, p.locked)))
                         continue
                     if c.kind == "ramp" and p.type != "slider":
-                        problems.append("%s: %s is not a slider; use set"
-                                        % (where, pid))
+                        problems.append((c.index, "%s: %s is not a slider; "
+                                         "use set" % (where, pid)))
                         continue
                     try:
-                        coerce(p, val)
+                        target, _ = coerce(p, val)
                     except BadValue as e:
-                        problems.append("%s: %s" % (where, e))
+                        problems.append((c.index, "%s: %s" % (where, e)))
+                        continue
+                    if p.id == "global.audio" and target:
+                        no = self._mic_no()
+                        if no is not None:
+                            problems.append((c.index, "%s: %s" % (where, no)))
+                            continue
+                    no = self._would_not_hold(p, target)
+                    if no is not None:
+                        problems.append((c.index, "%s: %s" % (where, no)))
+                        continue
+                    too_soon(c, pid, p.scope)
             elif c.kind == "mode":
-                if self._mode_class(c.value) is None:
-                    problems.append("%s: no mode %s" % (where, c.value))
+                cls = self._mode_class(c.value)
+                if cls is None:
+                    problems.append((c.index, "%s: no mode %s"
+                                     % (where, c.value)))
+                elif cls.id != at_mode:
+                    at_mode, switched_at = cls.id, c.at
             elif c.kind == "look":
-                if self._look_owner(c.value, looks)[0] is None:
-                    problems.append("%s: no look %s" % (where, c.value))
+                cls = self._look_owner(c.value, self._all_looks(at_mode))[0]
+                if cls is None:
+                    problems.append((c.index, "%s: no look %s"
+                                     % (where, c.value)))
+                elif cls.id != at_mode:
+                    at_mode, switched_at = cls.id, c.at
             elif c.kind == "do":
-                if c.value not in commands:
-                    problems.append("%s: no command %s" % (where, c.value))
-                elif not self._agent_may(c.value)["agent"]:
-                    problems.append("%s: %s" % (where,
-                                                self._agent_may(c.value)["why"]))
+                name = c.value
+                owners = [mid for mid, names in mode_cmds.items()
+                          if name in names]
+                here = at_mode is None or at_mode in owners
+                if not owners and name not in shell_cmds:
+                    problems.append((c.index, "%s: no command %s"
+                                     % (where, name)))
+                elif owners and not here:
+                    problems.append((c.index, "%s: %s is a %s command and "
+                                     "the list is in %s at this cue"
+                                     % (where, name, titles[owners[0]],
+                                        titles[at_mode])))
+                elif not self._agent_may(name)["agent"]:
+                    problems.append((c.index, "%s: %s"
+                                     % (where, self._agent_may(name)["why"])))
+                elif owners:
+                    too_soon(c, name, at_mode)
         return problems
 
     def _op_cue(self, cues=None, action="play", actor="agent"):
         if action == "stop":
             was = self.cues.stop()
-            self._event("cue_stop")
+            self._event("cue_stop", reason="asked")
             return _ok("applied", "applied: cues stopped" if was else
                        "applied: no cues were playing", cue=self.cues.info())
         if action not in ("play", "check"):
             return _refused("bad_request", "cue action is play, check or stop")
         title = cues.get("title", "") if isinstance(cues, dict) else ""
+        found = []
         try:
-            parsed = parse_cues(cues)
+            # a cue with a broken shape is a problem like any other: the
+            # rest of the list is still checked, so one pass lists them all
+            parsed = parse_cues(cues, problems=found)
         except CueError as e:
             return _refused("bad_cues", str(e), problems=[str(e)])
-        problems = self.check_cues(parsed)
+        found += self._check_cues(parsed)
+        problems = [text for _, text in sorted(found, key=lambda p: p[0])]
         if problems:
             return _refused("bad_cues", "%d problem%s: %s"
                             % (len(problems), "" if len(problems) == 1 else "s",
@@ -1296,11 +1388,24 @@ class ControlCore:
         if lease is not None:
             return self._note(lease, "cue")
         self._acting(actor)
+        replaced, words = None, ""
+        if self.cues.playing:
+            # one list plays at a time: the new one takes over, out loud
+            old = self.cues.info()
+            replaced = {"title": old["title"], "position_s": old["position_s"],
+                        "fired": old["fired"], "total": old["total"]}
+            self._event("cue_stop", reason="replaced", **replaced)
+            words = (" (replaced a list at %.1f s, %d of %d fired)"
+                     % (old["position_s"], old["fired"], old["total"]))
         self.cues.load(parsed, title)
         self._event("cue_start", cues=len(parsed),
                     duration_s=self.cues.duration)
-        return _ok("playing", "playing: %d cues over %.1f s"
-                   % (len(parsed), self.cues.duration), cue=self.cues.info())
+        out = _ok("playing", "playing: %d cues over %.1f s%s"
+                  % (len(parsed), self.cues.duration, words),
+                  cue=self.cues.info())
+        if replaced is not None:
+            out["replaced"] = replaced
+        return out
 
     def _tick_cues(self, dt):
         if not self.cues.playing:
