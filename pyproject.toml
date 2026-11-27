@@ -29,6 +29,11 @@ dependencies = [
     "pyobjc-framework-AVFoundation>=10.0; sys_platform == 'darwin'",  # camera selection by name
 ]
 
+[project.scripts]
+# The one command: `lighteater` starts the instrument, the other verbs drive
+# a running one (dtouch/cli.py; docs/AGENT.md).
+lighteater = "dtouch.cli:entry"
+
 [project.optional-dependencies]
 audio = ["sounddevice>=0.4"]
 # person matte (selfie segmentation); not needed for the default.

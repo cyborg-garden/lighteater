@@ -1,0 +1,917 @@
+"""`lighteater`: start the instrument, and drive a running one.
+
+    lighteater                        start the instrument (same as `run`)
+    lighteater run [flags]            start it; `run --help` lists the flags
+    lighteater sessions               the instruments running now
+    lighteater describe               every mode, parameter, command and look
+    lighteater status                 mode, look, fps, who is flying
+    lighteater get [ID]               one value, or all of the active mode's
+    lighteater set ID VALUE [--glide S]
+    lighteater do COMMAND
+    lighteater mode NAME
+    lighteater look NAME
+    lighteater snap [PATH]            save the clean output frame, print its path
+    lighteater watch                  NDJSON: status and events as they happen
+    lighteater cue FILE|-             play a cue list (docs/AGENT.md)
+    lighteater handback               the person hands the controls to the agent
+    lighteater stop                   end a running instrument
+    lighteater doctor                 check this install
+
+Every verb takes ``--json``. Without it a reply is one plain sentence that
+says whether the change was applied, is gliding, was deferred, or was
+refused and why. Exit status: 0 done, 1 refused, 2 could not ask.
+
+`lighteater run` starts the control server by default (loopback only, with
+a token in a session file only this user can read); ``--no-control`` leaves
+it off. The legacy launcher (experiments/05-live-webcam/run.py) is a shim
+over `run_instrument` with control off unless ``--control`` is given.
+
+The client verbs talk to the server with the standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import multiprocessing
+import os
+import sys
+import time
+
+from . import presets as _presets
+from . import session as _session
+from .camera import list_cameras
+from .live import live
+from .modes import REGISTRY, mode_by_id
+from .modes.bender import BenderMode
+from .modes.dithergirl import DitherGirlMode
+from .modes.particles import ParticlesMode
+from .modes.physarum import PhysarumMode
+from .shell import Host
+
+VERBS = ("run", "sessions", "describe", "status", "get", "set", "do", "mode",
+         "look", "snap", "watch", "cue", "handback", "stop", "doctor")
+HEADLESS_FPS = 30.0
+
+
+# ----------------------------------------------------------------------
+# the launcher (moved here from experiments/05-live-webcam/run.py)
+# ----------------------------------------------------------------------
+
+def parse_wh(s):
+    a, b = s.lower().split("x")
+    return int(a), int(b)
+
+
+# Engine flags that only Particles/flow can honour. A value different from the
+# default is an explicit request, so it means "boot into flow" (DESIGN.md §3:
+# CLI flags mean "boot into") — otherwise the flag would be silently dropped by
+# the state.json resume path, which constructs the mode with DEFAULT args.
+ENGINE_DEFAULTS = dict(matte="auto", grid="416x234", particles=200000,
+                       flock=False, glitch=False)
+
+
+def engine_flags_given(args):
+    """The particles-implying flags the user actually set, as CLI spellings."""
+    return ["--" + name for name, default in ENGINE_DEFAULTS.items()
+            if getattr(args, name) != default]
+
+
+def boot_mode_name(mode_arg, still_arg, particles_flags=False):
+    """Boot precedence: --mode > --still > engine flags > state.json.
+
+    --still PATH implies dithergirl unless --mode is given (DESIGN.md §3: CLI
+    flags mean 'boot into'). Any particles-implying engine flag set to a
+    non-default value (--matte/--grid/--particles/--flock/--glitch) boots flow
+    WITH those args. With no mode-implying flag at all, returns None — the
+    shell opens the HOME MENU with the last-used mode from state.json running
+    behind it and selected (§3, amended: launch opens on the menu; first run:
+    Particles is the selection)."""
+    if mode_arg:
+        return mode_arg
+    if still_arg:
+        return "dithergirl"
+    return "flow" if particles_flags else None
+
+
+# The --mode spellings vs Mode.id — the launcher predates the registry, so
+# 'flow' is the CLI name for the particles mode ('grid' is the legacy
+# non-shell path and owns no looks).
+MODE_ARG = {"particles": "flow", "dithergirl": "dithergirl", "physarum": "physarum",
+            "bender": "bender"}
+MODE_ID = {v: k for k, v in MODE_ARG.items()}
+
+
+def preset_owners(name, path="presets.json"):
+    """Mode ids whose look set contains `name`, in REGISTRY order — built-ins
+    plus that mode's saved looks, exactly what the shell would resolve."""
+    return [cls.id for cls in REGISTRY
+            if name in _presets.load(path, mode=cls.id,
+                                     builtin=getattr(cls, "BUILTIN", {}))]
+
+
+def resolve_preset(name, boot, path="presets.json"):
+    """Resolve `--preset NAME` against a real mode's looks. Returns
+    (boot_mode_arg, preset) and prints the note when it had to choose.
+
+    `--preset` is NOT an entry in ENGINE_DEFAULTS on purpose. That rule is
+    "any non-default value boots flow", and a preset name can legitimately
+    belong to either mode — it would send every Dither look to Particles.
+    The name is resolved against the modes' actual look sets instead:
+
+    - No higher-precedence mode flag: the mode that OWNS the look boots. The
+      name IS the request.
+    - One already chosen (--mode / --still / an engine flag): that wins, per
+      the documented precedence. A look it does not own is called out and we
+      land on that mode's safe_look, rather than silently starting on
+      whatever index 0 happens to be.
+    - A name no mode owns is called out, and the normal resume happens.
+    """
+    if not name:
+        return boot, name
+    owners = preset_owners(name, path)
+    if boot is None:
+        if not owners:
+            print('note: no preset named "%s" - booting the last-used look'
+                  % name)
+            return None, None
+        if len(owners) > 1:
+            print('note: "%s" is a look in %s - booting %s'
+                  % (name, " and ".join(mode_by_id(m).title for m in owners),
+                     mode_by_id(owners[0]).title))
+        return MODE_ARG[owners[0]], name
+    cls = mode_by_id(MODE_ID.get(boot))
+    if cls is None:                       # 'grid': the legacy path has no looks
+        print('note: --preset %s ignored - %s has no looks' % (name, boot))
+        return boot, None
+    if cls.id in owners:
+        return boot, name
+    safe = cls().safe_look()
+    print('note: preset "%s" is not a %s look - booting %s'
+          % (name, cls.title, safe))
+    return boot, safe
+
+
+def build_run_parser(prog="lighteater run", control_default=True):
+    ap = argparse.ArgumentParser(
+        prog=prog,
+        description="Start the instrument. With no mode flag it opens on the "
+                    "home menu with the last-used mode behind it.",
+        epilog="The control server is %s by default here: it listens on "
+               "127.0.0.1 only, on a random port, and needs the token in "
+               "this user's session file (`lighteater sessions`). %s"
+               % ("ON" if control_default else "OFF",
+                  "--no-control leaves it off." if control_default
+                  else "--control turns it on."))
+    ap.add_argument("--mode", default=None,
+                    choices=["flow", "grid", "dithergirl", "physarum", "bender"])
+    ap.add_argument("--still", default=None, metavar="PATH",
+                    help="load a still image (implies --mode dithergirl)")
+    ap.add_argument("--ui", default="panel", choices=["panel", "keys"],
+                    help="panel = render + slider window (default); keys = render only")
+    ap.add_argument("--audio", action="store_true", help="start with mic reactivity on")
+    ap.add_argument("--device", default="builtin",
+                    help="'builtin' (laptop cam), an index, or a name substring")
+    ap.add_argument("--matte", default="auto",
+                    choices=["auto", "motion", "saliency", "person", "edges", "luma"])
+    ap.add_argument("--preset", default=None,
+                    help="named look: abstract | portrait | textured | embers | aurora | <your saved>")
+    ap.add_argument("--res", default="1920x1080")
+    ap.add_argument("--grid", default="416x234")
+    ap.add_argument("--particles", type=int, default=200000,
+                    help="max particles allocated; the Count slider scales how many render")
+    ap.add_argument("--list-cameras", action="store_true")
+    ap.add_argument("--flock", action="store_true",
+                    help="start with boids steering on the particle cloud (MOTION panel)")
+    ap.add_argument("--glitch", action="store_true",
+                    help="start with the circuit-bent post-FX chain on (SIGNAL panel)")
+    ap.add_argument("--no-mirror", action="store_true")
+    # ----- control, sources and files -----
+    grp = ap.add_mutually_exclusive_group()
+    grp.add_argument("--control", dest="control", action="store_true",
+                     default=control_default,
+                     help="start the loopback control server%s"
+                          % (" (the default)" if control_default else ""))
+    grp.add_argument("--no-control", dest="control", action="store_false",
+                     help="do not start the control server%s"
+                          % ("" if control_default else " (the default)"))
+    ap.add_argument("--source", default="camera", metavar="FILE|synthetic|camera",
+                    help="where frames come from: the camera (default), a "
+                         "video or image file, or a built-in synthetic "
+                         "picture. A file or synthetic opens no device.")
+    ap.add_argument("--headless", action="store_true",
+                    help="no window. Needs --source FILE or --source "
+                         "synthetic: a headless run never opens the camera")
+    ap.add_argument("--frames", type=int, default=None, metavar="N",
+                    help="stop after N frames (for scripts and CI)")
+    ap.add_argument("--smoke", action="store_true",
+                    help="run a few frames of every mode with no window and "
+                         "no camera, then exit 0 if all of them drew")
+    ap.add_argument("--presets", default=None, metavar="PATH",
+                    help="looks file (default: presets.json in the user data folder)")
+    ap.add_argument("--state", default=None, metavar="PATH",
+                    help="autosave file (default: state.json in the user data folder)")
+    ap.add_argument("--rec-dir", default=None, metavar="DIR",
+                    help="where recordings go (default: recordings/ in the "
+                         "user data folder)")
+    ap.add_argument("--json", action="store_true",
+                    help="print the session (pid, port) as one JSON line at start")
+    return ap
+
+
+def run_instrument(argv=None, deps=None, control_default=True,
+                   prog="lighteater run"):
+    """Parse launch flags and run the instrument. Returns an exit status.
+
+    `deps` is where the heavy names are looked up (Host, the mode classes,
+    `live`, `resolve_preset`): this module by default, the legacy launcher
+    module when it calls in, so its tests can stand fakes in.
+    """
+    from . import paths
+    from .consent import NotAllowed, mic_allowed
+    deps = deps if deps is not None else sys.modules[__name__]
+    ap = build_run_parser(prog, control_default)
+    args = ap.parse_args(argv)
+
+    if args.list_cameras:
+        cams = deps.list_cameras()
+        if not cams:
+            print("  (camera enumeration unavailable on this platform)")
+        for i, name, dtype in cams:
+            tag = dtype.replace("AVCaptureDeviceType", "")
+            print(f"  [{i}] {name}  ({tag})")
+        return 0
+    if args.smoke:
+        return smoke(as_json=args.json)
+
+    device = int(args.device) if args.device.isdigit() else args.device
+    given = engine_flags_given(args)
+    boot = boot_mode_name(args.mode, args.still, particles_flags=bool(given))
+    if given and boot != "flow":
+        # a higher-precedence flag won; say so instead of dropping the flag —
+        # but only for flags the boot mode really drops (physarum eats --matte)
+        used = {"physarum": {"--matte"}}.get(boot, set())
+        ignored = [f for f in given if f not in used]
+        if ignored:
+            print("note: %s ignored - booting %s" % (", ".join(ignored), boot))
+    files = paths.user_files(args.presets, args.state, args.rec_dir)
+    # --preset resolves against a mode's real looks; with no mode-implying
+    # flag, the mode that owns the named look is the one that boots
+    boot, preset = deps.resolve_preset(args.preset, boot,
+                                       files["presets_path"])
+    res = parse_wh(args.res)
+
+    source = None
+    if args.source != "camera":
+        from .framesource import make_source
+        try:
+            source = make_source(args.source, (min(res[0], 1280),
+                                               min(res[1], 720)))
+        except (OSError, ValueError) as e:
+            print("lighteater: %s" % e, file=sys.stderr)
+            return 2
+    if args.headless and source is None:
+        print("lighteater: --headless needs --source FILE or --source "
+              "synthetic (a headless run never opens the camera)",
+              file=sys.stderr)
+        return 2
+    audio = args.audio
+    if audio:
+        ok, why = mic_allowed()
+        if not ok:
+            print("note: --audio ignored - the microphone is not opened "
+                  "unasked (%s)" % why)
+            audio = False
+
+    if boot == "grid":
+        deps.live(device=device, res=res, mirror=not args.no_mirror)
+        return 0
+    # thin launcher: shell + mode (DESIGN.md §8 step 6)
+    if boot is None:
+        mode = None      # shell opens the home menu over the last-used mode (§3)
+    elif boot == "dithergirl":
+        mode = deps.DitherGirlMode(still=bool(args.still))
+    elif boot == "physarum":
+        mode = deps.PhysarumMode(matte=args.matte)
+    elif boot == "bender":
+        mode = deps.BenderMode()
+    else:
+        mode = deps.ParticlesMode(matte=args.matte, grid=parse_wh(args.grid),
+                                  n=args.particles, flock=args.flock,
+                                  glitch=args.glitch)
+    kw = dict(device=device, res=res, preset=preset, audio=audio,
+              still=args.still, panel=(args.ui == "panel"),
+              mirror=not args.no_mirror, **files)
+    if source is not None:
+        kw["source"] = source
+    if args.headless:
+        kw["show"] = False
+        kw["fps_cap"] = HEADLESS_FPS
+    if args.frames is not None:
+        kw["max_frames"] = args.frames
+    host = deps.Host(mode, **kw)
+
+    server = None
+    if args.control:
+        from .control import ControlCore
+        from .server import ControlServer
+        core = ControlCore(host)
+        info = {"mode": boot and MODE_ID.get(boot, boot),
+                "window": not args.headless, "source": args.source}
+        try:
+            server = ControlServer(core, info=info).start()
+        except OSError as e:
+            print("note: control server not started (%s)" % e)
+        else:
+            if args.json:
+                print(json.dumps({"pid": os.getpid(), "port": server.port,
+                                  "address": server.address,
+                                  "session_file": server.session_file}),
+                      flush=True)
+            else:
+                print("control: 127.0.0.1:%d  (pid %d; `lighteater describe` "
+                      "from another terminal)" % (server.port, os.getpid()),
+                      flush=True)
+    try:
+        host.run()
+    except NotAllowed as e:
+        print("lighteater: %s" % e, file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if server is not None:
+            server.close()
+    return 0
+
+
+def smoke(as_json=False, frames=5, size=(320, 180)):
+    """A few frames of every mode with no window, no camera and none of the
+    user's files, through the control core. 0 when every mode drew."""
+    import tempfile
+    from .control import ControlCore
+    from .framesource import SyntheticSource
+    rows, ok_all = [], True
+    with tempfile.TemporaryDirectory(prefix="lighteater-smoke-") as tmp:
+        for cls in REGISTRY:
+            row = {"mode": cls.id, "ok": False}
+            mode = None
+            try:
+                mode = cls()
+                host = Host(mode, source=SyntheticSource(size), res=size,
+                            show=False, preset=None, max_frames=frames,
+                            presets_path=os.path.join(tmp, "presets.json"),
+                            state_path=os.path.join(tmp, "state.json"),
+                            rec_dir=os.path.join(tmp, "rec"))
+                core = ControlCore(host)
+                count, out = host.run()
+                d = core.describe()
+                drew = out is not None and tuple(out.shape[:2]) == (size[1],
+                                                                   size[0])
+                row.update(ok=bool(count == frames and drew
+                                   and d["modes"][cls.id]["params"]),
+                           frames=count,
+                           params=len(d["modes"][cls.id]["params"]),
+                           brightness=round(float(host.limiter.luminance), 4))
+            except Exception as e:                   # noqa: BLE001
+                row["error"] = "%s: %s" % (type(e).__name__, e)
+            finally:
+                if mode is not None:
+                    try:
+                        (getattr(mode, "really_stop", None) or mode.stop)()
+                    except Exception:                # noqa: BLE001
+                        pass
+            ok_all = ok_all and row["ok"]
+            rows.append(row)
+    if as_json:
+        print(json.dumps({"ok": ok_all, "modes": rows}))
+    else:
+        for r in rows:
+            if r["ok"]:
+                print("ok    %-11s %d frames, %d parameters, brightness %.3f"
+                      % (r["mode"], r["frames"], r["params"], r["brightness"]))
+            else:
+                print("FAIL  %-11s %s" % (r["mode"], r.get("error", "did not draw")))
+        print("smoke: %s" % ("all modes drew" if ok_all else "FAILED"))
+    return 0 if ok_all else 1
+
+
+# ----------------------------------------------------------------------
+# the client: talk to a running instrument
+# ----------------------------------------------------------------------
+
+class ClientError(Exception):
+    """Could not ask the instrument at all (exit status 2)."""
+
+
+def _request(sess, method, path, body=None, timeout=10.0, raw=False):
+    """One HTTP request to a session. Returns parsed JSON, or (bytes,
+    headers) with `raw`."""
+    import urllib.error
+    import urllib.request
+    url = "http://127.0.0.1:%d%s" % (int(sess["port"]), path)
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Authorization", "Bearer %s" % sess["token"])
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            payload, headers = r.read(), r.headers
+    except urllib.error.HTTPError as e:
+        payload, headers = e.read(), e.headers
+        if raw:
+            try:
+                return json.loads(payload.decode("utf-8")), headers
+            except ValueError:
+                raise ClientError("the instrument answered HTTP %d" % e.code)
+    except (urllib.error.URLError, OSError) as e:
+        raise ClientError("could not reach the instrument on port %s (%s)"
+                          % (sess["port"], getattr(e, "reason", e)))
+    if raw:
+        return payload, headers
+    try:
+        return json.loads(payload.decode("utf-8"))
+    except ValueError:
+        raise ClientError("the instrument sent something that is not JSON")
+
+
+def _session_for(args):
+    pid = getattr(args, "session", None) or os.environ.get("LIGHTEATER_SESSION")
+    sess, problem = _session.find(pid)
+    if sess is None:
+        raise ClientError(problem)
+    return sess
+
+
+def _finish(reply, args, text=None):
+    """Print a reply and turn it into an exit status."""
+    if getattr(args, "json", False):
+        print(json.dumps(reply, indent=None))
+    else:
+        print(text if text is not None else reply.get("message") or
+              json.dumps(reply))
+    return 0 if reply.get("ok") else 1
+
+
+def _value(text):
+    """A CLI value as JSON when it is JSON (1.8, true, "x"), else as text."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def cmd_sessions(args):
+    live = _session.list_sessions()
+    rows = []
+    for s in live:
+        row = {"pid": s["pid"], "port": s["port"],
+               "uptime_s": round(max(time.time() - s.get("started", 0), 0)),
+               "window": s.get("window"), "source": s.get("source"),
+               "stop": "lighteater stop --session %s" % s["pid"]}
+        try:
+            st = _request(s, "GET", "/status", timeout=3.0)
+            row.update(mode=st.get("mode"), look=st.get("look"),
+                       pilot=st.get("pilot"), fps=st.get("fps"))
+        except ClientError as e:
+            row["unreachable"] = str(e)
+        rows.append(row)
+    if args.json:
+        print(json.dumps({"ok": True, "sessions": rows}))
+        return 0
+    if not rows:
+        print("no instrument is running. Start one: lighteater run "
+              "(--headless --source synthetic for no window, no camera)")
+        return 0
+    for r in rows:
+        if "unreachable" in r:
+            print("pid %-7s port %-6s not answering (%s)"
+                  % (r["pid"], r["port"], r["unreachable"]))
+        else:
+            print("pid %-7s port %-6s %s / %s, %s flying, %s fps, up %ds%s"
+                  % (r["pid"], r["port"], r["mode"], r["look"], r["pilot"],
+                     r["fps"], r["uptime_s"],
+                     "" if r.get("window") else ", no window"))
+    return 0
+
+
+def _describe_text(d, mode=None):
+    lines = []
+    act = d.get("active") or {}
+    lines.append("lighteater: %s" % (
+        "running %s / %s, %s flying" % (act.get("mode"), act.get("look"),
+                                        (d.get("pilot") or {}).get("pilot"))
+        if d.get("running") else "not running (static description)"))
+
+    def rows(params):
+        for pid, p in params.items():
+            if p["type"] == "slider":
+                rng = "%s..%s" % (_g(p["min"]), _g(p["max"]))
+            elif p["type"] == "cycle":
+                rng = "|".join(str(o) for o in p["options"])
+            elif p["type"] == "toggle":
+                rng = "on|off"
+            else:
+                rng = "number"
+            now = "" if "value" not in p else "  = %s" % _g(p["value"])
+            flags = "".join([" [agent-only]" if p.get("agent_only") else "",
+                             " [locked]" if p.get("locked") else "",
+                             " [idle now]" if p.get("visible") is False else ""])
+            lines.append("  %-26s %-7s %s%s%s" % (pid, p["type"], rng, now, flags))
+            lines.append("      %s" % p["tip"])
+    for mid, m in d["modes"].items():
+        if mode and mid != mode:
+            continue
+        lines.append("")
+        lines.append("%s (%s)%s: %s" % (m["title"], mid,
+                                        " ACTIVE" if m["active"] else "",
+                                        m["about"]))
+        lines.append("  looks: %s" % ", ".join(l["name"] for l in m["looks"]))
+        rows(m["params"])
+        for name, c in m["commands"].items():
+            lines.append("  do %-23s %s%s" % (name, c["help"], "" if c.get(
+                "agent", True) else "  [not for agents]"))
+    lines.append("")
+    lines.append("shared (every mode):")
+    rows(d["shared"]["params"])
+    for name, c in d["shared"]["commands"].items():
+        lines.append("  do %-23s %s%s" % (name, c["help"], "" if c.get(
+            "agent", True) else "  [not for agents]"))
+    lim = d["limits"]
+    lines.append("")
+    lines.append("limits: at most %d flashes a second on the output (cannot "
+                 "be turned off); one full-frame change per half second; a "
+                 "slider takes %g s to cross its range."
+                 % (lim["flash_limiter"]["max_flashes_per_s"],
+                    lim["slider_full_range_s"]))
+    lines.append("pilot: %s" % d["pilot"]["rule"])
+    return "\n".join(lines)
+
+
+def _g(v):
+    if isinstance(v, bool):
+        return "on" if v else "off"
+    if isinstance(v, float):
+        return "%g" % v
+    return str(v)
+
+
+def cmd_describe(args):
+    try:
+        sess = _session_for(args)
+    except ClientError:
+        if getattr(args, "session", None):
+            raise
+        # nothing running: the static description still answers "what can
+        # this instrument do"
+        from .control import ControlCore
+        host = Host(None, show=False)
+        d = ControlCore(host).describe()
+    else:
+        d = _request(sess, "GET", "/describe")
+    if args.mode and args.mode not in d.get("modes", {}):
+        raise ClientError("no mode %s; one of: %s"
+                          % (args.mode, ", ".join(d.get("modes", {}))))
+    if args.json:
+        if args.mode:
+            d = dict(d, modes={args.mode: d["modes"][args.mode]})
+        print(json.dumps(d))
+        return 0 if d.get("ok") else 1
+    print(_describe_text(d, args.mode))
+    return 0
+
+
+def cmd_status(args):
+    st = _request(_session_for(args), "GET", "/status")
+    if args.json or not st.get("ok"):
+        return _finish(st, args)
+    touch = st.get("human_last_touch")
+    lines = [st["message"],
+             "brightness %.3f  motion %.3f  frame %d  %dx%d  source %s"
+             % (st["brightness"], st["motion"], st["frame"], st["res"][0],
+                st["res"][1], st["source"])]
+    if touch:
+        lines.append("a person last touched the controls %.0f s ago (%s)"
+                     % (touch["ago_s"], touch["what"]))
+    if st["glides"]:
+        lines.append("gliding: " + ", ".join(
+            "%s -> %s in %.1fs" % (k, _g(v["target"]), v["lands_in_s"])
+            for k, v in st["glides"].items()))
+    if st["waiting_changes"]:
+        lines.append("waiting on the flash budget: " + ", ".join(
+            st["waiting_changes"]))
+    if st["flash_limiter"]["active"]:
+        lines.append("the flash limiter is holding the output right now")
+    if st["cue"]["playing"]:
+        lines.append("cues: %d of %d fired, at %.1f s"
+                     % (st["cue"]["fired"], st["cue"]["total"],
+                        st["cue"]["position_s"]))
+    return _finish(st, args, "\n".join(lines))
+
+
+def cmd_get(args):
+    from urllib.parse import quote
+    path = "/get" + ("?id=" + quote(args.id) if args.id else "")
+    r = _request(_session_for(args), "GET", path)
+    if args.json or not r.get("ok") or args.id:
+        return _finish(r, args)
+    text = "\n".join("%-28s %s" % (k, _g(v)) for k, v in r["values"].items())
+    return _finish(r, args, text)
+
+
+def _post(args, path, body):
+    body = dict(body)
+    if getattr(args, "actor", None):
+        body["actor"] = args.actor
+    return _finish(_request(_session_for(args), "POST", path, body), args)
+
+
+def cmd_set(args):
+    return _post(args, "/set", {"id": args.id, "value": _value(args.value),
+                                "glide": args.glide})
+
+
+def cmd_do(args):
+    return _post(args, "/do", {"command": args.command})
+
+
+def cmd_mode(args):
+    return _post(args, "/mode", {"name": args.name})
+
+
+def cmd_look(args):
+    return _post(args, "/look", {"name": args.name})
+
+
+def cmd_handback(args):
+    r = _request(_session_for(args), "POST", "/handback", {"actor": "human"})
+    return _finish(r, args)
+
+
+def cmd_stop(args):
+    return _finish(_request(_session_for(args), "POST", "/stop", {}), args)
+
+
+def cmd_snap(args):
+    from . import paths
+    sess = _session_for(args)
+    path = args.path
+    fmt = args.format
+    if fmt is None:
+        fmt = "jpg" if path and path.lower().endswith((".jpg", ".jpeg")) else "png"
+    if not path:
+        d = paths.ensure_dir(os.path.join(paths.runtime_dir(), "snaps"),
+                             private=True)
+        path = os.path.join(d, "snap-%s.%s" % (time.strftime("%Y%m%d-%H%M%S"),
+                                               fmt))
+    q = ("?w=%d" % args.width) if args.width else ""
+    payload, headers = _request(sess, "GET", "/snapshot.%s%s"
+                                % ("jpg" if fmt == "jpg" else "png", q),
+                                raw=True)
+    if isinstance(payload, dict):                    # a refusal, not a picture
+        return _finish(payload, args)
+    path = os.path.abspath(os.path.expanduser(path))
+    with open(path, "wb") as f:
+        f.write(payload)
+    reply = {"ok": True, "result": "saved", "path": path, "bytes": len(payload),
+             "mode": headers.get("X-LightEater-Mode"),
+             "look": headers.get("X-LightEater-Look"),
+             "frame": headers.get("X-LightEater-Frame"),
+             "message": path}
+    return _finish(reply, args)
+
+
+def cmd_watch(args):
+    import urllib.error
+    import urllib.request
+    sess = _session_for(args)
+    q = "?every=%g" % args.every
+    if args.seconds is not None:
+        q += "&seconds=%g" % args.seconds
+    req = urllib.request.Request("http://127.0.0.1:%d/watch%s"
+                                 % (int(sess["port"]), q))
+    req.add_header("Authorization", "Bearer %s" % sess["token"])
+    try:
+        with urllib.request.urlopen(req, timeout=max(args.every * 4, 15)) as r:
+            for line in r:
+                sys.stdout.write(line.decode("utf-8"))
+                sys.stdout.flush()
+    except KeyboardInterrupt:
+        return 0
+    except (urllib.error.URLError, OSError) as e:
+        raise ClientError("the watch feed ended (%s)" % getattr(e, "reason", e))
+    return 0
+
+
+def cmd_cue(args):
+    if args.stop:
+        return _post(args, "/cue", {"action": "stop"})
+    if not args.file:
+        raise ClientError("cue needs a file (or - for standard input), or --stop")
+    try:
+        text = sys.stdin.read() if args.file == "-" else open(
+            os.path.expanduser(args.file), encoding="utf-8").read()
+    except OSError as e:
+        raise ClientError("could not read %s (%s)" % (args.file, e))
+    try:
+        cues = json.loads(text)
+    except ValueError as e:
+        raise ClientError("the cue file is not JSON (%s)" % e)
+    body = {"cues": cues, "action": "check" if args.check else "play"}
+    r = _request(_session_for(args), "POST", "/cue", body)
+    if not args.json and not r.get("ok") and r.get("problems"):
+        print("refused: the cue list has problems")
+        for p in r["problems"]:
+            print("  " + p)
+        return 1
+    return _finish(r, args)
+
+
+def cmd_doctor(args):
+    """Check this install without opening a window, a camera or a mic."""
+    import importlib.util
+    import platform
+    from . import paths
+    from .consent import camera_allowed, mic_allowed
+    checks = []
+
+    def add(name, ok, detail, required=True):
+        checks.append({"check": name, "ok": bool(ok), "detail": str(detail),
+                       "required": required})
+
+    add("python", sys.version_info >= (3, 9),
+        "%s on %s" % (platform.python_version(), platform.platform()))
+    try:
+        import cv2
+        add("opencv", cv2.__version__.startswith("4."),
+            "%s (the panel is drawn for cv2 4.x)" % cv2.__version__)
+    except Exception as e:                            # noqa: BLE001
+        add("opencv", False, e)
+    for mod, required, why in (
+            ("numpy", True, ""), ("moderngl", True, "GPU modes"),
+            ("PIL", True, "snapshots"), ("imageio", True, "recording"),
+            ("imageio_ffmpeg", True, "recording"),
+            ("sounddevice", False, "sound react (optional)"),
+            ("mediapipe", False, "the person matte (optional)")):
+        found = importlib.util.find_spec(mod) is not None
+        add(mod, found, ("installed" if found else "not installed")
+            + (" - " + why if why else ""), required)
+    try:
+        import moderngl
+        ctx = moderngl.create_standalone_context()
+        add("gl context", True, "%s" % ctx.info.get("GL_RENDERER", "ok"))
+        ctx.release()
+    except Exception as e:                            # noqa: BLE001
+        add("gl context", False, "none (%s): GPU modes fall back or fail" % e,
+            required=False)
+    try:
+        d = paths.ensure_dir(paths.data_dir())
+        probe = os.path.join(d, ".write-test")
+        open(probe, "w").close()
+        os.remove(probe)
+        add("data folder", True, d)
+    except Exception as e:                            # noqa: BLE001
+        add("data folder", False, e)
+    try:
+        add("runtime folder", True,
+            paths.ensure_dir(paths.runtime_dir(), private=True))
+    except Exception as e:                            # noqa: BLE001
+        add("runtime folder", False, e)
+    ok, why = camera_allowed()
+    add("camera consent", True, ("allowed: " if ok else "not from here: ") + why,
+        required=False)
+    ok, why = mic_allowed()
+    add("microphone consent", True,
+        ("allowed: " if ok else "not from here: ") + why, required=False)
+    live = _session.list_sessions()
+    add("running instruments", True,
+        ", ".join("pid %s port %s" % (s["pid"], s["port"]) for s in live)
+        or "none", required=False)
+    healthy = all(c["ok"] for c in checks if c["required"])
+    if args.json:
+        print(json.dumps({"ok": healthy, "checks": checks}))
+    else:
+        for c in checks:
+            mark = "ok  " if c["ok"] else ("FAIL" if c["required"] else "note")
+            print("%s  %-20s %s" % (mark, c["check"], c["detail"]))
+        print("doctor: %s" % ("ready" if healthy else "something required is "
+                              "missing (see FAIL above)"))
+    return 0 if healthy else 1
+
+
+def build_parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true",
+                        help="print the reply as JSON")
+    common.add_argument("--session", metavar="PID", default=None,
+                        help="which running instrument (default: the only "
+                             "one; or $LIGHTEATER_SESSION)")
+    actor = argparse.ArgumentParser(add_help=False)
+    actor.add_argument("--as", dest="actor", choices=["agent", "human"],
+                       default=None,
+                       help="who is asking (default agent). A person at this "
+                            "terminal may say human: it is never refused and "
+                            "it takes the controls.")
+    ap = argparse.ArgumentParser(
+        prog="lighteater",
+        description="LightEater: a live video instrument. With no verb it "
+                    "starts the instrument (see `lighteater run --help`); "
+                    "the other verbs drive one that is running.",
+        epilog="`lighteater run` starts a loopback control server by default "
+               "(127.0.0.1, random port, token in this user's session file). "
+               "Agents: read docs/AGENT.md.")
+    sub = ap.add_subparsers(dest="verb", metavar="VERB")
+    sub.add_parser("run", add_help=False,
+                   help="start the instrument (control server ON by default)")
+    sub.add_parser("sessions", parents=[common],
+                   help="list the instruments running now").set_defaults(
+        fn=cmd_sessions)
+    p = sub.add_parser("describe", parents=[common],
+                       help="every mode, parameter, command and look")
+    p.add_argument("--mode", default=None, help="only this mode")
+    p.set_defaults(fn=cmd_describe)
+    sub.add_parser("status", parents=[common],
+                   help="mode, look, fps, who is flying, brightness, motion"
+                   ).set_defaults(fn=cmd_status)
+    p = sub.add_parser("get", parents=[common], help="read a parameter")
+    p.add_argument("id", nargs="?", default=None, metavar="ID")
+    p.set_defaults(fn=cmd_get)
+    p = sub.add_parser("set", parents=[common, actor], help="set a parameter")
+    p.add_argument("id", metavar="ID")
+    p.add_argument("value", metavar="VALUE")
+    p.add_argument("--glide", type=float, default=0.0, metavar="S",
+                   help="slide there over S seconds (sliders)")
+    p.set_defaults(fn=cmd_set)
+    p = sub.add_parser("do", parents=[common, actor], help="run a named command")
+    p.add_argument("command", metavar="COMMAND")
+    p.set_defaults(fn=cmd_do)
+    p = sub.add_parser("mode", parents=[common, actor], help="switch mode")
+    p.add_argument("name", metavar="NAME")
+    p.set_defaults(fn=cmd_mode)
+    p = sub.add_parser("look", parents=[common, actor], help="recall a look")
+    p.add_argument("name", metavar="NAME")
+    p.set_defaults(fn=cmd_look)
+    p = sub.add_parser("snap", parents=[common],
+                       help="save the clean output frame and print its path")
+    p.add_argument("path", nargs="?", default=None, metavar="PATH")
+    p.add_argument("--width", type=int, default=None, metavar="PX",
+                   help="scale down to this width")
+    p.add_argument("--format", choices=["png", "jpg"], default=None)
+    p.set_defaults(fn=cmd_snap)
+    p = sub.add_parser("watch", parents=[common],
+                       help="stream status and events as NDJSON")
+    p.add_argument("--every", type=float, default=1.0, metavar="S",
+                   help="seconds between status lines (default 1)")
+    p.add_argument("--seconds", type=float, default=None, metavar="S",
+                   help="stop after this long (default: until Ctrl-C)")
+    p.set_defaults(fn=cmd_watch)
+    p = sub.add_parser("cue", parents=[common, actor],
+                       help="play a cue list: a JSON file, or - for stdin")
+    p.add_argument("file", nargs="?", default=None, metavar="FILE|-")
+    p.add_argument("--check", action="store_true",
+                   help="check every id, value, look and command; play nothing")
+    p.add_argument("--stop", action="store_true", help="stop the cues playing")
+    p.set_defaults(fn=cmd_cue)
+    sub.add_parser("handback", parents=[common],
+                   help="the person hands the controls to the agent"
+                   ).set_defaults(fn=cmd_handback)
+    sub.add_parser("stop", parents=[common],
+                   help="end a running instrument").set_defaults(fn=cmd_stop)
+    sub.add_parser("doctor", parents=[common],
+                   help="check this install (opens nothing)").set_defaults(
+        fn=cmd_doctor)
+    return ap
+
+
+def main(argv=None):
+    """The `lighteater` console entry point. Returns an exit status."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # no verb, or launch flags with no verb: start the instrument
+    if not argv or (argv[0] not in VERBS and argv[0] not in ("-h", "--help")):
+        return run_instrument(argv)
+    if argv[0] == "run":
+        return run_instrument(argv[1:])
+    args = build_parser().parse_args(argv)
+    try:
+        return args.fn(args)
+    except ClientError as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "result": "refused",
+                              "error": "no_session", "reason": str(e),
+                              "message": str(e)}))
+        else:
+            print("lighteater: %s" % e, file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+def entry():
+    """Console-script target: freeze_support first (Circuit Bender bends in
+    a spawned worker; a frozen build must not re-run the launcher in it)."""
+    multiprocessing.freeze_support()
+    sys.exit(main())
+
+
+if __name__ == "__main__":
+    entry()
