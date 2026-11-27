@@ -207,6 +207,9 @@ SKIP = {
             "`audio` is asserted in test_gate_states_match_visibility",
     "input_idx": "system: still-image picker",
     "ph_quality_idx": "system: sim quality tier (save=False, nudge=False)",
+    "hands": "hardware: toggling it would start camera hand tracking",
+    "hand_knobs": "hands-gated; the tracker never runs here (the gate and "
+                  "the knobs are tested in test_hands_shell / test_hands_knobs)",
 }
 
 # attr -> the state overrides under which a show_when-gated control acts.
