@@ -301,3 +301,92 @@ def test_melt_hold_and_blocks_draw_only_while_mosh_is_on():
         assert not visible(SimpleNamespace(bd_mosh_idx=0), rows[attr])
         assert visible(SimpleNamespace(bd_mosh_idx=1), rows[attr])
     assert visible(SimpleNamespace(bd_mosh_idx=0), rows["bd_mosh_idx"])
+
+
+# ---------- the mode answers the performer ----------
+
+def _mode_run(frames, mosh_on, hands=None):
+    """The real mode, every frame bent in the caller (InlineWorker), on a
+    stub host at W x H; the outputs."""
+    from types import SimpleNamespace
+    from dtouch.bender_worker import InlineWorker
+
+    ui = SimpleNamespace()
+    host = SimpleNamespace(ui=ui, res=(W, H), hud=SimpleNamespace(
+        toasts=SimpleNamespace(flash=lambda *a, **k: None, hint=lambda *a, **k: None)))
+    if hands is not None:
+        host.hands = hands
+    m = BenderMode()
+    m.configure_ui(ui)
+    m.start(host)
+    m._worker.kill()
+    m._worker = InlineWorker()
+    ui.bd_mosh_idx = 1 if mosh_on else 0
+    outs = []
+    try:
+        for cam in frames:
+            m.next_due = -math.inf            # bend every frame, whatever the clock
+            outs.append(m.step(cam, None, DT))
+    finally:
+        m.stop()
+    return outs
+
+
+def _mad(a, b):
+    return float(np.abs(a.astype(np.float32) - b.astype(np.float32)).mean())
+
+
+def test_the_mode_answers_motion_and_stays_calm_when_still():
+    """Same camera, MOSH off and on. A still room: exactly the same
+    picture. A performer crossing it: clearly different, and the tear sits
+    where they moved, not across the room."""
+    room = DotScene(cam=CAM, r=12.0, bright=0.95)
+    still = [room.frame(104, 58)] * 45
+    off, on = _mode_run(still, False), _mode_run(still, True)
+    for i, (a, b) in enumerate(zip(off, on)):
+        assert np.array_equal(a, b), f"MOSH moved a still room on frame {i}"
+    xs = np.linspace(30, 180, 45)
+    moving = [room.frame(x, 58) for x in xs]
+    off, on = _mode_run(moving, False), _mode_run(moving, True)
+    tail = [_mad(a, b) for a, b in zip(off[-10:], on[-10:])]
+    assert min(tail) > 1.0, tail
+    # where it differs: the dot's band of rows, not the rest of the room
+    d = np.abs(off[-1].astype(int) - on[-1].astype(int)).sum(-1) > 30
+    band = slice(int((58 - 25) * H / FLOW_H), int((58 + 25) * H / FLOW_H))
+    inside = d[band].mean()
+    outside = np.concatenate([d[:band.start], d[band.stop:]]).mean()
+    assert inside > 5 * max(outside, 1e-3), (inside, outside)
+
+
+def test_the_tear_rebuilds_once_the_performer_holds_still():
+    room = DotScene(cam=CAM, r=12.0, bright=0.95)
+    moving = [room.frame(x, 58) for x in np.linspace(30, 180, 30)]
+    hold = int(30 * (B.MOSH_OFF["hold"] + B.MOSH_SPREAD_S + 0.4))
+    frames = moving + [room.frame(180, 58)] * hold
+    off, on = _mode_run(frames, False), _mode_run(frames, True)
+    assert _mad(off[30], on[30]) > 1.0
+    assert np.array_equal(off[-1], on[-1])
+
+
+def test_the_timer_counts_one_tick_a_frame_at_30_fps_and_half_at_60():
+    """Summed frame times floored at MOSH_TICK_HZ: 1/30 s is one tick every
+    frame (float drift once made it 0 then 2), 1/60 s one every other."""
+    import dtouch.bender_post as BP
+    seen = []
+    real = BP.mosh
+
+    def spy(*a, **k):
+        seen.append(a[5])
+        return real(*a, **k)
+    BP.mosh = spy
+    try:
+        cam = DotScene(cam=CAM).frame(80, 58)
+        b = _bent(cam)
+        for dt, want in ((1 / 30, [1] * 300), (1 / 60, [0, 1] * 150)):
+            seen.clear()
+            m = Mosh()
+            for _ in range(300):
+                m.step(b, cam, dt, 1.2, 1.5, 16)
+            assert seen == want, dt
+    finally:
+        BP.mosh = real

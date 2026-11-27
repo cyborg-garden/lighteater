@@ -8,7 +8,7 @@ luminance (blackout and the menu included, as the window shows it):
 - blackout turns ON at once (a safety cut) and OFF at most once per
   SCENE_COOLDOWN_S after the last on, so at most 2 flashes a second;
 - the menu (m, and m / Esc closing it), physarum's swap (x) and Circuit
-  Bender's cycle keys (e, b, x, c, k, l) take one change per cooldown.
+  Bender's cycle keys (e, b, x, c, k, l, w) take one change per cooldown.
 Each guard test fails with its guard removed (checked by hand when written:
 held space jumped 17 to 59 times in 2 s, held m 59). GPU tests skip where
 no GL context can be made (CI).
@@ -194,7 +194,8 @@ def test_circuit_bender_cycle_keys_hold_to_twice_a_second(tmp_path):
     try:
         host._wire_keys()
         reads = {"e": "bd_effect_idx", "b": "bd_amount", "x": "bd_split_idx",
-                 "c": "bd_copy_idx", "k": "bd_sort_idx", "l": "bd_long_idx"}
+                 "c": "bd_copy_idx", "k": "bd_sort_idx", "l": "bd_long_idx",
+                 "w": "bd_mosh_idx"}
         for ch, attr in reads.items():
             lums, seen = _drive(host, ord(ch), frames=60, read=lambda a=attr: getattr(host.ui, a))
             assert 1 <= _changes(seen) <= FLOOR_JUMPS_PER_S, (ch, _changes(seen))
