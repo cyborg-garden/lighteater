@@ -368,6 +368,80 @@ def test_the_recorder_gets_the_limited_frame(tmp_path, monkeypatch):
     assert count_flashes(w.frames, times) <= 3
 
 
+class _TakeWriter:
+    def __init__(self):
+        self.frames = []
+
+    def append_data(self, f):
+        self.frames.append(_mean_lum(f))
+
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("loop_fps", [8.0, 12.0, 30.0, 60.0])
+def test_a_take_holds_the_floor_on_its_own_clock(tmp_path, monkeypatch,
+                                                 loop_fps):
+    """A take is written one frame per loop turn and plays at REC_FPS. A
+    loop running at 8 frames a second makes a take that plays three times
+    faster than the picture was measured live: three flashes a second on
+    the projector were nine in the file."""
+    from dtouch import shell
+    host = Host(_Strobe(), source=_Src(), res=(W, H), show=False, preset=None,
+                max_frames=int(loop_fps * 6),
+                presets_path=str(tmp_path / "presets.json"),
+                state_path=str(tmp_path / "state.json"))
+    clock = [0.0]
+    live = []
+    real = host.limiter.process
+
+    def at_loop_pace(frame, now=None):
+        clock[0] += 1 / loop_fps
+        out = real(frame, clock[0])
+        live.append((clock[0], _mean_lum(out)))
+        return out
+
+    monkeypatch.setattr(host.limiter, "process", at_loop_pace)
+    w = _TakeWriter()
+    host.writer = w
+    monkeypatch.setattr(Host, "_sync_host_state", lambda self: None)
+    host.run()
+    assert len(w.frames) == len(live) == int(loop_fps * 6)
+    # the projector, at the loop's pace
+    assert count_flashes([v for _, v in live], [t for t, _ in live]) <= 3
+    # the file, at the pace it plays
+    take_times = [i / float(shell.REC_FPS) for i in range(len(w.frames))]
+    assert count_flashes(w.frames, take_times) <= 3
+
+
+def test_each_take_starts_its_own_count(tmp_path, monkeypatch):
+    """A second take does not inherit the first one's clock or its swings."""
+    host = Host(_Strobe(), source=_Src(), res=(W, H), show=False, preset=None,
+                max_frames=4,
+                presets_path=str(tmp_path / "presets.json"),
+                state_path=str(tmp_path / "state.json"))
+    monkeypatch.setattr(Host, "_sync_host_state", lambda self: None)
+    first, second = _TakeWriter(), _TakeWriter()
+    host.writer = first
+    host.run()
+    one = host._take
+    host.writer = second
+    host._record(_flat(255))
+    assert host._take is not one and host._take[2] == 1
+    assert len(first.frames) == 4 and len(second.frames) == 1
+
+
+def test_the_boot_card_of_a_mode_switch_goes_through_the_take_floor(
+        tmp_path, monkeypatch):
+    """Everything written to a take goes through `_record`: the card a mode
+    switch draws is a full frame in the file too."""
+    import inspect as _inspect
+    from dtouch import shell
+    src = _inspect.getsource(shell.Host)
+    assert src.count("append_data(") == 1          # the one inside _record
+    assert "_record(card_rgb)" in src
+
+
 # ---------- flashing area: cells out of step, and random pictures ----------
 
 def _cell_frame(values, shape, grid):

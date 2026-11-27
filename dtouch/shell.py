@@ -92,6 +92,7 @@ AUTO_RELEASE_KEYS = frozenset(
 )
 
 REC_DIR = "out"        # where takes land when no rec_dir is given; created on first take
+REC_FPS = 24           # the rate a take plays at: one frame is written per loop turn
 RESUME_HINT = "enter resumes"    # boot-menu hint prefix; retired when Enter lands
 ERR_TOAST_S = 5.0      # a repeating per-frame error re-toasts at most this often
 ERR_TOAST_MAX = 3      # ...and at most this many DISTINCT errors per window
@@ -614,6 +615,9 @@ class Host:
         # The output flash floor (dtouch.flashguard). Always on: there is no
         # argument that leaves it out and nothing that switches it off.
         self.limiter = FlashLimiter()
+        # ...and the same floor on a take's own clock: (writer, limiter,
+        # frames written). See `_record`.
+        self._take = None
         self.last_out = None      # the last picture sent (post-FX, pre-overlay)
         self.frame_count = 0      # loop iterations so far
         # ----- remote control (dtouch.control) and the pilot lease -----
@@ -852,7 +856,7 @@ class Host:
         # goes out through the flash floor like any other
         card_rgb = self.limiter.process(cv2.cvtColor(card, cv2.COLOR_BGR2RGB))
         if self.writer is not None:
-            self.writer.append_data(card_rgb)
+            self._record(card_rgb)
         if self.show:
             cv2.imshow(self.WIN, cv2.cvtColor(card_rgb, cv2.COLOR_RGB2BGR))
             cv2.waitKey(1)
@@ -1493,6 +1497,24 @@ class Host:
             self.writer = None
 
     # ----- recorder (DESIGN.md §6.4: a take that can't start never ends the show) -----
+    def _record(self, frame):
+        """Write one frame of the take, through the flash floor on the
+        take's own clock.
+
+        The loop's limiter measures the picture in real time, which is what
+        the projector shows. A take is written one frame per loop turn and
+        plays at `REC_FPS` whatever the loop's pace was, so a loop running
+        slower than that makes a file that plays faster than it was
+        measured. Each take therefore has a limiter of its own, fed frame
+        i at i / REC_FPS: the file holds the floor at the speed it plays.
+        A new writer is a new take, with a fresh count."""
+        take = self._take
+        if take is None or take[0] is not self.writer:
+            take = self._take = [self.writer, FlashLimiter(), 0]
+        frame = take[1].process(frame, take[2] / float(REC_FPS))
+        take[2] += 1
+        self.writer.append_data(frame)
+
     def _rec_path(self):
         """A recording filename that is not already taken. Names are
         second-resolution, so stopping and restarting a take inside one second
@@ -1519,7 +1541,8 @@ class Host:
         try:
             os.makedirs(self.rec_dir or REC_DIR, exist_ok=True)
             path = self._rec_path()
-            self.writer = imageio.get_writer(path, fps=24, macro_block_size=8)
+            self.writer = imageio.get_writer(path, fps=REC_FPS,
+                                             macro_block_size=8)
         except Exception as e:                       # noqa: BLE001 — §6.4
             self.writer = None
             self.ui.record = False                   # disarm; don't retry every frame
@@ -2032,12 +2055,13 @@ class Host:
                     # measured here, after everything that can change it and
                     # before the recorder and the window, so both get the
                     # limited picture. A frame that does not flash comes back
-                    # as the same array.
+                    # as the same array. The window is held on the loop's
+                    # clock; the take is held again on its own (`_record`).
                     out = self.limiter.process(out)
                     if self.writer is not None:
                         try:
                             # the writer takes RGB `out` directly
-                            self.writer.append_data(out)
+                            self._record(out)
                         except (KeyboardInterrupt, SystemExit):
                             raise
                         except Exception as e:       # noqa: BLE001 — §6.4
