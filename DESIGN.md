@@ -550,6 +550,8 @@ lowercase; an uppercase-only table would silently demand Shift).
 | `p` / `d` / `o` | `mode.particles` / `mode.dithergirl` / `mode.physarum` | boot card + center flash |
 | `m` | `menu.open` | menu |
 | `f` | `layer.flock` (Particles) | toast |
+| `u` | `mode.chrome` (Chrome) | boot card + center flash |
+| `y` | `chrome.fold` (Chrome): fold off / 2 / 4, cross-faded; takes the shared budget | toast |
 | `x` | `physarum.swap` (Physarum) — body/field points trade places | toast |
 | `b` / `w` | `physarum.burst` / `physarum.wave` (Physarum) — pour agents on the subject / radial ripple | toast |
 | `g` | `layer.glitch` (rack) | toast |
