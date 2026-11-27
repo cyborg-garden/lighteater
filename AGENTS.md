@@ -94,7 +94,9 @@ What it sees, measured and held by `tests/test_flow.py`:
   short, still the right way.
 - Reach: a mover moves and discharges a still body within about 10 texels
   of it (12 at 6 texels a frame). A hand passing that close to a still limb
-  drains the limb's charge there.
+  drains the limb's charge there. Two movers that close read each other
+  (measured, no test holds it): two hands closing at 1 texel a frame each
+  read about 1.6.
 
 There is no global flow renderer (one live GL context at a time), so each
 mode owns its unit, keeps it at `self.flow`, steps it once a frame, and

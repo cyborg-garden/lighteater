@@ -121,7 +121,8 @@ filled and charge builds everywhere.
 - Reach: a mover moves and discharges a still body within about 10 texels
   of it (12 at 6 texels a frame), and leaves one further off alone. A flat
   still torso goes with an arm crossing it for about 15 texels around the
-  arm.
+  arm. Two movers that close read each other (measured, no test holds it):
+  two dots closing at 1 texel a frame each read about 1.6.
 
 **Targets.** The working planes (luma, the fit, the blurred scales, grad,
 solve, pick, the fill's sums) are float32 (`R32F` / `RG32F` / `RGBA32F`): the wide scale reads differences
