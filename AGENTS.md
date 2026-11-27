@@ -349,6 +349,28 @@ Rules for anything that touches hands:
   `hands_knobs.py` comes with `python -m dtouch.hands_looks` (it rewrites
   `dtouch/shaders/hands/hands.json`).
 
+## All three inputs in one shader
+
+The three includes declare no name twice, so one fragment program can carry
+all of them:
+
+```python
+src = with_history(flow_include() + "#line 1\n" + hands.glsl() + "#line 1\n" + body)
+
+# step(), once per frame, in this order
+self.hist.push(self.cam_tex, dt)       # takes unit 0, leaves its own target bound
+self.flow.step(frame_bgr, matte, dt)    # also uses the low units, blending off
+self.fbo.use()                          # then the mode's own target
+unit = self.flow.bind(self.prog, 1)     # units 1-3; returns 4
+self.hist.bind(self.prog, unit)         # unit 4
+hands.set_uniforms(self.prog, hands.of(self.host))
+```
+
+Unit 0 stays the mode's own. Both steps leave blending off and other
+textures on the low units, so bind unit 0 and re-enable blending after them.
+`tests/test_inputs_together.py` holds the names apart and reads all three
+in one draw.
+
 ## Gotchas (hard-won)
 
 - **macOS camera:** an iPhone Continuity Camera forces the built-in camera to return **all-black**
