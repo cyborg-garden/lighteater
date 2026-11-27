@@ -51,6 +51,7 @@ from dtouch.modes.bender import BenderMode
 from dtouch.modes.dithergirl import DitherGirlMode
 from dtouch.modes.particles import ParticlesMode
 from dtouch.modes.physarum import PhysarumMode
+from dtouch.modes.sand import SandMode
 from dtouch.shell import Host
 
 
@@ -94,7 +95,7 @@ def boot_mode_name(mode_arg, still_arg, particles_flags=False):
 # so 'flow' is the CLI name for the particles mode ('grid' is the legacy
 # non-shell path and owns no looks).
 MODE_ARG = {"particles": "flow", "dithergirl": "dithergirl", "physarum": "physarum",
-            "bender": "bender"}
+            "bender": "bender", "sand": "sand"}
 MODE_ID = {v: k for k, v in MODE_ARG.items()}
 
 
@@ -154,7 +155,7 @@ def resolve_preset(name, boot, path="presets.json"):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", default=None,
-                    choices=["flow", "grid", "dithergirl", "physarum", "bender"])
+                    choices=["flow", "grid", "dithergirl", "physarum", "bender", "sand"])
     ap.add_argument("--still", default=None, metavar="PATH",
                     help="load a still image (implies --mode dithergirl)")
     ap.add_argument("--ui", default="panel", choices=["panel", "keys"],
@@ -192,8 +193,8 @@ def main():
     boot = boot_mode_name(args.mode, args.still, particles_flags=bool(given))
     if given and boot != "flow":
         # a higher-precedence flag won; say so instead of dropping the flag —
-        # but only for flags the boot mode really drops (physarum eats --matte)
-        used = {"physarum": {"--matte"}}.get(boot, set())
+        # but only for flags the boot mode really drops (physarum and sand eat --matte)
+        used = {"physarum": {"--matte"}, "sand": {"--matte"}}.get(boot, set())
         ignored = [f for f in given if f not in used]
         if ignored:
             print("note: %s ignored - booting %s" % (", ".join(ignored), boot))
@@ -212,6 +213,9 @@ def main():
         mode = PhysarumMode(matte=args.matte)
     elif boot == "bender":
         mode = BenderMode()
+    elif boot == "sand":
+        # Sand finds the performer with the person matte unless --matte names one
+        mode = SandMode(matte=args.matte) if "--matte" in given else SandMode()
     else:
         mode = ParticlesMode(matte=args.matte, grid=parse_wh(args.grid),
                              n=args.particles, flock=args.flock, glitch=args.glitch)
