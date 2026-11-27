@@ -79,11 +79,13 @@ def span_seconds(tier="full", fps=NOMINAL_FPS):
 
 class HistoryRing:
     """Which frame is written where. Call `tick()` once per frame; when it
-    returns True the host writes the frame into tile `head` as it was BEFORE
-    the call (HistoryGL does both).
+    returns True that frame belongs in tile `head` as it was BEFORE the call.
+    `due` says the same ahead of the call, so a host can draw into `head`
+    first and tick once the draw succeeded (HistoryGL does).
 
     head      tile the next write lands in
     writes    writes so far
+    due       True when the next tick() is a write
     phase     fraction of a slice since the newest write, 0 on a write frame
     slice_s   seconds one slice is worth: stride frames at NOMINAL_FPS until
               tick() is given frame times, then a running average of the
@@ -111,6 +113,10 @@ class HistoryRing:
         self._frame = 0
         self._since = 0.0      # frame time summed since the last write
         self._timed = 0        # frames in that sum
+
+    @property
+    def due(self):
+        return self._frame % self.stride == 0
 
     def tick(self, dt=None):
         """Advance one frame; `dt` is that frame's time in seconds, if known

@@ -88,6 +88,7 @@ class HistoryGL:
                 self.tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
                 self.tex.repeat_x = self.tex.repeat_y = False
                 self.fbo = ctx.framebuffer(color_attachments=[self.tex])
+                self.fbo.clear(0.0, 0.0, 0.0, 0.0)
                 self.prog = ctx.program(
                     vertex_shader=history_source("quad.vert"),
                     fragment_shader=history_source("write.frag"))
@@ -118,24 +119,25 @@ class HistoryGL:
         a mode's own output) and the frame time. True when this frame was
         written. A write switches blending off and leaves it off, and leaves
         the atlas's framebuffer bound: the next pass binds its own target
-        and re-enables what it needs."""
-        first = self.ring.writes == 0
-        head = self.ring.head
-        if not self.ring.tick(dt):
-            return False
-        gl = self._gl
-        tw, th = self.tile
-        with self.ctx:
-            self.ctx.disable(gl.BLEND)
-            src.use(0)
-            self.prog["u_src"].value = 0
-            self.prog["u_tap"].value = (0.25 / tw if src.width > tw else 0.0,
-                                        0.25 / th if src.height > th else 0.0)
-            self.fbo.use()
-            for i in (range(self.slices) if first else (head,)):
-                self.fbo.viewport = tile_rect(i, self.tier)
-                self.vao.render(gl.TRIANGLES, vertices=3)
-        return True
+        and re-enables what it needs. If the write raises, the ring has not
+        moved and the next push writes in its place."""
+        ring = self.ring
+        if ring.due:
+            # the ring moves on only once the write is drawn, so a push that
+            # raises is owed again: the next one writes the same tile
+            gl = self._gl
+            tw, th = self.tile
+            with self.ctx:
+                self.ctx.disable(gl.BLEND)
+                src.use(0)
+                self.prog["u_src"].value = 0
+                self.prog["u_tap"].value = (0.25 / tw if src.width > tw else 0.0,
+                                            0.25 / th if src.height > th else 0.0)
+                self.fbo.use()
+                for i in (range(self.slices) if ring.writes == 0 else (ring.head,)):
+                    self.fbo.viewport = tile_rect(i, self.tier)
+                    self.vao.render(gl.TRIANGLES, vertices=3)
+        return ring.tick(dt)
 
     def bind(self, prog, unit):
         """Bind the atlas to texture unit `unit` and set the uniforms

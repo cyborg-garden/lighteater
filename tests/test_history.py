@@ -117,6 +117,16 @@ def test_the_ring_writes_every_stride_th_frame_starting_with_the_first():
                                               True, False, False, False, True]
 
 
+def test_due_says_whether_the_next_tick_writes():
+    for tier in ("full", "low"):
+        r = HistoryRing(tier)
+        for _ in range(11):
+            due = r.due
+            assert r.tick() is due
+        r.reset()
+        assert r.due
+
+
 def test_the_ring_head_is_the_next_tile_and_wraps():
     r = HistoryRing("full")
     assert r.head == 0 and r.writes == 0
@@ -641,6 +651,57 @@ def test_the_first_frame_fills_every_slice(ctx):
     assert hist.push(src) is True
     assert (_atlas(hist) == np.array([9, 99, 199, 255], np.uint8)).all()
     assert hist.head == 1
+    hist.release()
+
+
+def test_a_new_atlas_is_transparent_black(ctx):
+    """Before the first push, hist() reads transparent black at every age.
+    GL leaves a new texture's contents undefined and HistoryGL clears the
+    atlas at build; the driver on the Mac this was written on hands out
+    zeroed textures anyway, so this holds the result and cannot show the
+    clear is what gives it."""
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    assert (_atlas(hist) == 0).all()
+    rd = _Reader(ctx, hist)
+    assert (rd.read((16, 1), per_pixel=1.0) == 0.0).all()
+    hist.release()
+
+
+def test_a_first_push_that_raises_still_leaves_the_fill_to_the_next(ctx):
+    """A source that cannot be drawn raises out of push(). The ring must not
+    have moved: the next push is still the first write and fills every tile."""
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "full")
+    with pytest.raises(AttributeError):
+        hist.push(object())
+    assert (hist.ring.writes, hist.head, hist.phase) == (0, 0, 0.0)
+    src = _flat(ctx, (9, 99, 199, 255))
+    assert hist.push(src) is True
+    assert (_atlas(hist) == np.array([9, 99, 199, 255], np.uint8)).all()
+    assert hist.head == 1
+    for _ in range(3):
+        hist.push(src)
+    rd = _Reader(ctx, hist)
+    got = np.rint(rd.read((hist.slices, 1), per_pixel=1.0)[0] * 255).astype(int)
+    assert (got == [9, 99, 199, 255]).all()
+    hist.release()
+
+
+def test_a_later_push_that_raises_is_retried_into_the_same_tile(ctx):
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "full")
+    a, b = _flat(ctx, (10, 20, 30, 255)), _flat(ctx, (200, 150, 100, 255))
+    for _ in range(hist.stride * 3):
+        hist.push(a)
+    assert hist.head == 3 and hist.ring.due
+    with pytest.raises(AttributeError):
+        hist.push(None)
+    assert hist.head == 3 and hist.ring.writes == 3 and hist.ring.due
+    assert hist.push(b) is True                 # the write the failed push owed
+    assert hist.head == 4
+    assert _tile(hist, 3)[0, 0].tolist() == [200, 150, 100, 255]
+    assert _tile(hist, 4)[0, 0].tolist() == [10, 20, 30, 255]
     hist.release()
 
 
