@@ -23,12 +23,13 @@ cell tracks its own swings: a rise of 0.10 above its running low, or a fall
 of 0.10 below its running high, alternately, with the times of its last
 swings.
 
-A frame passes untouched, as the same array, unless enough cells
-(`AREA` of the picture, the share WCAG's small-area allowance leaves) would
-brighten for what would be more than their sixth swing inside one second.
-Then the output is slewed toward the frame that was sent last, by the
-largest step that keeps those cells from registering the swing, and held
-there until the earlier swings age out.
+A cell with six swings inside the last second is at the floor. A frame
+passes untouched, as the same array, unless enough of the picture is at the
+floor (`AREA`, the share WCAG's small-area allowance leaves) and the frame
+would brighten any of those cells into another swing. Then the output is
+slewed toward the frame that was sent last, by the largest step that keeps
+those cells from registering the swing, and held there until the earlier
+swings age out.
 
 Only brightening is ever held back. A frame that gets darker always passes:
 a cut to black is the safety move, and the dark is the safe side to wait on.
@@ -141,23 +142,36 @@ class FlashLimiter:
     def _cells(px):
         return relative_luminance(px).mean(axis=1)
 
-    def _swings(self, lum, now):
-        """What this luminance would do to each cell: (lo, hi, rise, fall,
-        blocked). Reads state, changes nothing."""
+    def _swings(self, lum):
+        """What this luminance would do to each cell: (lo, hi, rise, fall).
+        Reads state, changes nothing."""
         if self._lo is None:
             z = np.zeros(lum.shape, bool)
-            return lum, lum, z, z, z
+            return lum, lum, z, z
         lo = np.minimum(self._lo, lum)
         hi = np.maximum(self._hi, lum)
         rise = (self._dir <= 0) & (lum - lo >= SWING) & (lo < DARK_CEILING)
         fall = (self._dir >= 0) & (hi - lum >= SWING) & (lum < DARK_CEILING)
         fall &= ~rise
-        recent = (now - self._times < WINDOW_S - _EPS).sum(axis=1)
-        blocked = rise & (recent >= MAX_SWINGS)
-        return lo, hi, rise, fall, blocked
+        return lo, hi, rise, fall
+
+    def _at_floor(self, now):
+        """The cells that already have MAX_SWINGS inside the last second."""
+        return (now - self._times < WINDOW_S - _EPS).sum(axis=1) >= MAX_SWINGS
+
+    def _over(self, lum, floor):
+        """Would sending this luminance put the picture over the limit?
+        Only when enough of it is at the floor to be a general flash, and
+        this frame would brighten one of those cells into another swing.
+        Cells flashing out of step with each other still add up: what counts
+        is how much of the picture is at the floor, not how many cells rise
+        on this one frame."""
+        if int(floor.sum()) < self._min_cells:
+            return False
+        return bool((self._swings(lum)[2] & floor).any())
 
     def _commit(self, lum, now):
-        lo, hi, rise, fall, _ = self._swings(lum, now)
+        lo, hi, rise, fall = self._swings(lum)
         swung = rise | fall
         if swung.any():
             idx = np.nonzero(swung)[0]
@@ -172,8 +186,7 @@ class FlashLimiter:
         self.luminance = float(lum.mean())
 
     def _near_floor(self, now):
-        recent = (now - self._times < WINDOW_S - _EPS).sum(axis=1)
-        return int((recent >= MAX_SWINGS).sum()) >= self._min_cells
+        return int(self._at_floor(now).sum()) >= self._min_cells
 
     # ----- the one entry point -----
     def process(self, frame, now=None):
@@ -187,13 +200,13 @@ class FlashLimiter:
             self._bind(frame.shape)
         px = self._sample(frame)
         lum = self._cells(px)
-        blocked = self._swings(lum, now)[4]
+        floor = self._at_floor(now)
         self.frames += 1
-        if int(blocked.sum()) < self._min_cells:
+        if not self._over(lum, floor):
             out, self.active = frame, False
             self._commit(lum, now)
         else:
-            out, px = self._hold(frame, px, now)
+            out, px = self._hold(frame, px, floor, now)
             self.active = True
             self.limited_frames += 1
         # Keep a copy of what was sent only while enough cells sit at the
@@ -220,7 +233,7 @@ class FlashLimiter:
             buf = self._bufs[self._buf_i] = np.empty(shape, np.uint8)
         return buf
 
-    def _hold(self, frame, px, now):
+    def _hold(self, frame, px, floor, now):
         """Slew toward the last frame sent, by the largest step that keeps
         the blocked cells from registering their swing. Returns (out, its
         sampled pixels)."""
@@ -240,12 +253,12 @@ class FlashLimiter:
             out = self._buffer(frame.shape)
         for step in STEPS:
             guess = np.rint(a_f + (b_f - a_f) * step).astype(np.uint8)
-            if int(self._swings(self._cells(guess), now)[4].sum()) >= self._min_cells:
+            if self._over(self._cells(guess), floor):
                 continue
             cv2.addWeighted(prev, 1.0 - step, frame, step, 0.0, dst=out)
             opx = self._sample(out)             # measure what is really sent
             lum = self._cells(opx)
-            if int(self._swings(lum, now)[4].sum()) < self._min_cells:
+            if not self._over(lum, floor):
                 self._commit(lum, now)
                 return out, opx
         # no step is small enough: send the last frame again, unchanged

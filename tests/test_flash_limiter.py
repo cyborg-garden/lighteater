@@ -366,3 +366,117 @@ def test_the_recorder_gets_the_limited_frame(tmp_path, monkeypatch):
     times = [i / FPS for i in range(len(w.frames))]
     assert len(w.frames) == 90
     assert count_flashes(w.frames, times) <= 3
+
+
+# ---------- flashing area: cells out of step, and random pictures ----------
+
+def _cell_frame(values, shape, grid):
+    """A frame of flat cells: one grey level per cell of `grid`."""
+    h, w = shape
+    gx, gy = grid
+    f = np.empty((h, w, 3), np.uint8)
+    for cy in range(gy):
+        y0, y1 = cy * h // gy, (cy + 1) * h // gy
+        for cx in range(gx):
+            x0, x1 = cx * w // gx, (cx + 1) * w // gx
+            f[y0:y1, x0:x1] = values[cy * gx + cx]
+    return f
+
+
+def _cell_lums(frame, grid):
+    """Each cell's exact relative luminance, from its own pixels (not the
+    limiter's samples)."""
+    h, w = frame.shape[:2]
+    gx, gy = grid
+    out = np.empty(gx * gy)
+    for cy in range(gy):
+        y0, y1 = cy * h // gy, (cy + 1) * h // gy
+        for cx in range(gx):
+            x0, x1 = cx * w // gx, (cx + 1) * w // gx
+            out[cy * gx + cx] = relative_luminance(
+                frame[y0:y1, x0:x1].reshape(-1, 3)).mean()
+    return out
+
+
+class _CellMeter:
+    """Independent of the limiter: per cell, the swings of 0.10 or more
+    (darker side under 0.80) and how many fall inside the last second."""
+
+    def __init__(self, n):
+        self.lo = self.hi = None
+        self.last = np.zeros(n, int)
+        self.times = [[] for _ in range(n)]
+
+    def feed(self, lums, t, window=0.999):
+        if self.lo is None:
+            self.lo, self.hi = lums.copy(), lums.copy()
+        self.lo = np.minimum(self.lo, lums)
+        self.hi = np.maximum(self.hi, lums)
+        for i, v in enumerate(lums):
+            if self.last[i] <= 0 and v - self.lo[i] >= 0.10 and self.lo[i] < 0.80:
+                self.times[i].append(t)
+                self.last[i], self.lo[i], self.hi[i] = 1, v, v
+            elif self.last[i] >= 0 and self.hi[i] - v >= 0.10 and v < 0.80:
+                self.times[i].append(t)
+                self.last[i], self.lo[i], self.hi[i] = -1, v, v
+        return np.array([sum(1 for s in ts if t - s < window)
+                         for ts in self.times])
+
+
+def test_cells_flashing_out_of_step_still_add_up():
+    """Two groups of three cells strobing in antiphase: on any one frame
+    only three cells brighten, but six cells of the picture are flashing.
+    That is a general flash and it is limited."""
+    shape, grid = (720, 1280), (16, 9)
+    a, b = [0, 1, 2], [40, 41, 42]
+    lim = FlashLimiter()
+    meter = _CellMeter(144)
+    worst = 0
+    for i in range(150):
+        vals = np.full(144, 70, np.uint8)
+        vals[a] = 255 if i % 2 else 0
+        vals[b] = 0 if i % 2 else 255
+        t = i / FPS
+        out = lim.process(_cell_frame(vals, shape, grid), t)
+        counts = meter.feed(_cell_lums(out, grid), t)
+        worst = max(worst, int((counts >= 8).sum()))
+    assert lim.limited_frames > 0
+    assert worst <= 3                    # never four cells past three flashes
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_random_flicker_never_puts_a_general_area_past_the_floor(seed):
+    """Random pictures: some cells steady, some flickering at random rates,
+    phases and levels, at a random frame rate. At every frame, fewer cells
+    than the general-flash area are past three flashes in the last second,
+    and a run with nothing over the floor is returned untouched."""
+    rng = np.random.default_rng(seed)
+    if seed % 2:
+        shape, grid = (720, 1280), (16, 9)
+    else:
+        shape, grid = (H, W), (3, 2)
+    n = grid[0] * grid[1]
+    fps = float(rng.choice([24, 30, 60]))
+    flick = rng.random(n) < rng.choice([0.05, 0.3, 0.9])
+    half = rng.integers(1, 7, n)
+    phase = rng.integers(0, 12, n)
+    lo = rng.integers(0, 120, n)
+    hi = np.minimum(lo + rng.integers(40, 255, n), 255)
+    steady = rng.integers(0, 255, n)
+    lim = FlashLimiter()
+    assert lim.process(_cell_frame(steady.astype(np.uint8), shape, grid),
+                       -1.0) is not None
+    meter = _CellMeter(n)
+    allowed = max(1, int(round(flashguard.AREA * n))) - 1
+    worst = 0
+    for i in range(int(fps * 4)):
+        on = ((i + phase) // half) % 2 == 1
+        vals = np.where(flick, np.where(on, hi, lo), steady).astype(np.uint8)
+        t = i / fps
+        frame = _cell_frame(vals, shape, grid)
+        out = lim.process(frame, t)
+        if out is not frame:
+            assert lim.active
+        counts = meter.feed(_cell_lums(out, grid), t)
+        worst = max(worst, int((counts >= 8).sum()))
+    assert worst <= allowed, (seed, worst, allowed)
