@@ -43,6 +43,7 @@ small, composable operator — the "node graph as code":
 | `hands.py`         | hands as a shared input: landmark maths, smoothing, the published `Hands`, the GLSL uniforms |
 | `hands_track.py`   | `Tracker` — hand detection on a worker thread (MediaPipe, optional) |
 | `hands_knobs.py`   | `PinchKnobs` — a held pinch grabs one slider per hand               |
+| `sand.py`          | `SandField`: sand on a vibrating plate; a mass-conserving flux step, Chladni figures, the body basin, the grain render |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
@@ -54,6 +55,7 @@ modes rack into it):
 | `modes/particles.py` | Particles mode: engines, panel sections, `MATTES`, per-frame image |
 | `modes/dithergirl.py` | Dither mode: dithering as the primary image (§4.2)          |
 | `modes/physarum.py` | Physarum mode: video-driven slime mold, trail map as the image      |
+| `modes/sand.py`    | Sand mode (key `n`): still bodies gather sand, motion and sound ring the plate into figures |
 | `physarum.py`      | `PhysarumField` — Jones-model mold; matte-blended params, luma food |
 | `physarum_gl.py`   | `PhysarumFieldGL` — the same mold on moderngl ping-pong (millions of agents); the mode falls back to `PhysarumField` without GL |
 | `commands.py`      | `Command`/`CommandRegistry` — every action is named and bindable    |
