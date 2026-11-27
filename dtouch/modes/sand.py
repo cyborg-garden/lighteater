@@ -222,14 +222,17 @@ class SandMode:
 
     # ----- per-frame -----
     def _sound(self, audio):
-        """(drive, low, high, level) from the audio levels, or None."""
+        """(drive, pitch, level) from the audio levels, or None: the drive
+        is the level on a square-root curve, the pitch the treble's share
+        against the bass."""
         if audio is None:
             return None
         sens = float(self._ui("sens", 1.0))
         amp = float(np.clip(audio.get("amp", 0.0) * sens, 0.0, 1.0))
-        bass = float(np.clip(audio.get("bass", 0.0) * sens, 0.0, 1.0))
-        treble = float(np.clip(audio.get("treble", 0.0) * sens, 0.0, 1.0))
-        return amp ** 0.5, bass, treble, amp
+        bass = float(np.clip(audio.get("bass", 0.0), 0.0, 1.0))
+        treble = float(np.clip(audio.get("treble", 0.0), 0.0, 1.0))
+        pitch = treble / (bass + treble) if bass + treble > 1e-3 else 0.5
+        return amp ** 0.5, pitch, amp
 
     def _paper(self, dt):
         """What the paper shows this frame. The shown side follows the
@@ -289,9 +292,9 @@ class SandMode:
         self.level, drive = S.motion_drive(f.energy, m)
         snd = self._sound(audio_levels)
         if snd is not None:
-            sdrive, low, high, amp = snd
+            sdrive, pitch, amp = snd
             drive = np.maximum(drive, np.float32(sdrive))
-            pair = S.pick_pair(low, high)
+            pair = S.pick_pair(max(sdrive, self.level), pitch)
         else:
             amp = 0.0
             pair = S.pick_pair(self.level, 0.0)

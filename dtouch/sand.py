@@ -88,8 +88,10 @@ SAND = {
     "motion_full": 0.30,
     # plate drive easing (s): how fast the plate starts and stops ringing
     "drive_tau": 0.35,
-    # a new figure fades in over this many seconds
+    # a new figure fades in over this many seconds, and then holds at least
+    # this long before the next may start
     "fade_s": 1.5,
+    "hold_s": 2.0,
     # the sound slides the plate: the drift's phase a second at full sound,
     # and how far it reaches (plate units, the frame is 2 tall)
     "drift": 0.15,
@@ -198,32 +200,39 @@ def drift_offset(phase):
     return (a * math.sin(phase), a * math.sin(0.618 * phase + 1.3))
 
 
-def pick_pair(low, high):
-    """The figure for a pair of drives in 0..1: `low` (the bass, or how hard
-    the performer moves) picks how simple, `high` (the treble) adds detail."""
-    i = int(round(np.clip(low, 0.0, 1.0) * 5 + np.clip(high, 0.0, 1.0) * 3))
+def pick_pair(energy, pitch=0.0):
+    """The figure for two drives in 0..1, as on a real plate: more energy
+    (the sound's level, or how hard the performer moves) and a higher pitch
+    (the treble's share against the bass) ring a finer figure; deep, quiet
+    sound rings a simple one."""
+    i = int(round(np.clip(energy, 0.0, 1.0) * 3 + np.clip(pitch, 0.0, 1.0) * 5))
     return PAIRS[min(max(i, 0), len(PAIRS) - 1)]
 
 
 class FigureFade:
     """The plate's figure: the one showing, the one fading in, and how far
     the fade has gone. A new target is taken only once the last fade is
-    done, so the figure changes at most once per `fade_s` seconds and every
-    change is a crossfade."""
+    done and the figure has held for `hold_s` seconds, so it changes at most
+    once per `fade_s` + `hold_s` seconds, every change is a crossfade, and
+    the sand has time to gather into each figure."""
 
-    def __init__(self, pair=PAIRS[0], fade_s=SAND["fade_s"]):
+    def __init__(self, pair=PAIRS[0], fade_s=SAND["fade_s"],
+                 hold_s=SAND["hold_s"]):
         self.cur = self.nxt = tuple(pair)
         self.t = 1.0
-        self.fade_s = fade_s
+        self.held = hold_s
+        self.fade_s, self.hold_s = fade_s, hold_s
 
     def step(self, target, dt):
         target = tuple(target)
+        dt = max(float(dt), 0.0)
         if self.t >= 1.0:
             self.cur = self.nxt
-            if target != self.cur:
-                self.nxt, self.t = target, 0.0
+            self.held += dt
+            if target != self.cur and self.held >= self.hold_s:
+                self.nxt, self.t, self.held = target, 0.0, 0.0
         if self.t < 1.0:
-            self.t = min(1.0, self.t + max(dt, 0.0) / self.fade_s)
+            self.t = min(1.0, self.t + dt / self.fade_s)
         return self.cur, self.nxt, self._ease(self.t)
 
     @staticmethod

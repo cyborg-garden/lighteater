@@ -271,9 +271,16 @@ def test_the_figure_changes_at_most_once_per_fade_and_only_crossfades():
         shown.append(cur)
         blends.append(t if nxt != cur else 0.0)
     changes = sum(1 for a, b in zip(shown, shown[1:]) if a != b)
-    assert 1 <= changes <= 6 / 1.5 + 1        # the brief: 1.5 s crossfades
+    # the brief: 1.5 s crossfades; then each figure holds 2 s to gather
+    assert 1 <= changes <= 6 / (1.5 + 2.0) + 1
     assert max(abs(b - a) for a, b in zip(blends, blends[1:])
                if a > 0 and b > 0) < 0.05
+
+
+def test_deep_quiet_sound_rings_a_simple_figure_and_loud_treble_a_fine_one():
+    assert S.pick_pair(0.1, 0.0) == S.PAIRS[0]
+    assert S.pick_pair(1.0, 1.0) == S.PAIRS[-1]
+    assert S.PAIRS.index(S.pick_pair(0.5, 0.2)) < S.PAIRS.index(S.pick_pair(0.5, 0.8))
 
 
 def test_grains_are_static_blue_noise():
