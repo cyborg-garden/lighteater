@@ -1,0 +1,312 @@
+"""Sand: grains on a vibrating plate, played by the body and the sound.
+
+Hold still and sand slides in until you appear in it; move and you scatter
+yourself, and your motion (or the music, with Sound react on) rings the
+plate so the loose sand runs into a Chladni figure around you. A silent,
+empty room has no plate and nothing moves.
+
+The engine is dtouch.sand (numpy, no GL), fed by the shared flow unit
+(dtouch.flow: where the picture moves and where it holds still) and the
+mode's matte. Optional hands: a pinch carries a pile, an open palm sweeps a
+clearing.
+
+Knobs: Ring (the plate's pull against the body's), Grain (grain size),
+Paper (white sand on black, or black sand on paper) and Fold (off, 2 or 4,
+the source half on the performer's side). K flips the paper and Y steps the
+fold; both take the shared flash budget, and the paper itself flips at most
+once per half second and fades over 0.3 s, never a cut.
+
+ASCII text only in panel strings (Hershey fonts render non-ASCII as '?').
+"""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from .. import alive
+from .. import hands as _hands
+from .. import sand as S
+from ..flow import FlowField
+from ..hud import AMBER
+from ..matte import MatteUnavailable, make_matte, select_matte
+from ..overlay_ui import RES_OPTIONS
+from ..panelspec import Cycle, Param, PresetList, Section, Slider, Toggle
+
+# Pale sand, BGR: clear of Physarum's amber, Dither's magenta, Bender's cyan
+# and Particles' green.
+ACCENT = (170, 218, 240)
+
+MATTES = ["person", "motion", "auto", "luma", "hands"]
+MATTE_W, MATTE_H = 416, 234      # the shared matte size (modes/particles.py)
+
+FOLDS = ["off", "2", "4"]
+FOLD_N = {"off": 0, "2": 2, "4": 4}
+
+# Sand colours (RGB, grain on ground). A look names one by its index in
+# TINT_NAMES: a look's undrawn values are numbers (panelspec.apply_look).
+TINTS = {
+    "white": dict(ink=(236, 232, 222), ground=(6, 6, 8)),
+    "gold": dict(ink=(242, 196, 112), ground=(10, 7, 4)),
+    "bone": dict(ink=(222, 214, 196), ground=(14, 12, 11)),
+    "ochre": dict(ink=(226, 150, 82), ground=(12, 8, 6)),
+}
+TINT_NAMES = list(TINTS)
+
+
+def tint_index(name):
+    return float(TINT_NAMES.index(name))
+PAPER_INK = (24, 20, 22)
+PAPER_GROUND = (236, 230, 214)
+
+COMMAND_KEYS = {"sand.paper": "k", "sand.fold": "y"}
+
+
+class SandMode:
+    """Sand on a vibrating plate as a shell plugin (Mode protocol)."""
+
+    id = "sand"
+    title = "Sand"
+    key = "n"                    # s is Save; n is free in every mode
+    accent = ACCENT
+    accepts_still = False
+    blurb = "sand on a\nringing plate"
+    release_keys = "".join(COMMAND_KEYS.values())
+    mattes = list(MATTES)
+
+    # Built-in looks, most playable first. "white sand" is the landing and
+    # the panic target.
+    BUILTIN = {
+        "white sand": dict(ring=0.6, grain=1.5, paper=False, fold="off",
+                           tint=tint_index("white")),
+        "paper": dict(ring=0.5, grain=1.5, paper=True, fold="off",
+                      tint=tint_index("white")),
+        "gold fold": dict(ring=0.6, grain=1.5, paper=False, fold="4",
+                          tint=tint_index("gold")),
+        "dune": dict(ring=0.4, grain=3.0, paper=False, fold="off",
+                     tint=tint_index("ochre")),
+    }
+    DEFAULTS = dict(BUILTIN["white sand"])
+
+    _UI_DEFAULTS = dict(sd_ring=0.6, sd_grain=1.5, sd_paper=False,
+                        sd_fold_idx=0, sd_tint=tint_index("white"))
+
+    def __init__(self, matte="person", grid=S.SAND["grid"]):
+        self.matte_kind = matte
+        self.grid = tuple(grid)
+        self.host = None
+        self.mat = None
+        self.flow = None
+        self.sand = None
+        self._reset_clocks()
+
+    def _reset_clocks(self):
+        self.t = 0.0
+        self.paper_amt = 0.0          # what the paper shows, 0..1
+        self.paper_on = False         # the side the paper is fading toward
+        self.paper_at = None          # when it last flipped (mode time)
+        self.fold_state = (-1.0, -1.0, 0.0, None)
+        self.fold_shown = 0
+        self.level = 0.0              # how hard the performer moves, 0..1
+
+    # ----- lifecycle -----
+    def start(self, host):
+        self.host = host
+        try:
+            self.mat = make_matte(self.matte_kind)
+        except MatteUnavailable as e:
+            # no [person] extra here: say so and run on what moves
+            if getattr(host, "hud", None) is not None:
+                host.hud.toasts.flash(str(e), AMBER)
+            self.matte_kind = "auto"
+            self.mat = make_matte(self.matte_kind)
+        self.flow = FlowField()
+        self.sand = S.SandField(self.grid)
+        self._reset_clocks()
+        ui = getattr(host, "ui", None)
+        if ui is not None and hasattr(ui, "sd_paper"):
+            self.paper_on = bool(ui.sd_paper)
+            self.paper_amt = 1.0 if self.paper_on else 0.0
+
+    def stop(self):
+        """Idempotent (DESIGN.md §2.2)."""
+        if self.flow is not None:
+            self.flow.release()
+        self.flow = None
+        self.sand = None
+        self.mat = None
+
+    def on_resize(self, w, h):
+        pass                          # the grain canvas follows host.res per step
+
+    # ----- ui plumbing -----
+    def configure_ui(self, ui):
+        for k, v in self._UI_DEFAULTS.items():
+            if not hasattr(ui, k):
+                setattr(ui, k, v)
+        if not hasattr(ui, "sd_matte_idx"):
+            ui.sd_matte_idx = (MATTES.index(self.matte_kind)
+                               if self.matte_kind in MATTES else 0)
+
+    def _ui(self, attr, default):
+        ui = self.host.ui if self.host is not None else None
+        return getattr(ui, attr, default) if ui is not None else default
+
+    def fold(self):
+        return FOLD_N[FOLDS[int(self._ui("sd_fold_idx", 0)) % len(FOLDS)]]
+
+    # ----- panel / commands -----
+    def panel_spec(self):
+        return [
+            Section("TEMPLATES", [PresetList()]),
+            Section("SOURCE", [
+                Cycle("output", "res_idx", [n for n, _, _ in RES_OPTIONS],
+                      key="res", save=False, nudge=False),
+                Toggle("Mirror", "mirror", on_text="on", save=False),
+                Cycle("matte", "sd_matte_idx", list(MATTES), save_key="matte",
+                      status="matte {}",
+                      tip="How the plate finds you: your whole body, only "
+                          "what moves, or the brightest parts."),
+            ]),
+            Section("SAND", [
+                Slider("Ring", "sd_ring", 0.0, 1.0, save_key="ring",
+                       status="ring {:.0%}", hand="R",
+                       tip="The plate against the body. Low: sand runs to "
+                           "you. High: your motion and the music draw a "
+                           "figure around you."),
+                Slider("Grain", "sd_grain", 1.0, 4.0, save_key="grain",
+                       hand="L",
+                       tip="Grain size: fine sand to coarse gravel."),
+                Toggle("Paper", "sd_paper", save_key="paper", apply="reset",
+                       tip="Black sand on paper (K). Fades, never cuts."),
+                Cycle("fold", "sd_fold_idx", list(FOLDS), save_key="fold",
+                      tip="Mirror fold (Y): 2 or 4. The half you stand in "
+                          "is the one that shows."),
+                Param("sd_tint", save_key="tint"),
+            ]),
+        ]
+
+    def commands(self):
+        """K paper, Y fold. Both change the whole picture, so both take the
+        shared flash budget (not in FREE_COMMANDS)."""
+        from ..commands import Command
+        ui, toasts = self.host.ui, self.host.hud.toasts
+
+        def _paper():
+            ui.sd_paper = not bool(getattr(ui, "sd_paper", False))
+            toasts.flash("PAPER" if ui.sd_paper else "paper off")
+
+        def _fold():
+            ui.sd_fold_idx = (int(getattr(ui, "sd_fold_idx", 0)) + 1) % len(FOLDS)
+            label = FOLDS[ui.sd_fold_idx]
+            toasts.flash("FOLD OFF" if label == "off" else "FOLD " + label)
+
+        return {
+            "sand.paper": Command("sand.paper", "Paper", COMMAND_KEYS["sand.paper"],
+                                  _paper),
+            "sand.fold": Command("sand.fold", "Mirror fold 2/4",
+                                 COMMAND_KEYS["sand.fold"], _fold),
+        }
+
+    def safe_look(self):
+        return "white sand"
+
+    def status_tail(self, cam_name):
+        return f"src {cam_name[:16]}"
+
+    # ----- per-frame -----
+    def _sound(self, audio):
+        """(drive, low, high, level) from the audio levels, or None."""
+        if audio is None:
+            return None
+        sens = float(self._ui("sens", 1.0))
+        amp = float(np.clip(audio.get("amp", 0.0) * sens, 0.0, 1.0))
+        bass = float(np.clip(audio.get("bass", 0.0) * sens, 0.0, 1.0))
+        treble = float(np.clip(audio.get("treble", 0.0) * sens, 0.0, 1.0))
+        return amp ** 0.5, bass, treble, amp
+
+    def _paper(self, dt):
+        """What the paper shows this frame. The shown side follows the
+        toggle at most once per SAND["paper_gap"] s; each flip fades."""
+        want = bool(self._ui("sd_paper", False))
+        if want != self.paper_on and (
+                self.paper_at is None
+                or self.t - self.paper_at >= S.SAND["paper_gap"]):
+            self.paper_on, self.paper_at = want, self.t
+        self.paper_amt = S.paper_step(self.paper_amt, self.paper_on, dt)
+        return self.paper_amt
+
+    def _fold_side(self, m, fold):
+        """The fold's source half: the side the matte's lit centroid is on
+        (dtouch.alive.fold_side: hysteresis, and a hold after each move)."""
+        if fold == 0:
+            self.fold_shown = 0
+            return (self.fold_state[0], self.fold_state[1])
+        tot = float(m.sum())
+        if tot > 1e-3:
+            h, w = m.shape
+            cx = float((m.sum(axis=0) * (np.arange(w) + 0.5)).sum()) / (tot * w)
+            cy = float((m.sum(axis=1) * (np.arange(h) + 0.5)).sum()) / (tot * h)
+        else:
+            cx = cy = 0.5
+        aspect = self.host.res[0] / float(self.host.res[1])
+        if fold != self.fold_shown:
+            self.fold_state = alive.fold_snap(self.fold_state, cx, cy, aspect,
+                                              self.t, fold)
+            self.fold_shown = fold
+        else:
+            self.fold_state = alive.fold_side(self.fold_state, cx, cy, aspect,
+                                              self.t, fold)
+        return (self.fold_state[0], self.fold_state[1])
+
+    def step(self, frame_bgr, audio_levels, dt):
+        ui = self.host.ui
+        dt = float(dt)
+        self.t += max(dt, 0.0)
+
+        if ui is not None and hasattr(ui, "sd_matte_idx"):
+            if MATTES[int(ui.sd_matte_idx) % len(MATTES)] != self.matte_kind:
+                mat, self.matte_kind = select_matte(
+                    ui, "sd_matte_idx", MATTES, self.matte_kind,
+                    self.host.hud.toasts)
+                if mat is not None:
+                    self.mat = mat
+
+        small = cv2.resize(frame_bgr, (MATTE_W, MATTE_H),
+                           interpolation=cv2.INTER_AREA)
+        m = self.mat.compute(small)
+        f = self.flow
+        f.step(small, m, dt)
+
+        self.level, drive = S.motion_drive(f.energy, m)
+        snd = self._sound(audio_levels)
+        if snd is not None:
+            sdrive, low, high, amp = snd
+            drive = np.maximum(drive, np.float32(sdrive))
+            pair = S.pick_pair(low, high)
+        else:
+            amp = 0.0
+            pair = S.pick_pair(self.level, 0.0)
+
+        gw, gh = self.grid
+        hv = None
+        hs = _hands.of(self.host)
+        if hs.L.on or hs.R.on:
+            hv = S.hand_field(hs, gw, gh)
+
+        ring = float(self._ui("sd_ring", self.DEFAULTS["ring"]))
+        self.sand.step(dt, energy=f.energy, charge=f.charge, flow=f.flow,
+                       drive=drive, pair=pair, ring=ring, sound=amp,
+                       hands_v=hv, matte=m,
+                       luma=cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
+                       * np.float32(1.0 / 255.0))
+
+        fold = self.fold()
+        side = self._fold_side(m, fold)
+        d = S.fold_density(self.sand.d, fold, side)
+        ti = int(round(float(self._ui("sd_tint", 0.0)))) % len(TINT_NAMES)
+        tint = TINTS[TINT_NAMES[ti]]
+        return S.render(d, self.host.res,
+                        grain=float(self._ui("sd_grain", self.DEFAULTS["grain"])),
+                        ink=tint["ink"], ground=tint["ground"],
+                        paper=self._paper(dt),
+                        paper_ink=PAPER_INK, paper_ground=PAPER_GROUND)

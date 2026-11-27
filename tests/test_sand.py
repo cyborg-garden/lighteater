@@ -1,0 +1,396 @@
+"""Sand: grains on a vibrating plate (dtouch.sand, dtouch.modes.sand).
+
+The brief's acceptance checks, in order:
+1. total sand constant within 0.1% over 2000 frames;
+2. silence plus a still matte: the silhouette is legible within 3 s;
+3. a moving dot changes the picture above the perceptibility floor;
+4. with audio on the picture never settles;
+5. mean luma moves under 0.1 a frame during a bass and treble sweep;
+6. the new-mode recipe (registry, key, launcher).
+Plus: a still or empty scene stays calm, the paper and fold flips are
+flash safe, the figure only crossfades, the hands carry and clear sand, and
+the looks read as different pictures.
+
+All headless and deterministic: the mode is stepped directly with a stub
+host, a fixed matte or the MOG2 motion matte, and dt exactly 1/30.
+"""
+import itertools
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from dtouch import sand as S
+from dtouch.hands import Hand, Hands
+from dtouch.modes import REGISTRY, mode_by_id
+from dtouch.modes.sand import FOLDS, SandMode, tint_index
+from dtouch.shell import AUTO_RELEASE_KEYS
+
+FLOOR = 0.75          # tests/test_perceptibility.py: mean-abs-diff, uint8 scale
+DT = 1.0 / 30.0
+RES = (320, 180)
+
+
+# ----- rig ------------------------------------------------------------------
+
+class _FixedMatte:
+    """A matte that never changes: the 'still matte' of the brief."""
+
+    def __init__(self, mask):
+        self.mask = mask.astype(np.float32)
+
+    def compute(self, frame_bgr):
+        return self.mask
+
+
+def _toasts():
+    return SimpleNamespace(flash=lambda *a, **k: None, hint=lambda *a, **k: None)
+
+
+def _mode(matte="motion", res=RES, **ui):
+    host = SimpleNamespace(ui=SimpleNamespace(**ui), res=res,
+                           hud=SimpleNamespace(toasts=_toasts()))
+    m = SandMode(matte=matte)
+    m.start(host)
+    m.configure_ui(host.ui)
+    return m
+
+
+def _figure_mask(w=416, h=234):
+    """A standing figure: a body and a head, 1 inside."""
+    mask = np.zeros((h, w), np.uint8)
+    cv2.ellipse(mask, (w // 2, int(h * 0.62)), (int(w * 0.09), int(h * 0.30)),
+                0, 0, 360, 1, -1)
+    cv2.circle(mask, (w // 2, int(h * 0.22)), int(h * 0.09), 1, -1)
+    return mask.astype(np.float32)
+
+
+def _still_frame(w=416, h=234):
+    f = np.full((h, w, 3), 30, np.uint8)
+    f[_figure_mask(w, h) > 0] = 200
+    return f
+
+
+def _dot_frame(i, moving=True, w=416, h=234):
+    f = np.full((h, w, 3), 24, np.uint8)
+    k = i if moving else 0
+    x = int(w * 0.15 + k * 4) % w
+    y = int(h * 0.2 + k * 2) % h
+    cv2.circle(f, (x, y), 14, (230, 230, 230), -1)
+    return f
+
+
+def _lum(rgb):
+    o = rgb.astype(np.float32)
+    return float((o[..., 0] * 0.2126 + o[..., 1] * 0.7152
+                  + o[..., 2] * 0.0722).mean()) / 255.0
+
+
+def _run(m, frames, scene, audio=None, every=None):
+    out = []
+    for i in range(frames):
+        a = audio(i) if callable(audio) else audio
+        pic = m.step(scene(i), a, DT)
+        if every is None or i % every == 0:
+            out.append(pic.astype(np.float32))
+    return out
+
+
+def _mad(a, b):
+    return float(np.abs(a - b).mean())
+
+
+# ----- 1. the sand is conserved --------------------------------------------
+
+def test_flux_step_conserves_and_never_goes_negative():
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        d = rng.random((40, 60)).astype(np.float32) * 3
+        V = (rng.random((40, 60)) * rng.choice([0.1, 5.0, 50.0])).astype(np.float32)
+        ux = (rng.standard_normal((40, 60)) * 2).astype(np.float32)
+        uy = (rng.standard_normal((40, 60)) * 2).astype(np.float32)
+        diff = (rng.random((40, 60)) * 0.2).astype(np.float32)
+        nd = S.flux_step(d, V, ux, uy, diff)
+        assert nd.min() >= 0.0
+        assert abs(float(nd.sum(dtype=np.float64)) - float(d.sum(dtype=np.float64))) \
+            < 1e-4 * float(d.sum())
+
+
+def test_total_sand_is_constant_within_a_tenth_of_a_percent_over_2000_frames():
+    """Every input at once: a body that moves and holds still, a ringing
+    plate whose figure changes, the sound's drift, and both hands."""
+    f = S.SandField()
+    t0 = f.total()
+    fh, fw = 117, 208
+    yy, xx = np.mgrid[0:fh, 0:fw].astype(np.float32)
+    hs = Hands()
+    for i in range(2000):
+        cx = fw * (0.5 + 0.3 * np.sin(i / 40.0))
+        blob = np.exp(-((xx - cx) ** 2 + (yy - fh / 2) ** 2) / (2 * 14.0 ** 2))
+        moving = (i // 150) % 2 == 0
+        energy = blob if moving else blob * 0.0
+        flow = np.zeros((fh, fw, 2), np.float32)
+        flow[..., 0] = blob * (0.4 if moving else 0.0)
+        charge = blob * (0.0 if moving else 1.0)
+        hs.R.on, hs.R.x, hs.R.y, hs.R.span = True, 0.3, 0.5, 0.3
+        hs.R.pinch = 1.0 if (i // 200) % 2 else 0.0
+        f.step(DT, energy=energy, charge=charge, flow=flow,
+               drive=0.5 + 0.5 * np.sin(i / 25.0),
+               pair=S.PAIRS[(i // 60) % len(S.PAIRS)], ring=0.6,
+               sound=0.7, hands_v=S.hand_field(hs, f.w, f.h), matte=blob)
+        assert f.d.min() >= 0.0
+    assert abs(f.total() - t0) / t0 < 1e-3
+
+
+# ----- 2. a still body appears in sand -------------------------------------
+
+def _corr(pic, mask):
+    lum = cv2.GaussianBlur(cv2.cvtColor(pic.astype(np.uint8), cv2.COLOR_RGB2GRAY)
+                           .astype(np.float32), (0, 0), 3.0)
+    mk = cv2.resize(mask, (pic.shape[1], pic.shape[0]), interpolation=cv2.INTER_AREA)
+    return float(np.corrcoef(lum.ravel(), mk.ravel())[0, 1])
+
+
+def test_silence_and_a_still_matte_make_a_legible_silhouette_within_3_s():
+    m = _mode()
+    mask = _figure_mask()
+    m.mat = _FixedMatte(mask)
+    frames = _run(m, 90, lambda i: _still_frame())
+    assert abs(_corr(frames[0], mask)) < 0.2, "not there from the start"
+    c = _corr(frames[-1], mask)
+    assert c > 0.5, c
+    mk = cv2.resize(mask, RES, interpolation=cv2.INTER_AREA) > 0.5
+    lum = frames[-1].mean(axis=2)
+    assert lum[mk].mean() > 2.0 * lum[~mk].mean()
+
+
+# ----- 3. the effect answers motion ----------------------------------------
+
+def test_a_moving_dot_moves_the_picture_well_above_the_floor():
+    moving = _run(_mode(), 75, lambda i: _dot_frame(i, True))
+    still = _run(_mode(), 75, lambda i: _dot_frame(i, False))
+    d = np.mean([_mad(a, b) for a, b in zip(moving[-15:], still[-15:])])
+    assert d > 6 * FLOOR, d
+    # and it keeps answering while the dot keeps moving
+    live = np.mean([_mad(a, b) for a, b in zip(moving[-15:], moving[-30:-15])])
+    assert live > FLOOR, live
+
+
+def test_an_empty_silent_room_does_not_move_at_all():
+    """The rejected 'moves by itself in an empty room': with nothing in
+    view and no sound the picture is exactly the same frame after frame."""
+    m = _mode()
+    room = np.full((234, 416, 3), 90, np.uint8)
+    frames = _run(m, 60, lambda i: room)
+    assert all(np.array_equal(frames[0], f) for f in frames[1:])
+
+
+def test_a_still_scene_settles_and_stays_calm():
+    m = _mode()
+    m.mat = _FixedMatte(_figure_mask())
+    frames = _run(m, 180, lambda i: _still_frame())
+    tail = frames[-30:]
+    step = max(_mad(a, b) for a, b in zip(tail, tail[1:]))
+    assert step < 0.25, step
+    lums = [_lum(f) for f in frames]
+    assert max(abs(b - a) for a, b in zip(lums, lums[1:])) < 0.02
+
+
+# ----- 4. with sound it never settles --------------------------------------
+
+STEADY = {"amp": 0.5, "bass": 0.5, "mid": 0.4, "treble": 0.3}
+
+
+def test_with_audio_on_the_picture_never_settles():
+    """Even a steady tone: the sound slides the plate, so the sand keeps
+    running to the new nodal lines, second after second."""
+    m = _mode()
+    room = np.full((234, 416, 3), 90, np.uint8)
+    frames = _run(m, 30 * 12, lambda i: room, audio=STEADY, every=30)
+    gaps = [_mad(a, b) for a, b in zip(frames[2:], frames[3:])]
+    assert min(gaps) > FLOOR, gaps
+
+
+def test_silence_after_sound_lets_the_figure_rest():
+    m = _mode()
+    room = np.full((234, 416, 3), 90, np.uint8)
+    _run(m, 120, lambda i: room, audio=STEADY)
+    frames = _run(m, 120, lambda i: room, audio=None)
+    tail = frames[-20:]
+    assert max(_mad(a, b) for a, b in zip(tail, tail[1:])) < 0.25
+
+
+# ----- 5. no flashes -------------------------------------------------------
+
+def _sweep(i, n=180):
+    t = (i % n) / float(n)
+    return {"amp": 0.8, "bass": t, "mid": 0.5, "treble": 1.0 - t}
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_a_bass_and_treble_sweep_moves_mean_luma_under_a_tenth_a_frame(paper):
+    m = _mode(sd_paper=paper)
+    m.paper_on, m.paper_amt = paper, 1.0 if paper else 0.0
+    frames = _run(m, 360, lambda i: _dot_frame(i, True), audio=_sweep)
+    lums = [_lum(f) for f in frames]
+    jumps = [abs(b - a) for a, b in zip(lums, lums[1:])]
+    assert max(jumps) < 0.1, max(jumps)
+    # the sweep really changed the figure (not a vacuous pass)
+    assert _mad(frames[60], frames[300]) > FLOOR
+
+
+def test_the_paper_flips_at_most_twice_a_second_and_fades():
+    """K held or spammed: the shown paper follows at most once per half
+    second, and every flip is a fade, so mean luma never jumps 0.1."""
+    m = _mode()
+    room = _still_frame()
+    shown, lums = [], []
+    for i in range(90):
+        m.host.ui.sd_paper = (i % 2 == 0)
+        lums.append(_lum(m.step(room, None, DT)))
+        shown.append(m.paper_on)
+    flips = sum(1 for a, b in zip(shown, shown[1:]) if a != b)
+    assert 2 <= flips <= 7, flips            # 3 s, at most one per 0.5 s
+    assert max(abs(b - a) for a, b in zip(lums, lums[1:])) < 0.1
+
+
+def test_paper_turns_white_sand_into_black_sand_on_paper():
+    a = _mode()
+    b = _mode(sd_paper=True)
+    pa = _run(a, 20, lambda i: _still_frame())[-1]
+    pb = _run(b, 20, lambda i: _still_frame())[-1]
+    assert _lum(pa) < 0.3 < 0.6 < _lum(pb)
+
+
+def test_the_figure_changes_at_most_once_per_fade_and_only_crossfades():
+    fade = S.FigureFade()
+    shown, blends = [], []
+    for i in range(30 * 6):
+        cur, nxt, t = fade.step(S.PAIRS[i % len(S.PAIRS)], DT)
+        shown.append(cur)
+        blends.append(t if nxt != cur else 0.0)
+    changes = sum(1 for a, b in zip(shown, shown[1:]) if a != b)
+    assert 1 <= changes <= 6 / 1.5 + 1        # the brief: 1.5 s crossfades
+    assert max(abs(b - a) for a, b in zip(blends, blends[1:])
+               if a > 0 and b > 0) < 0.05
+
+
+def test_grains_are_static_blue_noise():
+    """A grain only appears or goes where the sand moved: the threshold
+    plane is the same every frame."""
+    assert np.array_equal(S.noise_plane(100, 60), S.noise_plane(100, 60))
+    d = np.full((180, 320), 1.0, np.float32)
+    assert np.array_equal(S.render(d, RES), S.render(d, RES))
+
+
+# ----- fold and hands ------------------------------------------------------
+
+def test_fold_density_mirrors_the_source_half():
+    d = np.random.default_rng(1).random((18, 32)).astype(np.float32)
+    two = S.fold_density(d, 2, (1.0, 1.0))
+    assert np.array_equal(two[:, :16], two[:, 16:][:, ::-1])
+    assert np.array_equal(two[:, 16:], d[:, 16:])
+    four = S.fold_density(d, 4, (-1.0, -1.0))
+    assert np.array_equal(four[:9], four[9:][::-1])
+    assert np.array_equal(four[:9, :16], d[:9, :16])
+    assert S.fold_density(d, 0, (1.0, 1.0)) is d
+
+
+def test_the_fold_shows_the_half_the_performer_stands_in():
+    m = _mode(sd_fold_idx=FOLDS.index("2"))
+    mask = np.zeros((234, 416), np.float32)
+    mask[60:200, 300:360] = 1.0                    # on the right
+    m.mat = _FixedMatte(mask)
+    m.step(_still_frame(), None, DT)
+    assert m.fold_state[0] == 1.0
+
+
+def _hands_at(x, y, pinch):
+    hs = Hands()
+    h = Hand("R")
+    h.on, h.x, h.y, h.span, h.pinch = True, x, y, 0.3, pinch
+    hs.R = h
+    return hs
+
+
+def _near(d, x, y, r=8):
+    h, w = d.shape
+    cx, cy = int(x * w), int(y * h)
+    return float(d[cy - r:cy + r, cx - r:cx + r].mean())
+
+
+def test_a_pinch_gathers_a_pile_and_an_open_palm_clears():
+    f = S.SandField()
+    pinch = S.hand_field(_hands_at(0.3, 0.5, 1.0), f.w, f.h)
+    for _ in range(45):
+        f.step(DT, hands_v=pinch)
+    assert _near(f.d, 0.3, 0.5, 4) > 2.0
+    g = S.SandField()
+    palm = S.hand_field(_hands_at(0.7, 0.5, 0.0), g.w, g.h)
+    for _ in range(45):
+        g.step(DT, hands_v=palm)
+    assert _near(g.d, 0.7, 0.5, 4) < 0.5
+
+
+def test_no_hands_is_exactly_no_hand_field():
+    assert not S.hand_field(Hands(), 32, 18).any()
+
+
+# ----- the looks -----------------------------------------------------------
+
+def test_every_look_is_its_own_picture():
+    pics = {}
+    for name, look in SandMode.BUILTIN.items():
+        m = _mode(sd_ring=look["ring"], sd_grain=look["grain"],
+                  sd_paper=look["paper"], sd_fold_idx=FOLDS.index(look["fold"]),
+                  sd_tint=look["tint"])
+        pics[name] = _run(m, 45, lambda i: _dot_frame(i, True))[-1]
+    for a, b in itertools.combinations(pics, 2):
+        assert _mad(pics[a], pics[b]) > 4 * FLOOR, (a, b)
+
+
+def test_the_default_look_is_white_sand_on_black():
+    assert SandMode().safe_look() == "white sand"
+    assert SandMode.DEFAULTS == SandMode.BUILTIN["white sand"]
+    assert SandMode.BUILTIN["white sand"]["ring"] == 0.6
+    assert SandMode.BUILTIN["white sand"]["fold"] == "off"
+
+
+# ----- 6. the new-mode recipe ----------------------------------------------
+
+def test_registered_with_its_own_key():
+    assert SandMode in REGISTRY
+    assert mode_by_id("sand") is SandMode
+    keys = [getattr(m, "key", m.id[:1]) for m in REGISTRY]
+    assert len(set(keys)) == len(keys), keys
+    assert SandMode.key == "n"
+    assert ord("n") in AUTO_RELEASE_KEYS
+    assert SandMode().safe_look() in SandMode.BUILTIN
+
+
+def test_local_keys_avoid_every_switch_key():
+    switch = {getattr(m, "key", m.id[:1]) for m in REGISTRY}
+    m = _mode()
+    assert not switch & {c.key for c in m.commands().values()}
+    assert set(SandMode.release_keys) == {c.key for c in m.commands().values()}
+
+
+def test_start_and_stop_are_idempotent_and_headless():
+    m = _mode()
+    out = m.step(_still_frame(), None, DT)
+    assert out.shape == (RES[1], RES[0], 3) and out.dtype == np.uint8
+    m.stop()
+    m.stop()
+    m.start(m.host)
+    m.configure_ui(m.host.ui)
+    assert m.step(_still_frame(), None, DT).shape == (RES[1], RES[0], 3)
+    m.stop()
+
+
+def test_any_output_size_and_grain():
+    for res in ((160, 90), (1280, 720), (1920, 1080)):
+        for grain in (1.0, 4.0):
+            m = _mode(res=res, sd_grain=grain)
+            assert m.step(_still_frame(), None, DT).shape == (res[1], res[0], 3)
+    assert S.canvas_size((3840, 2160), 1.0)[1] == S.CANVAS_H
