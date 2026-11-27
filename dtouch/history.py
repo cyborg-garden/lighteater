@@ -1,0 +1,128 @@
+"""Frame history: the table and the ring arithmetic (no GL here).
+
+The last couple of seconds of a texture, kept as slices in one atlas so a
+shader can show a different moment in each pixel. This module is the single
+source of truth for the atlas layout (exported to
+`dtouch/shaders/history/history.json` by `python -m dtouch.history_looks`)
+and holds the bookkeeping both hosts share: which frames are written, which
+tile is the head, how many seconds a slice is worth. The GPU half is
+`dtouch.history_gl.HistoryGL`; the GLSL is in `dtouch/shaders/history/`.
+
+Words used throughout:
+  slice  one stored frame, in one tile of the atlas;
+  head   the tile the NEXT write lands in, so the newest slice is head - 1;
+  age    how far back to look, in slices: 0 is the newest slice;
+  stride frames per slice: a write happens every stride-th frame.
+"""
+from __future__ import annotations
+
+import math
+
+# The atlas per tier. `full` is the desktop and any GPU with memory to spare;
+# `low` is for the browser's low-memory tier. Both hold slices x stride = 64
+# frames, so an age in seconds means the same on either.
+HISTORY = {
+    "format": "rgba8",
+    "bytes_per_texel": 4,
+    "tiers": {
+        "full": {"cols": 8, "rows": 4, "tile_w": 480, "tile_h": 270, "stride": 2},
+        "low": {"cols": 4, "rows": 4, "tile_w": 320, "tile_h": 180, "stride": 4},
+    },
+}
+
+# The frame rate slice_s assumes until the host reports real frame times.
+NOMINAL_FPS = 30.0
+
+# How far one measured slice period moves HistoryRing.slice_s toward it.
+SLICE_EMA = 0.1
+
+
+def layout(tier="full"):
+    """The tier's row of HISTORY plus what follows from it: `slices`,
+    `atlas_w`, `atlas_h` and `bytes` (the texture's memory). Raises KeyError
+    for a tier the table does not have."""
+    row = dict(HISTORY["tiers"][tier])
+    row["slices"] = row["cols"] * row["rows"]
+    row["atlas_w"] = row["cols"] * row["tile_w"]
+    row["atlas_h"] = row["rows"] * row["tile_h"]
+    row["bytes"] = row["atlas_w"] * row["atlas_h"] * HISTORY["bytes_per_texel"]
+    return row
+
+
+def tile_rect(index, tier="full"):
+    """(x, y, w, h) of tile `index` in atlas texels: row-major from the
+    atlas origin. This is the viewport a write draws through."""
+    lay = layout(tier)
+    col, row = index % lay["cols"], index // lay["cols"]
+    return (col * lay["tile_w"], row * lay["tile_h"], lay["tile_w"], lay["tile_h"])
+
+
+def tile_for_age(head, age, slices):
+    """The tile holding the slice `age` slices back from the newest, for a
+    whole age (history.glsl's histSlice picks the same one). Ages outside
+    0..slices-1 stay on the nearest end."""
+    k = int(min(max(math.floor(age), 0), slices - 1))
+    return (head - 1 - k) % slices
+
+
+def span_seconds(tier="full", fps=NOMINAL_FPS):
+    """Seconds of history the tier holds at `fps` frames a second."""
+    lay = layout(tier)
+    return lay["slices"] * lay["stride"] / float(fps)
+
+
+class HistoryRing:
+    """Which frame is written where. Call `tick()` once per frame; when it
+    returns True the host writes the frame into tile `head` as it was BEFORE
+    the call (HistoryGL does both).
+
+    head      tile the next write lands in
+    writes    writes so far
+    phase     fraction of a slice since the newest write, 0 on a write frame
+    slice_s   seconds one slice is worth: stride frames at NOMINAL_FPS until
+              tick() is given frame times, then a running average of the
+              measured time between writes
+    """
+
+    def __init__(self, tier="full"):
+        lay = layout(tier)
+        self.tier = tier
+        self.slices = lay["slices"]
+        self.stride = lay["stride"]
+        self.slice_s = self.stride / NOMINAL_FPS
+        self.reset()
+
+    def reset(self):
+        """Start again from an empty ring; slice_s keeps its measurement."""
+        self.head = 0
+        self.writes = 0
+        self.phase = 0.0
+        self._frame = 0
+        self._since = 0.0      # frame time summed since the last write
+        self._timed = 0        # frames in that sum
+
+    def tick(self, dt=None):
+        """Advance one frame; `dt` is that frame's time in seconds, if known.
+        True when this frame is written."""
+        at = self._frame % self.stride
+        if dt is not None:
+            self._since += float(dt)
+            self._timed += 1
+        write = at == 0
+        if write:
+            # only a period timed on every one of its frames is a measurement
+            if self._timed == self.stride:
+                self.slice_s += SLICE_EMA * (self._since - self.slice_s)
+            self._since, self._timed = 0.0, 0
+            self.head = (self.head + 1) % self.slices
+            self.writes += 1
+        self._frame += 1
+        self.phase = at / float(self.stride)
+        return write
+
+    def age_of(self, seconds):
+        """The age, in slices, of the moment `seconds` ago: seconds over
+        slice_s, less the phase (the newest slice is already that old).
+        Held inside 0..slices-1."""
+        age = float(seconds) / self.slice_s - self.phase
+        return min(max(age, 0.0), float(self.slices - 1))
