@@ -36,6 +36,8 @@ small, composable operator — the "node graph as code":
 | `dither.py`        | Bayer / blue-noise / Floyd-Steinberg / Riemersma, gamma-correct     |
 | `circuit_bent.py`  | `CircuitBent` — the SIGNAL post-FX rack (glitch chain + dither)     |
 | `pipeline.py`      | `Op`/`Graph` — wire operators by threading a context dict           |
+| `flow.py`          | `FlowField`: the shared flow input on numpy (flow, energy, charge) and its table of constants |
+| `flow_gl.py`       | `FlowGL`: the same passes on a moderngl context, from `shaders/flow/` |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
@@ -57,6 +59,7 @@ modes rack into it):
 | `overlay_ui.py`    | `OverlayUI` — a generic walker over a panel spec (the sidebar)      |
 | `presets.py`       | per-mode looks, banks, setlists (v2 JSON) + `state.json` autosave   |
 | `live.py`          | thin shim: `live_flow` (shell + ParticlesMode) and `live` (legacy grid) |
+| `flow_debug.py`    | the `flow.debug` key's HUD-only strip: flow, energy and charge as pictures |
 
 Rendering is **headless moderngl** (`create_standalone_context`) → renders to an offscreen FBO,
 read back as a NumPy array, then blitted to an OpenCV window. This is why it's all self-verifiable.
@@ -67,6 +70,75 @@ See `docs/autonomy-pattern.md`. Every effect must render to a file you can inspe
 input has a synthetic/file fallback so it runs with no camera/mic/display. When changing visuals,
 **render a frame and look at it** (read the PNG) — don't claim it works from code alone. TDD the
 deterministic NumPy cores (`field`, `audio`, `fluid`, `particles`, `matte`); smoke-test rendering.
+
+## Shared inputs: flow and stillness
+
+`dtouch/flow.py` and `dtouch/flow_gl.py` give any mode three fields at
+208x117, whatever the camera or output size: `flow` (which way each part of
+the picture moves, in uv per second, x right and y down), `energy` (0..1, a
+decaying map of where motion was) and `charge` (0..1, how long each part of
+the matte has held still; it fills in 1.5 s and collapses when that part
+moves). A still scene gives exactly zero flow, sensor noise included, so an
+effect driven by flow never moves by itself. The unit's shaders, uniforms
+and texture formats are in `dtouch/shaders/flow/README.md`.
+
+There is no global flow renderer (one live GL context at a time), so each
+mode owns its unit, keeps it at `self.flow`, steps it once a frame, and
+frees it in `stop()`:
+
+```python
+# a numpy mode (Dither, Circuit Bender)
+from dtouch.flow import FlowField, flow_pixels
+
+def start(self, host):
+    self.flow = FlowField()
+
+def step(self, frame_bgr, audio, dt):
+    f = self.flow.step(frame_bgr, matte, dt)       # matte: float 0..1, or None
+    f.flow, f.energy, f.charge                     # float32 (117, 208[, 2])
+    px = flow_pixels(f.flow, dt, w, h)             # this frame's shift in w x h pixels
+```
+
+```python
+# a GL mode: build it inside the mode's own context
+from dtouch.flow_gl import FlowGL, FlowGLUnavailable, flow_include
+
+def start(self, host):
+    try:
+        self.flow = FlowGL(self.ctx)
+    except FlowGLUnavailable:
+        self.flow = None                           # run the look without it
+
+def step(self, frame_bgr, audio, dt):
+    if self.flow is not None:
+        self.flow.step(frame_bgr, matte, dt)
+        unit = self.flow.bind(program, first_unit) # u_flow, u_energy, u_charge
+
+def stop(self):
+    if self.flow is not None:
+        self.flow.release()
+```
+
+A consumer shader gets the samplers and `flowAt(uv)`, `flowSpeed(uv)`,
+`flowEnergy(uv)`, `flowCharge(uv)` by putting `flow_include()` between its
+version line and its own fragment source. `uv - flowAt(uv) * dt` is where
+that part of the picture was one frame ago.
+
+Rules for a consumer:
+
+- Zero flow must move no pixel. Give every flow-driven effect a still-scene
+  test (the suite's pattern: `tests/test_flow.py`).
+- Pass the mode's own matte. Charge only builds where it is on; with no
+  matte (`None`) the whole frame counts as the subject.
+- Convert to whole pixels with `floor(x + 0.5)` where two hosts must agree
+  byte for byte.
+- The `` ` `` key (`flow.debug`) draws the three fields on the HUD. It reads
+  `mode.flow.fields()` when the mode keeps a unit there, so the strip shows
+  what the mode's shaders read.
+
+Cost on an M4 Max, from a 416x234 frame: 0.45 ms for the GLSL unit (nine
+small draws), 0.76 ms for the numpy twin. Starting from a raw 720p frame
+adds about 0.15 ms to either.
 
 ## Run & test
 
