@@ -36,6 +36,12 @@ NOMINAL_FPS = 30.0
 # How far one measured slice period moves HistoryRing.slice_s toward it.
 SLICE_EMA = 0.1
 
+# The most slices one write may move any age by changing slice_s. A fixed
+# delay moves 1 / stride slices per frame at a steady frame rate, so with a
+# stride of 2 or more a stalled frame or a new frame rate moves it by at most
+# one slice in a frame: the unit's rule for consumers, kept by age_of().
+SLICE_SLEW = 0.5
+
 
 def layout(tier="full"):
     """The tier's row of HISTORY plus what follows from it: `slices`,
@@ -81,7 +87,8 @@ class HistoryRing:
     phase     fraction of a slice since the newest write, 0 on a write frame
     slice_s   seconds one slice is worth: stride frames at NOMINAL_FPS until
               tick() is given frame times, then a running average of the
-              measured time between writes
+              measured time between writes, moved per write by no more than
+              SLICE_SLEW allows
     """
 
     def __init__(self, tier="full"):
@@ -90,6 +97,10 @@ class HistoryRing:
         self.slices = lay["slices"]
         self.stride = lay["stride"]
         self.slice_s = self.stride / NOMINAL_FPS
+        # one write may scale slice_s by 1 - _hold at most, either way.
+        # seconds / slice_s is under `slices` for every age age_of() does
+        # not clamp, so that moves it by less than SLICE_SLEW
+        self._hold = SLICE_SLEW / self.slices
         self.reset()
 
     def reset(self):
@@ -102,17 +113,20 @@ class HistoryRing:
         self._timed = 0        # frames in that sum
 
     def tick(self, dt=None):
-        """Advance one frame; `dt` is that frame's time in seconds, if known.
-        True when this frame is written."""
+        """Advance one frame; `dt` is that frame's time in seconds, if known
+        (anything but a positive finite number counts as not known). True
+        when this frame is written."""
         at = self._frame % self.stride
-        if dt is not None:
+        if dt is not None and math.isfinite(dt) and dt > 0.0:
             self._since += float(dt)
             self._timed += 1
         write = at == 0
         if write:
             # only a period timed on every one of its frames is a measurement
             if self._timed == self.stride:
-                self.slice_s += SLICE_EMA * (self._since - self.slice_s)
+                want = self.slice_s + SLICE_EMA * (self._since - self.slice_s)
+                self.slice_s = min(max(want, self.slice_s * (1.0 - self._hold)),
+                                   self.slice_s / (1.0 - self._hold))
             self._since, self._timed = 0.0, 0
             self.head = (self.head + 1) % self.slices
             self.writes += 1

@@ -164,8 +164,102 @@ def test_one_long_frame_barely_moves_slice_seconds():
     for _ in range(20):
         r.tick(1 / 30.0)
     assert r.tick(0.25) is True                          # the shell's dt ceiling
-    # that slice took 0.283 s; the average moves a tenth of the way there
-    assert 2 / 30.0 < r.slice_s < 2 / 30.0 * 1.5
+    # that slice took 0.283 s; slice_s rises by the most one write may move it
+    assert r.slice_s == pytest.approx(2 / 30.0 / (1.0 - H.SLICE_SLEW / 32.0))
+    assert 2 / 30.0 < r.slice_s < 2 / 30.0 * 1.02
+
+
+def _shown(ring, seconds):
+    """The slice a delay of `seconds` shows, counted in slices written since
+    the ring started. A fixed delay at a steady frame rate moves this by
+    1 / stride per frame: the picture plays at the speed it was filmed."""
+    return ring.writes - ring.age_of(seconds)
+
+
+def _moves(ring, seconds, dts):
+    """How far _shown() moves on each frame of `dts`."""
+    out, before = [], _shown(ring, seconds)
+    for dt in dts:
+        ring.tick(dt)
+        now = _shown(ring, seconds)
+        out.append(now - before)
+        before = now
+    return out
+
+
+@pytest.mark.parametrize("tier", sorted(HISTORY["tiers"]))
+@pytest.mark.parametrize("seconds", [0.5, 1.0, 2.0])
+@pytest.mark.parametrize("long_frame", [0.1, 0.25])      # 0.25: the shell's DT_MAX
+def test_one_long_frame_moves_a_delay_at_most_one_slice(tier, seconds, long_frame):
+    """The unit's rule for consumers, kept by its own age_of(): a stalled
+    frame must not make a fixed delay jump (time never cuts). The long frame
+    is tried at every position in the stride."""
+    stride = layout(tier)["stride"]
+    for at in range(stride):
+        r = HistoryRing(tier)
+        for _ in range(40 + at):
+            r.tick(1 / 30.0)
+        steady = _moves(r, seconds, [1 / 30.0] * stride)
+        assert steady == pytest.approx([1.0 / stride] * stride)
+        moves = _moves(r, seconds, [long_frame] + [1 / 30.0] * (4 * stride))
+        assert max(abs(m) for m in moves) <= 1.0 + 1e-9, (at, moves)
+
+
+@pytest.mark.parametrize("tier", sorted(HISTORY["tiers"]))
+@pytest.mark.parametrize("fps", [(60.0, 30.0), (30.0, 60.0), (30.0, 5.0)])
+def test_a_change_of_frame_rate_moves_a_delay_at_most_one_slice(tier, fps):
+    for seconds in (0.5, 1.0, 2.0):
+        r = HistoryRing(tier)
+        for _ in range(200):
+            r.tick(1 / fps[0])
+        moves = _moves(r, seconds, [1 / fps[1]] * 400)
+        assert max(abs(m) for m in moves) <= 1.0 + 1e-9, (seconds, max(moves), min(moves))
+
+
+@pytest.mark.parametrize("tier", sorted(HISTORY["tiers"]))
+def test_no_run_of_frame_times_moves_a_delay_more_than_one_slice(tier):
+    """Any frame times at all, any delay: one frame moves what a delay shows
+    by at most one slice. A delay inside the ring moves its steady 1 / stride
+    plus at most SLICE_SLEW; one shorter than a slice shows the newest slice,
+    which steps one slice on a write frame."""
+    lay = layout(tier)
+    rng = np.random.default_rng(11)
+    assert 1.0 / lay["stride"] + H.SLICE_SLEW <= 1.0
+    bound = 1.0
+    for seconds in (0.0, 0.01, 0.1, 0.7, 1.0, 1.6, 2.0, 2.13, 9.0):
+        r = HistoryRing(tier)
+        dts = np.where(rng.random(3000) < 0.05, 0.25,
+                       rng.choice([1 / 120.0, 1 / 60.0, 1 / 30.0, 1 / 12.0, 0.2], 3000)
+                       * rng.uniform(0.6, 1.6, 3000))
+        moves = _moves(r, seconds, dts.tolist())
+        assert max(abs(m) for m in moves) <= bound + 1e-9, (seconds, max(moves), min(moves))
+
+
+@pytest.mark.parametrize("tier", sorted(HISTORY["tiers"]))
+@pytest.mark.parametrize("fps", [(30.0, 60.0), (60.0, 30.0)])
+def test_slice_seconds_follows_a_doubled_or_halved_frame_rate_in_240_frames(tier, fps):
+    r = HistoryRing(tier)
+    for _ in range(300):
+        r.tick(1 / fps[0])
+    assert r.slice_s == pytest.approx(r.stride / fps[0], rel=0.01)
+    for _ in range(240):
+        r.tick(1 / fps[1])
+    assert r.slice_s == pytest.approx(r.stride / fps[1], rel=0.01)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf"), -0.01, 0.0])
+def test_a_frame_time_that_is_not_a_positive_number_is_not_a_measurement(bad):
+    r = HistoryRing("full")
+    for _ in range(10):
+        r.tick(1 / 30.0)
+    before = r.slice_s
+    writes = [r.tick(bad) for _ in range(40)]
+    assert writes == [True, False] * 20          # the cadence carries on
+    assert r.slice_s == before
+    for _ in range(400):
+        r.tick(1 / 60.0)                         # and real frame times still count
+    assert r.slice_s == pytest.approx(2 / 60.0, rel=0.01)
+    assert 0.0 <= r.age_of(1.0) <= 31.0
 
 
 def test_age_of_turns_seconds_into_slices_and_stays_inside_the_ring():
