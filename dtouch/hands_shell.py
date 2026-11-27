@@ -32,10 +32,11 @@ where Hands is off.
 
 DESIGN.md §6.4 applies throughout. A missing extra or model is one amber
 toast naming the fix, and the Hands switch flips itself back off, so the
-panel never says hands are on when they are not. A tracker that dies
-mid-show does the same. Nothing here may raise into the frame loop: `tick`
-and `draw_hud` contain their own failures, switch Hands off and say so,
-because hands are an input and the picture is the show.
+panel never says hands are on when they are not; the `hands.toggle`
+command checks before it flashes ON. A tracker that dies mid-show does the
+same. Nothing here may raise into the frame loop: `tick` and `draw_hud`
+contain their own failures, switch Hands off and say so, because hands are
+an input and the picture is the show.
 
 `tick` never waits for the detector (dtouch.hands_track). The marks
 `draw_hud` paints go on the window image, after the recorder has taken the
@@ -141,6 +142,11 @@ class HandsRig:
                 return
             self._seed(ui)
             v = not getattr(ui, attr)
+            if v and attr == HANDS_ATTR:
+                why = self.available()
+                if why is not None:
+                    self._refuse(why)       # the fix in amber, and no "ON"
+                    return
             setattr(ui, attr, v)
             self.host.hud.toasts.flash(
                 "%s ON" % flash if v else "%s off" % flash.lower())

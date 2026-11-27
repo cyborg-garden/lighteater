@@ -176,6 +176,7 @@ def test_the_switches_are_named_commands(tmp_path):
     host = Host(Probe(), source=Source(), res=RES, show=False, max_frames=2,
                 preset=None, **_paths(tmp_path))
     host.run()
+    host.hand_rig.available = lambda: None          # Hands can start here
     reg = CommandRegistry()
     host.hand_rig.register(reg)
     assert reg.get("hands.toggle").key is None      # no free key to bind
@@ -673,6 +674,37 @@ def test_a_look_that_names_the_hands_matte_with_hands_off_steps_back(
     assert host.ui.matte_name == "edges"
     assert "hands" not in mode.kinds
     assert [s[0] for s in said].count(HANDS_OFF_HINT) == 1
+
+
+# ----- the toggle command tells the truth -------------------------------------------
+
+def test_the_toggle_command_does_not_say_on_when_hands_cannot_start(tmp_path):
+    """With the extra missing, running hands.toggle posts the amber fix and
+    nothing that says ON."""
+    host = _host(tmp_path, 4, hands_on=False)
+    host.run()
+    host.hand_rig.available = lambda: T.NO_MEDIAPIPE
+    flashes, hints = _flashes(host), _hints(host)
+    reg = CommandRegistry()
+    host.hand_rig.register(reg)
+    reg.get("hands.toggle").run()
+    assert host.ui.hands is False
+    assert flashes == []
+    assert [(t, a[0]) for t, a, _k in hints] == [(T.NO_MEDIAPIPE, S.AMBER)]
+    host.hand_rig.tick(np.zeros((54, 96, 3), np.uint8))      # and not twice
+    assert len(hints) == 1
+
+
+def test_the_toggle_command_says_on_when_hands_can_start(tmp_path):
+    host = _host(tmp_path, 4, hands_on=False)
+    host.run()
+    flashes = _flashes(host)
+    reg = CommandRegistry()
+    host.hand_rig.register(reg)
+    reg.get("hands.toggle").run()
+    assert host.ui.hands is True and [f[0] for f in flashes] == ["Hands ON"]
+    reg.get("hands.toggle").run()
+    assert host.ui.hands is False and flashes[-1][0] == "hands off"
 
 
 def test_a_ui_state_gets_its_two_attrs_with_the_rows():
