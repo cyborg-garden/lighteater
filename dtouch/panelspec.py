@@ -433,6 +433,29 @@ def capture_look(state, spec) -> dict:
     return cfg
 
 
+def look_writes(spec, cfg, defaults=None):
+    """[(widget, store key, value)] for every control a look writes, by the
+    rules `apply_look` states: a key the look carries, or a reset-flagged
+    control the mode declares a default for. The one place those rules
+    live, so anything that asks "does this look touch that control" (a
+    glide in flight, say) gets the answer `apply_look` acts on."""
+    defaults = defaults or {}
+    out = []
+    cfg = migrate_legacy(spec, cfg)
+    for section, w in walk_spec(spec):
+        if not isinstance(w, _VALUE_WIDGETS) or not w.save:
+            continue
+        src = cfg
+        if section is not None and section.store:
+            src = cfg.get(section.store) or {}
+        key = w.store_key
+        if key in src:
+            out.append((w, key, src[key]))
+        elif w.apply == "reset" and key in defaults:
+            out.append((w, key, defaults[key]))
+    return out
+
+
 def apply_look(state, spec, cfg, defaults=None):
     """Write a look onto `state` per the spec's apply flags (DESIGN.md §7):
 
@@ -461,22 +484,8 @@ def apply_look(state, spec, cfg, defaults=None):
 
     Returns the list of skipped store keys (empty when the look applied whole).
     """
-    defaults = defaults or {}
     skipped = []
-    cfg = migrate_legacy(spec, cfg)
-    for section, w in walk_spec(spec):
-        if not isinstance(w, _VALUE_WIDGETS) or not w.save:
-            continue
-        src = cfg
-        if section is not None and section.store:
-            src = cfg.get(section.store) or {}
-        key = w.store_key
-        if key in src:
-            val = src[key]
-        elif w.apply == "reset" and key in defaults:
-            val = defaults[key]
-        else:
-            continue
+    for w, key, val in look_writes(spec, cfg, defaults):
         if isinstance(w, Cycle):
             opts = list(w.options)
             if val in opts:

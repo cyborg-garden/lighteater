@@ -23,7 +23,9 @@ What a write goes through
 -------------------------
 - The pilot lease. A person's touch pauses the agent until they hand back
   (`Host.pilot`); while they fly, an agent's writes are refused with the
-  reason. The autopilot holds the controls the same way.
+  reason. The autopilot holds the controls the same way: when either takes
+  over, the agent's glides stop where they are and its changes still
+  waiting on the flash budget are dropped.
 - The slew limit. A slider moves no faster than its whole range in
   `SLEW_FULL_RANGE_S` seconds, so a set becomes a glide and the reply says
   when it lands.
@@ -189,6 +191,7 @@ class ControlCore:
         self._seq = 0
         self.cues = Scheduler()
         self.agent_seen = False             # an agent has acted this session
+        self._pilot_was = None              # who flew at the last pump
         self._tables = {}                   # mode id -> static param table
         self._safe = {}                     # mode id -> its safe look
         self._live = None                   # (spec, mode, table, by id)
@@ -260,6 +263,7 @@ class ControlCore:
             if not t.take():
                 continue                 # its caller gave up and withdrew it
             t.resolve(self._execute(t.op, t.params))
+        self._pilot_watch()
         self._tick_cues(dt)
         self._land_scene()
         self._tick_glides(dt)
@@ -379,6 +383,33 @@ class ControlCore:
     def handed_back(self, by, was_human):
         self._event("handback", by=by, pilot=self.host.pilot)
 
+    def _pilot_watch(self):
+        """Once per pump: when the autopilot has become the pilot, whoever
+        switched it on, it holds the controls the way a person does.
+        Everything the agent had in flight stops where it is."""
+        pilot = self.host.pilot
+        was, self._pilot_was = self._pilot_was, pilot
+        if pilot != "auto" or was == "auto":
+            return
+        dropped = [g.p.id for g in self._glides.values()]
+        self._glides.clear()
+        waiting = [label for label, _ in self._scene_q]
+        self._scene_q.clear()
+        self._event("autopilot", pilot="auto", glides_stopped=dropped,
+                    changes_dropped=waiting)
+
+    def look_landing(self, name, attrs):
+        """A look is about to be applied (by anyone: a key, the panel, the
+        autopilot, a recall here). It wins over a glide still steering a
+        control it sets: those glides stop, so the look's values hold."""
+        for pid in list(self._glides):
+            p = self._glides[pid].p
+            hit = (getattr(p.widget, "attr", None) in attrs
+                   if p.widget is not None else bool(p.saved))
+            if hit:
+                del self._glides[pid]
+                self._event("glide_dropped", id=pid,
+                            reason="look %s sets it" % name)
     def _lease(self, actor, allow_auto=False):
         """None when `actor` may write now, else the refusal."""
         host = self.host

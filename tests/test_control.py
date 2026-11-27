@@ -964,3 +964,86 @@ def test_a_call_the_loop_has_already_picked_up_is_waited_for(rig, monkeypatch):
     t.join(5)
     assert got["r"]["ok"] and got["r"]["result"] == "applied"
     assert rig.host.mode.poked == 1
+
+
+# ---------------------------------------- the autopilot holds the controls
+
+def test_turning_the_autopilot_on_stops_what_the_agent_had_in_flight(rig):
+    """The autopilot holds the controls the same way a person does: glides
+    stop where they are and changes waiting on the budget are dropped."""
+    c = rig.core
+    rig.at(3, lambda: c.set("toy.gain", 0.2, glide_seconds=3), "glide")
+    rig.at(4, lambda: c.set("toy.shape", "dots"), "first")
+    rig.at(4, lambda: c.set("toy.invert", True), "queued")
+    rig.at(5, lambda: c.set("global.autopilot", True), "auto")
+    rig.at(6, lambda: rig.host.ui.toy_gain, "gain_then")
+    rig.at(7, lambda: c.status(), "st")
+    rig.at(50, lambda: c.watch(), "w")
+    rig.run()
+    assert rig.out["glide"]["result"] == "gliding"
+    assert rig.out["queued"]["result"] == "deferred"
+    assert rig.out["auto"]["result"] == "applied"
+    st = rig.out["st"]
+    assert st["pilot"] == "auto" and st["glides"] == {}
+    assert st["waiting_changes"] == []
+    assert rig.host.ui.toy_gain == rig.out["gain_then"]      # it stopped
+    assert 0.2 < rig.host.ui.toy_gain < 1.0
+    assert rig.host.ui.toy_invert is False                   # never landed
+    took = [e for e in rig.out["w"]["events"] if e["event"] == "autopilot"]
+    assert took and took[0]["glides_stopped"] == ["toy.gain"]
+    assert took[0]["changes_dropped"] == ["set toy.invert on"]
+    assert not any(e["event"] == "landed" for e in rig.out["w"]["events"])
+
+
+def test_the_autopilot_started_by_a_key_stops_them_too(rig):
+    c = rig.core
+    rig.at(3, lambda: c.set("toy.gain", 0.2, glide_seconds=3))
+    rig.at(5, lambda: rig.host._toggle_auto())
+    rig.at(7, lambda: c.status(), "st")
+    rig.run()
+    assert rig.out["st"]["pilot"] == "auto" and rig.out["st"]["glides"] == {}
+    assert 0.2 < rig.host.ui.toy_gain < 1.0
+
+
+# ------------------------------------------------ a look wins over a glide
+
+def test_a_look_recalled_over_a_glide_keeps_its_own_value(rig):
+    """A glide in flight used to keep steering its parameter after a look
+    that sets it: the look name read `hot` and its gain never held."""
+    c = rig.core
+    rig.at(3, lambda: c.set("toy.gain", 0.2, glide_seconds=3), "glide")
+    rig.at(10, lambda: c.look("hot"), "look")
+    rig.at(14, lambda: c.status(), "st")
+    rig.at(50, lambda: c.watch(), "w")
+    rig.run()
+    assert rig.out["look"]["ok"]
+    assert rig.out["st"]["look"] == "hot" and rig.out["st"]["glides"] == {}
+    assert rig.host.ui.toy_gain == pytest.approx(1.8)
+    dropped = [e for e in rig.out["w"]["events"]
+               if e["event"] == "glide_dropped"]
+    assert dropped and dropped[0]["id"] == "toy.gain"
+    assert "look" in dropped[0]["reason"]
+
+
+def test_a_glide_on_something_the_look_does_not_set_keeps_going(rig):
+    """`hot` sets gain and shape. Depth is not in it and resets to the
+    mode's default with every look, so its glide is dropped too; the rack's
+    values are the look's to leave alone, and a glide there carries on."""
+    c = rig.core
+    rig.at(2, lambda: c.set("signal.glitch", True))
+    rig.at(20, lambda: c.set("signal.chroma", 60, glide_seconds=2), "glide")
+    rig.at(30, lambda: c.look("hot"), "look")
+    rig.at(34, lambda: c.status(), "st")
+    rig.run()
+    assert rig.out["glide"]["result"] == "gliding"
+    assert "signal.chroma" in rig.out["st"]["glides"]
+
+
+def test_a_look_by_a_persons_key_drops_the_glide_as_well(rig):
+    c = rig.core
+    rig.at(3, lambda: c.set("toy.gain", 0.2, glide_seconds=3))
+    rig.at(10, lambda: setattr(rig.host.ui, "pending_preset", "hot"))
+    rig.at(14, lambda: c.status(), "st")
+    rig.run()
+    assert rig.out["st"]["glides"] == {}
+    assert rig.host.ui.toy_gain == pytest.approx(1.8)

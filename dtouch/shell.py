@@ -40,7 +40,8 @@ from .modes import REGISTRY, mode_by_id
 from .overlay_ui import (BASE_H, OverlayUI, build_signal_section,
                          build_global_rows, sync_signal)
 from .panelspec import (Cycle, Section, Slider, apply_look, capture_look,
-                        display_fmt, nudge_to, nudgeable, visible)
+                        display_fmt, look_writes, nudge_to, nudgeable,
+                        visible)
 from . import presets as _presets
 
 # Keys that release the autopilot. Anything that changes WHICH SCENE is on
@@ -1281,6 +1282,12 @@ class Host:
         look that half-loaded is a bug — DESIGN.md §9); the guard stays for
         anything it cannot foresee. Returns True when the look was applied."""
         try:
+            if self.control is not None:
+                # the look wins over anything still gliding toward a value
+                # it sets
+                self.control.look_landing(name, {
+                    w.attr for w, _, _ in look_writes(
+                        self.ui.spec, cfg, self.mode.DEFAULTS)})
             skipped = apply_look(self.ui, self.ui.spec, cfg,
                                  self.mode.DEFAULTS)
             # optional mode hook: look data that is not a panel control
