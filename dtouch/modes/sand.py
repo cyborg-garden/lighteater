@@ -273,7 +273,9 @@ class SandMode:
 
         small = cv2.resize(frame_bgr, (MATTE_W, MATTE_H),
                            interpolation=cv2.INTER_AREA)
-        m = self.mat.compute(small)
+        m = np.asarray(self.mat.compute(small), np.float32)
+        if m.ndim == 3:               # the person matte is (h, w, 1)
+            m = m[..., 0]
         f = self.flow
         f.step(small, m, dt)
 

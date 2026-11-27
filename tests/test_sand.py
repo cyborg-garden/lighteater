@@ -394,3 +394,13 @@ def test_any_output_size_and_grain():
             m = _mode(res=res, sd_grain=grain)
             assert m.step(_still_frame(), None, DT).shape == (res[1], res[0], 3)
     assert S.canvas_size((3840, 2160), 1.0)[1] == S.CANVAS_H
+
+
+def test_a_matte_with_a_channel_axis_works_with_every_fold():
+    """The person matte returns (h, w, 1); the fold's centroid read it as
+    a 2-D plane and the frame failed."""
+    for fold in FOLDS:
+        m = _mode(sd_fold_idx=FOLDS.index(fold))
+        m.mat = _FixedMatte(_figure_mask()[..., None])
+        out = m.step(_still_frame(), None, DT)
+        assert out.shape == (RES[1], RES[0], 3)
