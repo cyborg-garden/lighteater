@@ -1,0 +1,357 @@
+"""The shared flow input: flow, energy and charge (dtouch/flow.py, flow_gl.py).
+
+The acceptance checks, each run on BOTH hosts of the unit (the numpy twin
+and the GLSL passes) through one fixture:
+
+  1. a still frame with sensor noise gives exactly zero flow for 300 frames;
+  2. a dot sweeping right at 1 and at 8 fine texels a frame reads as motion
+     to the right, magnitude within 30%;
+  3. a global brightness ramp gives exactly zero flow;
+  4. charge reaches 0.9 in 1.5 s +/- 0.2 and falls under 0.1 within 0.2 s of
+     movement.
+
+The twin-against-GLSL parity, the shader lint and the cost live in
+tests/test_flow_gl.py.
+"""
+import cv2
+import numpy as np
+import pytest
+
+from dtouch import flow as F
+from dtouch.flow import (FLOW_H, FLOW_W, FlowField, flow_luma, flow_pixels,
+                         flow_speed)
+
+from flow_scenes import (CAM, DT, DotScene, backdrop, texels_per_frame,
+                         to_bgr)
+
+
+def _gl_unit():
+    try:
+        import moderngl                                    # noqa: F401
+        from dtouch.flow_gl import FlowGL, FlowGLUnavailable
+    except ImportError as e:
+        pytest.skip(f"no moderngl: {e}")
+    try:
+        return FlowGL()
+    except FlowGLUnavailable as e:
+        pytest.skip(f"no GL context available (CI): {e}")
+
+
+@pytest.fixture(params=["numpy", "glsl"])
+def unit(request):
+    """A fresh flow unit on one host. Both answer step() and fields()."""
+    u = FlowField() if request.param == "numpy" else _gl_unit()
+    yield u
+    u.release()
+
+
+def _nonzero(flow):
+    return np.abs(flow).sum(axis=-1) > 0
+
+
+# ---------- 1. sensor noise never moves the frame ----------
+
+NOISE_CAM = (640, 360)     # a third of the way from the flow grid to 1080p
+NOISE_SIGMA = 0.03         # of full scale, per camera pixel, fresh each frame
+
+
+def test_a_still_scene_with_sensor_noise_gives_exactly_zero_flow(unit):
+    """300 frames of a still room under per-pixel sensor noise: not one
+    texel of flow, energy or (with no matte) charge, on any frame."""
+    w, h = NOISE_CAM
+    room = backdrop(w, h, contrast=0.5, level=0.4)
+    rng = np.random.default_rng(11)
+    for i in range(300):
+        noisy = room + rng.standard_normal(room.shape, dtype=np.float32) * NOISE_SIGMA
+        f = unit.step(to_bgr(noisy), np.zeros((h, w), np.float32), DT).fields()
+        assert not _nonzero(f["flow"]).any(), f"flow leaked on frame {i}"
+        assert not f["energy"].any(), f"energy leaked on frame {i}"
+        assert not f["charge"].any(), f"charge leaked on frame {i}"
+
+
+def test_noise_put_straight_onto_the_flow_grid_gives_zero_flow_up_to_2_percent(unit):
+    """The harder case: 2% noise per texel of the 208x117 plane itself, so
+    the downsample averages none of it away."""
+    room = backdrop(FLOW_W, FLOW_H, contrast=0.5, level=0.4)
+    rng = np.random.default_rng(12)
+    mask = np.zeros((FLOW_H, FLOW_W), np.uint8)
+    for i in range(300):
+        luma = room + rng.standard_normal(room.shape, dtype=np.float32) * 0.02
+        f = unit.step_luma(luma, mask, DT).fields()
+        assert not _nonzero(f["flow"]).any(), f"flow leaked on frame {i}"
+
+
+def test_white_noise_reaches_the_wide_scale_at_a_fifth_of_the_fine_scales_level():
+    """COARSE_GAIN's derivation, measured: the wide scale's deadband and
+    LAMBDA are scaled by it so both scales keep one noise margin."""
+    rng = np.random.default_rng(13)
+    noise = rng.standard_normal((FLOW_H, FLOW_W)).astype(np.float32)
+    fine = F._blur(noise, F._K_FINE)
+    half = cv2.resize(noise[:2 * F.COARSE_H], (F.COARSE_W, F.COARSE_H),
+                      interpolation=cv2.INTER_AREA)
+    coarse = F._blur(half, F._K_COARSE)
+    inner = (slice(12, -12), slice(12, -12))          # clear of the mirrored border
+    ratio = float(coarse[inner].std() / fine[inner].std())
+    assert abs(ratio - F.COARSE_GAIN) <= 0.2 * F.COARSE_GAIN, ratio
+
+
+def test_the_deadbands_border_rise_covers_the_blurs_noise_gain():
+    """Measured over many noise planes: blurred white noise is louder at the
+    border, and the deadband is raised there by at least that factor and by
+    no more than 1.35 times it."""
+    rng = np.random.default_rng(14)
+    for (w, h), k, sigma in (((FLOW_W, FLOW_H), F._K_FINE, F.BLUR_SIGMA),
+                             ((F.COARSE_W, F.COARSE_H), F._K_COARSE, F.COARSE_SIGMA)):
+        var = np.zeros((h, w))
+        for _ in range(400):
+            var += F._blur(rng.standard_normal((h, w)).astype(np.float32), k) ** 2
+        mid = slice(w // 4, 3 * w // 4)
+        inner = var[h // 4:3 * h // 4, mid].mean()
+        want = F._edge_gain(w, h, sigma)
+        assert want[0, 0] > 1.99 and abs(want[0, w // 2] - 2 ** 0.5) < 0.01
+        assert abs(want[h // 2, w // 2] - 1.0) < 1e-3
+        # rows 0..7 from the top edge, averaged along the edge
+        for d in range(8):
+            loud = float(np.sqrt(var[d, mid].mean() / inner))
+            rise = float(want[d, w // 2])
+            assert loud <= rise * 1.02, ((w, h), d, loud, rise)
+            assert rise <= loud * 1.35, ((w, h), d, loud, rise)
+        corner = float(np.sqrt((var[0, 0] + var[0, -1] + var[-1, 0] + var[-1, -1])
+                               / 4.0 / inner))
+        assert corner > 1.4, "a corner really is louder"
+        assert corner <= want[0, 0] * 1.05 and want[0, 0] <= corner * 1.35, corner
+
+
+def test_a_clean_still_scene_gives_exactly_zero_flow(unit):
+    frame = to_bgr(backdrop(*CAM, contrast=0.6, level=0.5))
+    for _ in range(40):
+        f = unit.step(frame, None, DT).fields()
+        assert not _nonzero(f["flow"]).any()
+        assert not f["energy"].any()
+
+
+# ---------- 2. a sweeping dot ----------
+
+def _sweep(unit, speed, r, frames=14, measure_from=8, noise=0.0):
+    """Sweep a dot right at `speed` fine texels a frame; over the last
+    frames return the mean flow (texels a frame) on the dot's own footprint
+    where the unit reports motion, and how much of the footprint that is."""
+    scene = DotScene(r=r)
+    rng = np.random.default_rng(5)
+    x0, y = FLOW_W * 0.15, FLOW_H * 0.5
+    vx, vy, cover = [], [], []
+    for i in range(frames):
+        x = x0 + speed * i
+        f = unit.step(scene.frame(x, y, noise, rng), scene.matte(x, y), DT).fields()
+        if i < measure_from:
+            continue
+        tp = texels_per_frame(f["flow"])
+        foot = scene.footprint(x, y)
+        seen = foot & _nonzero(tp)
+        cover.append(seen.sum() / float(foot.sum()))
+        vx.append(tp[seen, 0].mean() if seen.any() else 0.0)
+        vy.append(np.abs(tp[seen, 1]).mean() if seen.any() else 0.0)
+    return float(np.mean(vx)), float(np.mean(vy)), float(np.mean(cover))
+
+
+@pytest.mark.parametrize("r", [4.0, 7.0, 12.0])
+@pytest.mark.parametrize("speed", [1.0, 8.0])
+def test_a_dot_sweeping_right_reads_right_within_30_percent(unit, speed, r):
+    vx, vy, cover = _sweep(unit, speed, r)
+    assert cover >= 0.9, f"only {cover:.0%} of the dot reads as moving"
+    assert vx > 0, "the dot moves right"
+    assert abs(vx - speed) <= 0.30 * speed, (
+        f"{speed} texels a frame read as {vx:.2f}")
+    assert vy <= 0.30 * speed, f"sideways leak {vy:.2f} at {speed}"
+
+
+def test_the_sweep_holds_under_sensor_noise(unit):
+    vx, _, cover = _sweep(unit, 2.0, 7.0, noise=0.02)
+    assert cover >= 0.9 and abs(vx - 2.0) <= 0.6
+
+
+def test_a_dot_sweeping_left_and_down_carries_its_signs(unit):
+    """+x is right and +y is down the picture (image rows)."""
+    scene = DotScene(r=7.0)
+    for i in range(12):
+        x, y = FLOW_W * 0.8 - 2.0 * i, FLOW_H * 0.3 + 1.5 * i
+        f = unit.step(scene.frame(x, y), None, DT).fields()
+    tp = texels_per_frame(f["flow"])
+    seen = scene.footprint(x, y) & _nonzero(tp)
+    assert tp[seen, 0].mean() < -1.4
+    assert tp[seen, 1].mean() > 1.0
+
+
+def test_flow_is_a_rate_so_the_frame_rate_does_not_change_it(unit):
+    """The same sweep sampled at 30 and at 60 frames a second gives the same
+    flow in uv per second."""
+    def rate(fps, step):
+        scene, u = DotScene(r=7.0), unit
+        u.reset()
+        for i in range(int(14 * fps / 30)):
+            x = FLOW_W * 0.15 + step * i
+            f = u.step(scene.frame(x, FLOW_H * 0.5), None, 1.0 / fps).fields()
+        seen = scene.footprint(x, FLOW_H * 0.5) & _nonzero(f["flow"])
+        return float(f["flow"][seen, 0].mean())
+    slow, fast = rate(30.0, 2.0), rate(60.0, 1.0)
+    assert slow > 0 and abs(fast - slow) <= 0.2 * slow, (slow, fast)
+    # 2 texels a frame at 30 fps is 60 texels a second, in uv
+    assert abs(slow - 60.0 / FLOW_W) <= 0.3 * 60.0 / FLOW_W
+
+
+# ---------- 3. auto-exposure pumping ----------
+
+def test_a_global_brightness_ramp_gives_exactly_zero_flow(unit):
+    """The whole frame brightens 2 levels a frame for 40 frames, then steps
+    25 levels at once (twice the deadband), never clipping: no flow, because
+    the frame mean of the change is removed."""
+    room = backdrop(*CAM, contrast=0.4, level=0.3)
+    lift = 0.0
+    for i in range(50):
+        lift += (2.0 if i < 40 else 25.0 if i == 40 else 0.0) / 255.0
+        frame = to_bgr(room + lift)
+        assert frame.max() < 255, "the scene must not clip"
+        f = unit.step(frame, None, DT).fields()
+        assert not _nonzero(f["flow"]).any(), f"flow on frame {i}"
+    assert 25.0 / 255.0 > 2.0 * F.DEADBAND
+
+
+# ---------- 4. charge: how long each part has held still ----------
+
+def _hold(unit, scene, x, y, seconds):
+    out = []
+    for _ in range(int(round(seconds / DT))):
+        f = unit.step(scene.frame(x, y), scene.matte(x, y), DT).fields()
+        out.append(float(f["charge"][scene.footprint(x, y)].mean()))
+    return out
+
+
+def test_charge_reaches_0_9_in_one_and_a_half_seconds(unit):
+    scene = DotScene(r=7.0)
+    trace = _hold(unit, scene, 60.0, 58.0, 2.0)
+    t90 = (next(i for i, c in enumerate(trace) if c >= 0.9) + 1) * DT
+    assert 1.3 <= t90 <= 1.7, f"charge reached 0.9 after {t90:.2f} s"
+    assert abs(trace[-1] - 1.0) < 1e-3, "a held pose saturates at 1"
+
+
+@pytest.mark.parametrize("speed", [1.0, 8.0])
+def test_charge_falls_under_0_1_within_0_2_s_of_movement(unit, speed):
+    scene = DotScene(r=7.0)
+    x, y = 60.0, 58.0
+    assert _hold(unit, scene, x, y, 2.0)[-1] > 0.99
+    held = scene.footprint(x, y)
+    for i in range(1, 7):                      # 6 frames = 0.2 s
+        xi = x + speed * i
+        f = unit.step(scene.frame(xi, y), scene.matte(xi, y), DT).fields()
+    assert float(f["charge"][held].mean()) < 0.1, (
+        f"charge {float(f['charge'][held].mean()):.2f} after 0.2 s at {speed}")
+
+
+def test_charge_only_builds_inside_the_matte_and_drains_outside_it(unit):
+    scene = DotScene(r=7.0)
+    x, y = 60.0, 58.0
+    _hold(unit, scene, x, y, 2.0)
+    f = unit.fields()
+    foot = scene.footprint(x, y)
+    assert f["charge"][foot].min() > 0.99
+    assert not f["charge"][~foot].any(), "no charge off the matte"
+    # the matte goes dark with nothing moving: charge drains at the fill rate
+    frame = scene.frame(x, y)
+    off = np.zeros((FLOW_H, FLOW_W), np.float32)
+    for _ in range(15):                        # 0.5 s
+        f = unit.step(frame, off, DT).fields()
+    assert abs(float(f["charge"][foot].mean()) - (1.0 - 0.5 / F.TAU)) < 0.03
+    for _ in range(40):
+        f = unit.step(frame, off, DT).fields()
+    assert not f["charge"].any()
+
+
+# ---------- energy: the decaying motion map ----------
+
+def test_energy_marks_where_motion_was_then_returns_to_exactly_zero(unit):
+    scene = DotScene(r=7.0)
+    y = FLOW_H * 0.5
+    for i in range(10):
+        x = 40.0 + 4.0 * i
+        f = unit.step(scene.frame(x, y), None, DT).fields()
+    swept = scene.footprint(60.0, y)           # the dot passed here
+    assert f["energy"][swept].mean() > 0.5
+    assert f["energy"].max() <= 1.0
+    assert f["energy"][:20].max() == 0.0, "nothing moved at the top"
+    still = scene.frame(x, y)
+    trace = []
+    for _ in range(330):
+        f = unit.step(still, None, DT).fields()
+        trace.append(float(f["energy"].max()))
+    assert trace[29] > 0.3, "energy lingers a second after the motion"
+    assert all(b <= a for a, b in zip(trace, trace[1:])), "it only decays"
+    assert trace[-1] == 0.0, "and reaches exactly zero"
+
+
+# ---------- the unit's small API ----------
+
+def test_fields_have_the_documented_shapes_and_start_at_zero(unit):
+    f = unit.fields()
+    assert f["flow"].shape == (FLOW_H, FLOW_W, 2) and f["flow"].dtype == np.float32
+    assert f["energy"].shape == (FLOW_H, FLOW_W) and f["energy"].dtype == np.float32
+    assert f["charge"].shape == (FLOW_H, FLOW_W) and f["charge"].dtype == np.float32
+    assert not f["flow"].any() and not f["energy"].any() and not f["charge"].any()
+
+
+def test_reset_forgets_the_last_frame_and_every_field(unit):
+    scene = DotScene(r=7.0)
+    for i in range(8):
+        unit.step(scene.frame(40.0 + 3.0 * i, 58.0), scene.matte(40.0, 58.0), DT)
+    assert _nonzero(unit.fields()["flow"]).any()
+    unit.reset()
+    f = unit.fields()
+    assert not f["flow"].any() and not f["energy"].any() and not f["charge"].any()
+    # the first frame after a reset has nothing to difference against
+    f = unit.step(scene.frame(150.0, 30.0), None, DT).fields()
+    assert not _nonzero(f["flow"]).any()
+
+
+def test_any_camera_size_lands_on_the_same_grid(unit):
+    for cam in ((96, 54), (208, 117), (1280, 720)):
+        unit.reset()
+        frame = to_bgr(backdrop(*cam, contrast=0.5, level=0.4))
+        f = unit.step(frame, np.ones(cam[::-1], np.float32), DT).fields()
+        assert f["flow"].shape == (FLOW_H, FLOW_W, 2)
+        assert abs(float(f["charge"].mean()) - DT / F.TAU) < 1e-3
+
+
+def test_flow_luma_is_rec601_at_the_flow_grid():
+    bgr = np.zeros((234, 416, 3), np.uint8)
+    bgr[..., 0], bgr[..., 1], bgr[..., 2] = 30, 120, 220          # B, G, R
+    luma = flow_luma(bgr)
+    assert luma.shape == (FLOW_H, FLOW_W) and luma.dtype == np.float32
+    want = (0.114 * 30 + 0.587 * 120 + 0.299 * 220) / 255.0
+    assert np.allclose(luma, want, atol=0.5 / 255.0)     # luma is taken in 8 bits
+
+
+def test_flow_pixels_gives_whole_frame_displacements():
+    """A consumer at any picture size turns the rate into this frame's
+    displacement in its own pixels."""
+    flow = np.zeros((FLOW_H, FLOW_W, 2), np.float32)
+    flow[..., 0] = 0.5                         # half the width a second
+    flow[..., 1] = -0.25
+    px = flow_pixels(flow, 0.1, 1280, 720)
+    assert np.allclose(px[..., 0], 64.0) and np.allclose(px[..., 1], -18.0)
+
+
+def test_flow_speed_is_in_fine_texels_a_second():
+    flow = np.zeros((2, 2, 2), np.float32)
+    flow[0, 0] = (3.0 / FLOW_W, 4.0 / FLOW_H)
+    assert np.allclose(flow_speed(flow)[0, 0], 5.0)
+    assert flow_speed(flow)[1, 1] == 0.0
+
+
+def test_the_table_the_browser_reads_matches_the_python_source():
+    """dtouch/shaders/flow/flow.json is vendored by the site; it must equal
+    what `python -m dtouch.flow_looks` writes."""
+    from dtouch.flow_looks import FLOW_JSON_PATH, dumps
+    with open(FLOW_JSON_PATH, encoding="utf-8") as fh:
+        assert fh.read() == dumps(), (
+            "flow.json is stale: run `python -m dtouch.flow_looks`")
+    assert F.TABLE["tau"] == 1.5 and F.TABLE["deadband"] == 0.04
+    assert F.TABLE["size"] == [208, 117] and F.TABLE["coarse"] == [104, 58]

@@ -1,0 +1,42 @@
+{
+ "flow": {
+  "size": [
+   208,
+   117
+  ],
+  "coarse": [
+   104,
+   58
+  ],
+  "tau": 1.5,
+  "deadband": 0.04,
+  "lambda": 0.0025,
+  "speedFloor": 0.04,
+  "blur": [
+   1.2,
+   3
+  ],
+  "coarseBlur": [
+   3.0,
+   8
+  ],
+  "coarseGain": 0.2,
+  "window": 2,
+  "maxStep": 2.0,
+  "coarseMaxStep": 6.0,
+  "select": [
+   0.75,
+   1.5
+  ],
+  "mix": 0.6,
+  "collapse": 1.0,
+  "energyFull": 3.0,
+  "energyDecay": 0.975,
+  "energyRefFps": 30.0,
+  "energyFloor": 0.00392156862745098,
+  "dt": [
+   0.001,
+   0.25
+  ]
+ }
+}
