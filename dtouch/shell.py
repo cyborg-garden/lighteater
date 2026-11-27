@@ -28,6 +28,7 @@ from .audio import LiveMic
 from .camera import open_camera
 from .circuit_bent import CircuitBent
 from .commands import Command, CommandRegistry
+from .flashguard import FlashLimiter
 from .hud import (AMBER, RED, Hud, OverlayState, cycle_overlay,
                   draw_corner_tick, draw_help, esc_overlay, put_outlined,
                   u as _u)
@@ -62,8 +63,9 @@ BANK_SEED_MAX = 7
 # keys cannot add up past it. Commands are gated BY DEFAULT: _wire_keys wraps
 # every registered command except the short FREE_COMMANDS allowlist below,
 # so a new binding is safe unless someone argues it free here (a test holds
-# the allowlist to exactly this set). The planned backstop is a limiter on
-# the composed output frame (the agent VJ roadmap's first slice).
+# the allowlist to exactly this set). The backstop is the limiter on the
+# outgoing frame (dtouch.flashguard): it measures what actually leaves, so a
+# change no key asked for is held to the same floor.
 SCENE_COOLDOWN_S = 0.5
 FREE_COMMANDS = frozenset({
     # their own rules: blackout ON is an instant safety cut, OFF takes the
@@ -591,6 +593,10 @@ class Host:
         self._err_prints = 0      # stdout lines spent on errors this window…
         self._err_print_t0 = None  # …and when that window opened
         self._frame_ok = True     # did THIS frame's produce half succeed?
+        # The output flash floor (dtouch.flashguard). Always on: there is no
+        # argument that leaves it out and nothing that switches it off.
+        self.limiter = FlashLimiter()
+        self.last_out = None      # the last picture sent (post-FX, pre-overlay)
 
     # ----- mode lifecycle (DESIGN.md §2.1) -----
     def _resolve_boot_mode(self):
@@ -743,10 +749,13 @@ class Host:
             draw_corner_tick(card, 2.0 * _u(self.res[1]))
         else:
             card = render_boot_card(self.res, new.title, new.accent)
+        # the card is a full frame on the projector and in the take, so it
+        # goes out through the flash floor like any other
+        card_rgb = self.limiter.process(cv2.cvtColor(card, cv2.COLOR_BGR2RGB))
         if self.writer is not None:
-            self.writer.append_data(cv2.cvtColor(card, cv2.COLOR_BGR2RGB))
+            self.writer.append_data(card_rgb)
         if self.show:
-            cv2.imshow(self.WIN, card)
+            cv2.imshow(self.WIN, cv2.cvtColor(card_rgb, cv2.COLOR_RGB2BGR))
             cv2.waitKey(1)
         if not self.set_mode(new):
             return False                       # toasted + previous reinstated
@@ -1907,6 +1916,12 @@ class Host:
                         # recorded; the UI/HUD still draw on top per overlay state
                         # (DESIGN.md §6.2).
                         out[:] = 0
+                    # The flash floor (WCAG 2.3.1): the frame that leaves is
+                    # measured here, after everything that can change it and
+                    # before the recorder and the window, so both get the
+                    # limited picture. A frame that does not flash comes back
+                    # as the same array.
+                    out = self.limiter.process(out)
                     if self.writer is not None:
                         try:
                             # the writer takes RGB `out` directly
@@ -1942,6 +1957,9 @@ class Host:
                         # destroy the held picture for good — the output would
                         # stay black after blackout was disarmed.
                         out = np.zeros_like(out)
+                    # the held or blank frame is what leaves this iteration,
+                    # so the flash floor measures it too
+                    out = self.limiter.process(out)
                     # containment without a throttle is a busy loop: a produce
                     # half that fails every frame has nothing to wait on, and
                     # this used to spin at 983 iterations/sec behind a frozen
@@ -1955,6 +1973,7 @@ class Host:
                     last_out = out
                     self._frame_ok = True
                     fail_streak = 0
+                self.last_out = out
 
                 count += 1
                 # fps counts PRESENTED frames (DESIGN.md §6.2). Counting loop
