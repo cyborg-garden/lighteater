@@ -12,6 +12,17 @@
   "deadband": 0.04,
   "lambda": 0.0025,
   "speedFloor": 0.04,
+  "fitBand": [
+   0.15,
+   0.3
+  ],
+  "saturated": 0.97,
+  "gainLimit": [
+   0.5,
+   2.0
+  ],
+  "fitMin": 64.0,
+  "fitFloor": 1e-06,
   "blur": [
    1.2,
    3

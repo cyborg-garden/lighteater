@@ -1,31 +1,29 @@
 // browser-shared: dtouch/shaders/flow (README there).
 // Pass 2, per scale: what changed and which way the picture slopes.
-//   r, g  Sobel gradient of the two frames' average, luma per texel
-//   b     the change since the last frame, minus the frame mean of the
-//         change (a global brightness step is not motion)
+//   r, g  Sobel gradient of the two planes' average, luma per texel
+//   b     the change: this frame's blurred luma minus the last frame's as
+//         this frame's brightness would show it (blur.frag), so exposure
+//         pumping, flicker and a brightness step are not motion
 //   a     evidence: 0 where the change is under the deadband, 1 above twice it
 // The deadband rises toward the border, where the mirrored blur lets more
 // sensor noise through: by sqrt(1 + exp(-d^2 / sigma^2)) per axis, d texels
 // from the border (1.41 on an edge, 2 in a corner). That is the blur's
 // extra noise there for a wide kernel and an upper bound for a narrow one.
-uniform sampler2D u_cur;      // blurred luma, this frame
-uniform sampler2D u_prev;     // blurred luma, last frame
-uniform sampler2D u_meanCur;  // 1x1: the luma plane's frame mean, this frame
-uniform sampler2D u_meanPrev; // 1x1: the same, last frame
+uniform sampler2D u_pair;     // blur.frag: r this frame, g the last frame fitted to it
 uniform float u_deadband;     // luma
 uniform float u_sigma;        // this scale's blur sigma, texels
 layout(location = 0) out vec4 o;
 
 float avg(ivec2 q, ivec2 n) {
-  q = clamp(q, ivec2(0), n);
-  return 0.5 * (texelFetch(u_cur, q, 0).r + texelFetch(u_prev, q, 0).r);
+  vec2 v = texelFetch(u_pair, clamp(q, ivec2(0), n), 0).rg;
+  return 0.5 * (v.r + v.g);
 }
 
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  ivec2 n = textureSize(u_cur, 0) - 1;
-  float lift = texelFetch(u_meanCur, ivec2(0), 0).r - texelFetch(u_meanPrev, ivec2(0), 0).r;
-  float it = texelFetch(u_cur, p, 0).r - texelFetch(u_prev, p, 0).r - lift;
+  ivec2 n = textureSize(u_pair, 0) - 1;
+  vec2 here = texelFetch(u_pair, p, 0).rg;
+  float it = here.r - here.g;
   float a00 = avg(p + ivec2(-1, -1), n);
   float a10 = avg(p + ivec2(0, -1), n);
   float a20 = avg(p + ivec2(1, -1), n);

@@ -63,6 +63,27 @@ class DotScene:
         return self.footprint(x, y).astype(np.float32)
 
 
+def figure_on_wall(w, h, figure=0.15, wall=0.75):
+    """A dark figure on a bright wall, the high-contrast still scene that
+    exposure pumping shows on. Returns the grey plane (float32, 0..1) and
+    the figure's matte."""
+    a = disc(w, h, 0.5 * w, 0.55 * h, 0.22 * h, edge=2.0)
+    return wall * (1.0 - a) + figure * a, a.astype(np.float32)
+
+
+def window_room(w, h):
+    """A softly shaded wall, a dark figure and a window brighter than the
+    camera can record (1.6 of full scale). Returns the scene's light
+    (float32, unclipped) and the figure's matte; to_bgr clips it the way a
+    sensor does."""
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    light = 0.55 + 0.1 * np.sin(xx * (17.3 / w)) * np.cos(yy * (12.4 / h))
+    window = (xx > 0.62 * w) & (xx < 0.9 * w) & (yy > 0.1 * h) & (yy < 0.55 * h)
+    light = np.where(window, np.float32(1.6), light)
+    a = disc(w, h, 0.3 * w, 0.6 * h, 0.22 * h, edge=2.0)
+    return (light * (1.0 - a) + 0.12 * a).astype(np.float32), a.astype(np.float32)
+
+
 def texels_per_frame(flow, dt=DT):
     """flow (uv per second) -> fine texels per frame, (H, W, 2)."""
     return flow * np.array([FLOW_W, FLOW_H], np.float32) * np.float32(dt)

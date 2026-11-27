@@ -16,11 +16,12 @@ Bender) uses ``FlowField``; a GL mode builds ``FlowGL`` in its own context.
 The method is two-scale gradient flow (Lucas and Kanade's least-squares
 form over a 5x5 window, written from the textbook equations):
 
-1. luma at 208x117, blurred, and a half-size copy blurred much wider;
-2. per scale: the change since the last frame minus its frame mean (so
-   auto-exposure pumping is not motion), the Sobel gradient of the two
-   frames' average, and an evidence weight that is zero wherever the change
-   is under the deadband (which rises toward the border, where the blur
+1. luma at 208x117 and the last frame's luma fitted to this frame's
+   brightness (below); both blurred, and a half-size copy of each blurred
+   much wider;
+2. per scale: the change between the two, the Sobel gradient of their
+   average, and an evidence weight that is zero wherever the change is
+   under the deadband (which rises toward the border, where the blur
    averages less noise away);
 3. per scale: the weighted 5x5 least-squares flow, regularised by LAMBDA;
 4. the wide scale where it reads more than about one fine texel or where
@@ -32,6 +33,19 @@ A still scene gives exactly zero flow: sensor noise stays under the
 deadband, so no texel has evidence and every sum is zero. tests/test_flow.py
 holds that for 300 frames at 3% per-pixel noise on a 640x360 camera frame,
 and at 2% noise put straight onto the 208x117 plane.
+
+The brightness fit. Auto-exposure and mains flicker multiply the picture
+(a gain); a lift adds to it. Each frame the unit fits one gain and one lift
+that take the last frame's luma to this one's (``fit_brightness``): the
+ratio of the two planes' spreads and the difference of their means, over
+the texels that changed by less than FIT_BAND and are not saturated in
+either frame, so a mover or a blown-out window does not bend the fit. The
+last frame is then predicted texel by texel: gain and lift, held inside
+0..1 the way the sensor clips, and a saturated texel is never predicted
+darker than it was (what is behind a blown-out window is brighter than the
+sensor can say). The change is this frame minus that prediction. What the
+model cannot know: a texel that was only just clipped, when the picture
+darkens.
 
 The twin works in float32 throughout. The GPU publishes half-float
 textures, and GPUs differ in how they round into one (the development Mac
@@ -54,6 +68,13 @@ TAU = 1.5                 # s: a still part charges from 0 to 1 in this long
 DEADBAND = 0.04           # luma: a change under this is not evidence of motion
 LAMBDA = 0.0025           # the least-squares floor (sum of squared gradients)
 SPEED_FLOOR = 0.04        # fine texels a frame: flow under this is exactly zero
+
+# the brightness fit between the last frame and this one (module docstring)
+FIT_BAND = (0.15, 0.30)   # luma: a texel that changed by more is left out of the fit
+SATURATED = 0.97          # luma: at or over this a texel counts as clipped
+GAIN_LIMIT = (0.5, 2.0)   # the fitted gain is held inside this
+FIT_MIN = 64.0            # texels: with fewer left to fit, gain 1 and lift 0
+FIT_FLOOR = 1e-6          # added to both variances: a flat picture fits gain 1
 
 BLUR_SIGMA, BLUR_RADIUS = 1.2, 3          # fine scale, in fine texels
 COARSE_SIGMA, COARSE_RADIUS = 3.0, 8      # wide scale, in coarse texels
@@ -85,6 +106,11 @@ TABLE = {
     "deadband": DEADBAND,
     "lambda": LAMBDA,
     "speedFloor": SPEED_FLOOR,
+    "fitBand": list(FIT_BAND),
+    "saturated": SATURATED,
+    "gainLimit": list(GAIN_LIMIT),
+    "fitMin": FIT_MIN,
+    "fitFloor": FIT_FLOOR,
     "blur": [BLUR_SIGMA, BLUR_RADIUS],
     "coarseBlur": [COARSE_SIGMA, COARSE_RADIUS],
     "coarseGain": COARSE_GAIN,
@@ -125,6 +151,45 @@ def flow_luma(frame_bgr):
         if k > 1:
             g = cv2.resize(g, (FLOW_W, FLOW_H), interpolation=cv2.INTER_AREA)
     return g.astype(np.float32) * np.float32(1.0 / 255.0)
+
+
+def fit_brightness(luma, last):
+    """The gain and the lift that take the last frame's luma plane to this
+    one's (module docstring): (gain, lift), plain floats. Two equal planes
+    give exactly (1.0, 0.0)."""
+    w = _F1 - _smoothstep(FIT_BAND[0], FIT_BAND[1], cv2.absdiff(luma, last))
+    w[cv2.max(luma, last) >= np.float32(SATURATED)] = 0.0
+    n = float(cv2.sumElems(w)[0])
+    if n < FIT_MIN:
+        return 1.0, 0.0
+    # centred on mid grey, as fit.frag sums them (float32 there)
+    cur, old = luma - np.float32(0.5), last - np.float32(0.5)
+    wc, wo = w * cur, w * old
+    mc, mo = cv2.sumElems(wc)[0] / n, cv2.sumElems(wo)[0] / n
+    vc = max(float(cv2.sumElems(wc * cur)[0]) / n - mc * mc, 0.0)
+    vo = max(float(cv2.sumElems(wo * old)[0]) / n - mo * mo, 0.0)
+    gain = math.sqrt((vc + FIT_FLOOR) / (vo + FIT_FLOOR))
+    gain = min(max(gain, GAIN_LIMIT[0]), GAIN_LIMIT[1])
+    return gain, (mc + 0.5) - gain * (mo + 0.5)
+
+
+def predict_luma(last, gain, lift):
+    """The last frame's luma plane as this frame's brightness would show it
+    (blur.frag's raw read): gain and lift, held inside 0..1, and a saturated
+    texel never darker than it was."""
+    pred = last * np.float32(gain) + np.float32(lift)
+    np.maximum(pred, np.where(last >= np.float32(SATURATED), last, _F0), out=pred)
+    np.minimum(pred, _F1, out=pred)
+    return pred
+
+
+def flow_plane(luma):
+    """A luma plane as the unit reads it: contiguous float32, held inside
+    0..1 (the brightness fit clips its prediction there)."""
+    src = np.ascontiguousarray(luma, np.float32)
+    if src.shape != (FLOW_H, FLOW_W):
+        raise ValueError(f"the luma plane must be {FLOW_H}x{FLOW_W}, got {src.shape}")
+    return cv2.min(cv2.max(src, 0.0), 1.0)
 
 
 def flow_mask(matte):
@@ -209,12 +274,19 @@ def _box(a):
                          borderType=cv2.BORDER_REPLICATE)
 
 
-def _estimate(cur, prev, mean_it, inv_deadband, lam, max_step):
-    """grad.frag then solve.frag for one scale: the weighted least-squares
-    flow over the window, in this scale's texels a frame, plus the window's
+def _scales(src):
+    """blur.frag for one luma plane: the fine scale and the wide one."""
+    return (_blur(src, _K_FINE),
+            _blur(cv2.resize(src[:2 * COARSE_H], (COARSE_W, COARSE_H),
+                             interpolation=cv2.INTER_AREA), _K_COARSE))
+
+
+def _estimate(cur, prev, inv_deadband, lam, max_step):
+    """grad.frag then solve.frag for one scale, from this frame's blurred
+    luma and the last frame's fitted to it: the weighted least-squares flow
+    over the window, in this scale's texels a frame, plus the window's
     evidence (0..1)."""
     it = cur - prev
-    it -= np.float32(mean_it)
     avg = (cur + prev) * np.float32(0.5)
     gx = cv2.Sobel(avg, cv2.CV_32F, 1, 0, ksize=3, scale=0.125,
                    borderType=cv2.BORDER_REPLICATE)
@@ -280,24 +352,19 @@ class FlowField:
         """Advance one frame from a luma plane and an on/off mask already at
         the flow grid (flow_luma / flow_mask)."""
         dt = min(max(float(dt), DT_MIN), DT_MAX)
-        src = np.ascontiguousarray(luma, np.float32)
+        src = flow_plane(luma)
 
-        # 1. the two blurred scales and the luma plane's frame mean
-        fine = _blur(src, _K_FINE)
-        coarse = _blur(cv2.resize(src[:2 * COARSE_H], (COARSE_W, COARSE_H),
-                                  interpolation=cv2.INTER_AREA), _K_COARSE)
-        mean = float(np.float32(cv2.mean(src)[0]))
-        if self._prev is None:
-            self._prev = (fine, coarse, mean)
-        pfine, pcoarse, pmean = self._prev
-        self._prev = (fine, coarse, mean)
-        mean_it = mean - pmean
+        # 1. the last frame fitted to this frame's brightness, and the two
+        # blurred scales of each
+        last = src if self._prev is None else self._prev
+        self._prev = src
+        fine, coarse = _scales(src)
+        pfine, pcoarse = _scales(predict_luma(last, *fit_brightness(src, last)))
 
         # 2-3. evidence and least-squares flow, per scale
         gain = COARSE_GAIN
-        fx, fy, ev = _estimate(fine, pfine, mean_it, _INV_DEADBAND,
-                               LAMBDA, MAX_STEP)
-        cx, cy, _ = _estimate(coarse, pcoarse, mean_it, _INV_DEADBAND_COARSE,
+        fx, fy, ev = _estimate(fine, pfine, _INV_DEADBAND, LAMBDA, MAX_STEP)
+        cx, cy, _ = _estimate(coarse, pcoarse, _INV_DEADBAND_COARSE,
                               LAMBDA * gain * gain, COARSE_MAX_STEP)
 
         # 4. merge: the wide scale in fine texels, bilinear onto the fine

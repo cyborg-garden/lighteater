@@ -18,7 +18,9 @@ filter, clamped at the edge:
 | `charge` | R16F   | `u_charge` | 0..1, how long each part of the matte has held still |
 
 A still scene gives exactly zero flow, sensor noise included, so a consumer
-that moves pixels by flow never moves by itself.
+that moves pixels by flow never moves by itself. Exposure pumping, mains
+flicker and a brightness step are not motion either, with or without part
+of the picture clipped.
 
 ## Reading it from a shader
 
@@ -49,9 +51,9 @@ that draws with v up samples at `vec2(uv.x, 1.0 - uv.y)` and negates `f.y`.
 |--------------|------|
 | `flow.vert`  | the passes' full-screen triangle, attribute-less (`gl_VertexID`); `v_uv` 0..1 |
 | `luma.frag`  | pass 0, texture hosts: the camera picture's Rec. 601 luma at 208x117, 4x4 taps per texel |
-| `mean.frag`  | pass 0, texture hosts: the luma plane's frame mean into a 1x1 target, in two draws |
-| `blur.frag`  | pass 1: one axis of a Gaussian blur, mirrored border; `u_box` reads the source through a 2x2 box (the wide scale) |
-| `grad.frag`  | pass 2, per scale: Sobel gradient, the change since the last frame minus its frame mean, the evidence weight |
+| `fit.frag`   | pass 0, texture hosts: the brightness fit (one gain, one lift) between the last luma plane and this one, into a 1x1 target, in two draws |
+| `blur.frag`  | pass 1: one axis of a Gaussian blur of two planes at once, this frame's luma and the last frame's fitted to it; mirrored border; `u_box` reads the source through a 2x2 box (the wide scale) |
+| `grad.frag`  | pass 2, per scale: Sobel gradient, the change between the two blurred planes, the evidence weight |
 | `solve.frag` | pass 3, per scale: weighted least-squares flow over a 5x5 window, plus the window's evidence |
 | `merge.frag` | pass 4: picks a scale per texel, blurs, mixes over time, floors; writes flow, energy and charge to three targets |
 | `flow.glsl`  | the consumer include: the three samplers and `flowAt`, `flowSpeed`, `flowEnergy`, `flowCharge` |
@@ -59,19 +61,31 @@ that draws with v up samples at `vec2(uv.x, 1.0 - uv.y)` and negates `f.y`.
 
 **Pass order**, nine draws a frame: blur rows and columns at 208x117; blur
 rows (through the 2x2 box) and columns at 104x58; grad and solve at 208x117;
-grad and solve at 104x58; merge. The blurred planes and the 1x1 mean are kept
-for the next frame. On the first frame after a reset the last frame is this
-frame, so the flow is zero.
+grad and solve at 104x58; merge. This frame's luma plane is kept for the
+next frame. On the first frame after a reset the last frame is this frame,
+so the flow is zero.
 
-**Inputs.** A luma plane at 208x117 in a float texture (`u_src` of the blur
-passes), its frame mean in a 1x1 texture, and the matte (`u_mask`, sampled
-by uv, on where it is over one half). A host with the camera on the CPU uploads the
-luma and writes the mean itself (`FlowGL.step`, through
-`dtouch.flow.flow_luma`); a host with the camera in a texture draws them with
-`luma.frag` and `mean.frag` (`FlowGL.step_texture`).
+**Inputs.** The luma plane at 208x117 in a float texture, held inside 0..1,
+for this frame and the last (`u_src` and `u_prev` of the row blur); the
+brightness fit in a 1x1 texture (`u_fit`: `r` the gain, `g` the lift); and
+the matte (`u_mask`, sampled by uv, on where it is over one half). A host
+with the camera on the CPU uploads the luma and writes the fit itself
+(`FlowGL.step`, through `dtouch.flow.flow_luma` and `fit_brightness`); a host
+with the camera in a texture draws them with `luma.frag` and `fit.frag`
+(`FlowGL.step_texture`).
 
-**Targets.** The working planes (luma, the blurred scales, the mean, grad,
-solve) are float32 (`R32F` / `RGBA32F`): the wide scale reads differences
+**The brightness fit.** Auto-exposure and mains flicker multiply the picture
+and a lift adds to it; neither is motion. `fit.frag` finds the one gain and
+lift that take the last luma plane to this one, over the texels that changed
+by less than `fitBand` and are under `saturated` in both frames, so a mover
+or a blown-out window does not bend it. The row blur then shows the last
+frame at this frame's brightness, texel by texel: gain and lift, held inside
+0..1 the way a sensor clips, and a saturated texel never darker than it was.
+`grad.frag` takes the change against that. What the model cannot know is a
+texel that was only just clipped, when the picture darkens.
+
+**Targets.** The working planes (luma, the fit, the blurred scales, grad,
+solve) are float32 (`R32F` / `RG32F` / `RGBA32F`): the wide scale reads differences
 of a few thousandths, which half floats round away. The three published
 textures are half floats. All working reads are `texelFetch`, so nothing
 needs float32 filtering.
@@ -84,9 +98,11 @@ no tuning numbers of their own.
 | pass | uniform | `flow.json` |
 |------|---------|-------------|
 | luma | `u_src`, `u_texel` (1 / 208, 1 / 117) | `size` |
-| mean | `u_src`, `u_axis` | |
-| blur | `u_src`, `u_dir`, `u_sigma`, `u_radius`, `u_box` | `blur` at `size`, `coarseBlur` at `coarse` |
-| grad | `u_cur`, `u_prev`, `u_meanCur`, `u_meanPrev`, `u_deadband`, `u_sigma` | `deadband` and the `blur` sigma; the wide scale gets `deadband` times `coarseGain` and the `coarseBlur` sigma |
+| fit | `u_src`, `u_prev`, `u_stage` | |
+| fit | `u_band`, `u_sat`, `u_gainLimit`, `u_fitMin`, `u_fitFloor` | `fitBand`, `saturated`, `gainLimit`, `fitMin`, `fitFloor` |
+| blur | `u_src`, `u_prev`, `u_fit`, `u_raw`, `u_dir`, `u_box` | |
+| blur | `u_sigma`, `u_radius`, `u_sat` | `blur` at `size`, `coarseBlur` at `coarse`; `saturated` |
+| grad | `u_pair`, `u_deadband`, `u_sigma` | `deadband` and the `blur` sigma; the wide scale gets `deadband` times `coarseGain` and the `coarseBlur` sigma |
 | solve | `u_grad`, `u_lambda`, `u_maxStep`, `u_window` | `lambda`, `maxStep`, `window`; the wide scale gets `lambda` times `coarseGain` squared, and `coarseMaxStep` |
 | merge | `u_fine`, `u_coarse`, `u_prevFlow`, `u_prevEnergy`, `u_prevCharge`, `u_mask`, `u_dt` | |
 | merge | `u_select`, `u_mix`, `u_floor` | `select`, `mix`, `speedFloor` |

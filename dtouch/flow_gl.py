@@ -28,17 +28,17 @@ from __future__ import annotations
 
 import os
 
-import cv2
 import numpy as np
 
 from . import flow as F
-from .flow import FLOW_H, FLOW_W, COARSE_H, COARSE_W, flow_luma, flow_mask
+from .flow import (FLOW_H, FLOW_W, COARSE_H, COARSE_W, fit_brightness,
+                   flow_luma, flow_mask, flow_plane)
 
 FLOW_DIR = os.path.join(os.path.dirname(__file__), "shaders", "flow")
 GLSL_VERSION_LINE = "#version 330 core\n"
 
 # every fragment program of the unit (one file each in shaders/flow/)
-PASSES = ("luma", "blur", "mean", "grad", "solve", "merge")
+PASSES = ("luma", "fit", "blur", "grad", "solve", "merge")
 INCLUDE = "flow.glsl"
 
 
@@ -100,9 +100,12 @@ class FlowGL:
 
     def _target(self, size, comps, dtype="f4", linear=False):
         t = self._tex(size, comps, dtype, linear)
-        fbo = self.ctx.framebuffer(color_attachments=[t])
+        return t, self._fbo(t)
+
+    def _fbo(self, *textures):
+        fbo = self.ctx.framebuffer(color_attachments=list(textures))
         self._built.append(fbo)
-        return t, fbo
+        return fbo
 
     def _build(self):
         ctx = self.ctx
@@ -116,17 +119,21 @@ class FlowGL:
             self._built += [p, self.vao[key]]
 
         fine, coarse = (FLOW_W, FLOW_H), (COARSE_W, COARSE_H)
-        # inputs: the luma plane (float32, uploaded or drawn by luma.frag)
-        # and the on/off mask
-        self.t_src, self.f_src = self._target(fine, 1)
+        # inputs: the luma plane of this frame and of the last one
+        # (float32, uploaded or drawn by luma.frag) and the on/off mask
+        self.src = [self._target(fine, 1) for _ in range(2)]
         self.t_mask = self._tex(fine, 1, "f1")
-        # pass 1: two blurred scales (this frame / last frame) and the mean
-        self.t_tmp, self.f_tmp = self._target(fine, 1)
-        self.luma = [self._target(fine, 1) for _ in range(2)]
-        self.t_col, self.f_col = self._target((1, FLOW_H), 1)
-        self.mean = [self._target((1, 1), 1) for _ in range(2)]
-        self.t_tmpc, self.f_tmpc = self._target(coarse, 1)
-        self.lumac = [self._target(coarse, 1) for _ in range(2)]
+        # pass 0: the brightness fit, a 1x1 texture (gain, lift). The host
+        # writes it, or fit.frag draws it through the 1 x H row sums
+        self.t_rows = (self._tex((1, FLOW_H), 4), self._tex((1, FLOW_H), 4))
+        self.f_rows = self._fbo(*self.t_rows)
+        self.t_fit = self._tex((1, 1), 4)
+        self.f_fit = self._fbo(self.t_fit, self._tex((1, 1), 4))
+        # pass 1: per scale, this frame and the fitted last frame, blurred
+        self.t_tmp, self.f_tmp = self._target(fine, 2)
+        self.t_pair, self.f_pair = self._target(fine, 2)
+        self.t_tmpc, self.f_tmpc = self._target(coarse, 2)
+        self.t_pairc, self.f_pairc = self._target(coarse, 2)
         # passes 2-3: gradient + evidence, least-squares flow, per scale
         self.t_grad, self.f_grad = self._target(fine, 4)
         self.t_gradc, self.f_gradc = self._target(coarse, 4)
@@ -148,10 +155,17 @@ class FlowGL:
         P = self.prog
         P["luma"]["u_src"].value = 0
         P["luma"]["u_texel"].value = (1.0 / FLOW_W, 1.0 / FLOW_H)
-        P["blur"]["u_src"].value = 0
-        P["mean"]["u_src"].value = 0
-        for i, name in enumerate(("u_cur", "u_prev", "u_meanCur", "u_meanPrev")):
-            P["grad"][name].value = i
+        for i, name in enumerate(("u_src", "u_prev")):
+            P["fit"][name].value = i
+        P["fit"]["u_band"].value = F.FIT_BAND
+        P["fit"]["u_sat"].value = F.SATURATED
+        P["fit"]["u_gainLimit"].value = F.GAIN_LIMIT
+        P["fit"]["u_fitMin"].value = F.FIT_MIN
+        P["fit"]["u_fitFloor"].value = F.FIT_FLOOR
+        for i, name in enumerate(("u_src", "u_prev", "u_fit")):
+            P["blur"][name].value = i
+        P["blur"]["u_sat"].value = F.SATURATED
+        P["grad"]["u_pair"].value = 0
         P["solve"]["u_grad"].value = 0
         P["solve"]["u_window"].value = F.WINDOW
         for i, name in enumerate(("u_fine", "u_coarse", "u_prevFlow",
@@ -168,13 +182,13 @@ class FlowGL:
         P["merge"]["u_collapse"].value = F.COLLAPSE
 
         self._i = 0                # which of each pair is "this frame"
-        self._primed = False       # a last frame exists to difference against
         self._clear()
 
     def _clear(self):
         for _, fbo in self.out:
             fbo.clear(0.0, 0.0, 0.0, 0.0)
-        self._primed = False
+        self._last = None          # the last luma plane, when the host has it
+        self._primed = False       # a last frame exists to difference against
 
     # ----- one pass -----
     def _draw(self, key, fbo, *textures):
@@ -183,56 +197,51 @@ class FlowGL:
             tex.use(location=unit)
         self.vao[key].render(self.ctx.TRIANGLES, vertices=3)
 
-    def _blur(self, src, box, tmp_fbo, tmp_tex, dst_fbo, sigma, radius):
+    def _blur(self, box, tmp_fbo, tmp_tex, dst_fbo, sigma, radius):
+        """Pass 1 for one scale: rows from the two luma planes, then columns."""
         p = self.prog["blur"]
         p["u_sigma"].value = sigma
         p["u_radius"].value = radius
         p["u_dir"].value = (1, 0)
+        p["u_raw"].value = 1
         p["u_box"].value = box
-        self._draw("blur", tmp_fbo, src)
+        i = self._i
+        self._draw("blur", tmp_fbo, self.src[i][0], self.src[1 - i][0], self.t_fit)
         p["u_dir"].value = (0, 1)
+        p["u_raw"].value = 0
         p["u_box"].value = 0
         self._draw("blur", dst_fbo, tmp_tex)
 
-    def _prefilter(self, i):
-        """Pass 1 into slot i: both blurred scales."""
-        self._blur(self.t_src, 0, self.f_tmp, self.t_tmp, self.luma[i][1],
-                   F.BLUR_SIGMA, F.BLUR_RADIUS)
-        self._blur(self.t_src, 1, self.f_tmpc, self.t_tmpc, self.lumac[i][1],
-                   F.COARSE_SIGMA, F.COARSE_RADIUS)
+    def _draw_fit(self):
+        """The brightness fit between the two luma planes, on the GPU
+        (fit.frag): the row sums, then the 1x1 gain and lift."""
+        i = self._i
+        self.prog["fit"]["u_stage"].value = 0
+        self._draw("fit", self.f_rows, self.src[i][0], self.src[1 - i][0])
+        self.prog["fit"]["u_stage"].value = 1
+        self._draw("fit", self.f_fit, *self.t_rows)
 
-    def _draw_mean(self, i):
-        """The luma plane's frame mean into slot i, on the GPU (mean.frag)."""
-        self.prog["mean"]["u_axis"].value = (1, 0)
-        self._draw("mean", self.f_col, self.t_src)
-        self.prog["mean"]["u_axis"].value = (0, 1)
-        self._draw("mean", self.mean[i][1], self.t_col)
-
-    def _run(self, dt, mean=None):
-        """One frame from the luma plane in t_src. `mean` is that plane's
-        mean when the host knows it; None draws it with mean.frag."""
+    def _run(self, dt):
+        """One frame from the luma planes in self.src (this frame in slot
+        self._i) and the fit in t_fit."""
         dt = min(max(float(dt), F.DT_MIN), F.DT_MAX)
         i, j = self._i, 1 - self._i
         P = self.prog
-        slots = (i,) if self._primed else (i, j)   # first frame: last = this
         self._primed = True
-        for k in slots:
-            self._prefilter(k)
-            if mean is None:
-                self._draw_mean(k)
-            else:
-                self.mean[k][0].write(np.float32(mean).tobytes())
+        self._blur(0, self.f_tmp, self.t_tmp, self.f_pair,
+                   F.BLUR_SIGMA, F.BLUR_RADIUS)
+        self._blur(1, self.f_tmpc, self.t_tmpc, self.f_pairc,
+                   F.COARSE_SIGMA, F.COARSE_RADIUS)
         gain = F.COARSE_GAIN
-        for luma, grad_fbo, grad_tex, est_fbo, db, sigma, lam, step in (
-                (self.luma, self.f_grad, self.t_grad, self.f_est,
+        for pair, grad_fbo, grad_tex, est_fbo, db, sigma, lam, step in (
+                (self.t_pair, self.f_grad, self.t_grad, self.f_est,
                  F.DEADBAND, F.BLUR_SIGMA, F.LAMBDA, F.MAX_STEP),
-                (self.lumac, self.f_gradc, self.t_gradc, self.f_estc,
+                (self.t_pairc, self.f_gradc, self.t_gradc, self.f_estc,
                  F.DEADBAND * gain, F.COARSE_SIGMA, F.LAMBDA * gain * gain,
                  F.COARSE_MAX_STEP)):
             P["grad"]["u_deadband"].value = db
             P["grad"]["u_sigma"].value = sigma
-            self._draw("grad", grad_fbo, luma[i][0], luma[j][0],
-                       self.mean[i][0], self.mean[j][0])
+            self._draw("grad", grad_fbo, pair)
             P["solve"]["u_lambda"].value = lam
             P["solve"]["u_maxStep"].value = step
             self._draw("solve", est_fbo, grad_tex)
@@ -266,18 +275,28 @@ class FlowGL:
     def step_luma(self, luma, mask, dt):
         """Advance one frame from a luma plane and an on/off mask already at
         the flow grid (dtouch.flow.flow_luma / flow_mask)."""
-        luma = np.ascontiguousarray(luma, np.float32)
+        luma = flow_plane(luma)
+        last, self._last = self._last, luma
         with self.ctx:
-            self.t_src.write(luma.tobytes())
+            for k in (self._i,) if self._primed else (0, 1):   # first frame: last = this
+                self.src[k][0].write(luma.tobytes())
+            if last is None and self._primed:
+                self._draw_fit()       # the last frame came in by step_texture
+            else:
+                fit = fit_brightness(luma, luma if last is None else last)
+                self.t_fit.write(np.array(fit + (0.0, 1.0), np.float32).tobytes())
             self._write_mask(mask)
-            return self._run(dt, cv2.mean(luma)[0])
+            return self._run(dt)
 
     def step_texture(self, picture, matte, dt):
         """Advance one frame from a picture already on this context (any
         size, RGB, linear filter): luma.frag draws the luma plane. `matte`
         as in step()."""
         with self.ctx:
-            self._draw("luma", self.f_src, picture)
+            for k in (self._i,) if self._primed else (0, 1):   # first frame: last = this
+                self._draw("luma", self.src[k][1], picture)
+            self._draw_fit()
+            self._last = None      # the luma is on the GPU only
             self._write_mask(flow_mask(matte))
             return self._run(dt)
 

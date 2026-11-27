@@ -6,7 +6,8 @@ and the GLSL passes) through one fixture:
   1. a still frame with sensor noise gives exactly zero flow for 300 frames;
   2. a dot sweeping right at 1 and at 8 fine texels a frame reads as motion
      to the right, magnitude within 30%;
-  3. a global brightness ramp gives exactly zero flow;
+  3. a global brightness change gives exactly zero flow: a lift, an
+     exposure gain ramp, mains flicker, and a step on a scene that clips;
   4. charge reaches 0.9 in 1.5 s +/- 0.2 and falls under 0.1 within 0.2 s of
      movement.
 
@@ -21,8 +22,8 @@ from dtouch import flow as F
 from dtouch.flow import (FLOW_H, FLOW_W, FlowField, flow_luma, flow_pixels,
                          flow_speed)
 
-from flow_scenes import (CAM, DT, DotScene, backdrop, texels_per_frame,
-                         to_bgr)
+from flow_scenes import (CAM, DT, DotScene, backdrop, figure_on_wall,
+                         texels_per_frame, to_bgr, window_room)
 
 
 def _gl_unit():
@@ -205,7 +206,7 @@ def test_flow_is_a_rate_so_the_frame_rate_does_not_change_it(unit):
 def test_a_global_brightness_ramp_gives_exactly_zero_flow(unit):
     """The whole frame brightens 2 levels a frame for 40 frames, then steps
     25 levels at once (twice the deadband), never clipping: no flow, because
-    the frame mean of the change is removed."""
+    the last frame is fitted to this frame's brightness first."""
     room = backdrop(*CAM, contrast=0.4, level=0.3)
     lift = 0.0
     for i in range(50):
@@ -215,6 +216,69 @@ def test_a_global_brightness_ramp_gives_exactly_zero_flow(unit):
         f = unit.step(frame, None, DT).fields()
         assert not _nonzero(f["flow"]).any(), f"flow on frame {i}"
     assert 25.0 / 255.0 > 2.0 * F.DEADBAND
+
+
+def _pumped(unit, light, matte, gains, lifts=None, noise=0.01, seed=21):
+    """Step the unit over one still scene under a brightness change per
+    frame (the light times gains[i], plus lifts[i]) and fresh sensor noise.
+    Asserts zero flow on every frame; returns the last fields."""
+    rng = np.random.default_rng(seed)
+    f = None
+    for i, gain in enumerate(gains):
+        frame = light * gain + (lifts[i] if lifts is not None else 0.0)
+        frame = frame + rng.standard_normal(light.shape) * noise
+        f = unit.step(to_bgr(frame), matte, DT).fields()
+        assert not _nonzero(f["flow"]).any(), (
+            f"{int(_nonzero(f['flow']).sum())} texels of flow on frame {i}")
+        assert not f["energy"].any(), f"energy on frame {i}"
+    return f
+
+
+def _body(matte):
+    """The matte's solid inside, at the flow grid."""
+    return cv2.resize(matte, (FLOW_W, FLOW_H), interpolation=cv2.INTER_AREA) > 0.95
+
+
+@pytest.mark.parametrize("swing", [0.01, 0.03, 0.05])
+def test_light_flicker_on_a_high_contrast_scene_gives_exactly_zero_flow(unit, swing):
+    """Mains flicker is a gain, not an offset: every other frame the whole
+    picture is `swing` brighter, then as much darker. A dark figure on a
+    bright wall stays still, and charges as a still figure does."""
+    light, matte = figure_on_wall(*NOISE_CAM)
+    gains = [1.0 + (swing if i % 2 else -swing) for i in range(90)]
+    f = _pumped(unit, light, matte, gains)
+    assert f["charge"][_body(matte)].min() > 0.99, "the still figure holds its charge"
+
+
+@pytest.mark.parametrize("per_frame", [1.02, 1.03])
+def test_an_exposure_gain_ramp_gives_exactly_zero_flow(unit, per_frame):
+    """Auto-exposure opens up by 2% or 3% a frame for eight frames, holds,
+    and closes again, never clipping."""
+    light, matte = figure_on_wall(*NOISE_CAM)
+    up = [per_frame ** min(i, 8) for i in range(20)]
+    gains = [1.0] * 5 + up + up[::-1] + [1.0] * 5
+    assert light.max() * max(gains) < 0.97, "the scene must not clip"
+    f = _pumped(unit, light, matte, gains)
+    assert f["charge"][_body(matte)].min() > 0.9
+
+
+@pytest.mark.parametrize("gain,lift", [(1.1, 0.0), (0.9, 0.0), (1.0, 25.0 / 255.0)])
+def test_a_brightness_step_on_a_scene_that_clips_gives_exactly_zero_flow(unit, gain, lift):
+    """A window brighter than the sensor's range sits in the picture, so
+    part of the frame is clipped before and after the step and does not
+    follow it. A 10% gain step either way and a 25 level lift: no flow."""
+    light, matte = window_room(*NOISE_CAM)
+    assert (light > 1.0).mean() > 0.1, "a tenth of the frame is blown out"
+    n = 40
+    gains = [1.0] * 15 + [gain] * (n - 15)
+    lifts = [0.0] * 15 + [lift] * (n - 15)
+    _pumped(unit, light, matte, gains, lifts)
+
+
+def test_a_gain_ramp_with_a_blown_out_window_gives_exactly_zero_flow(unit):
+    light, matte = window_room(*NOISE_CAM)
+    up = [1.03 ** min(i, 10) for i in range(20)]
+    _pumped(unit, light, matte, [1.0] * 5 + up + up[::-1])
 
 
 # ---------- 4. charge: how long each part has held still ----------

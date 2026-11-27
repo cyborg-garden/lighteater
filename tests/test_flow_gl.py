@@ -7,7 +7,8 @@ Holds:
      inside GLSL 3.30 and ES 3.00 (check 6) and compiles under 330 core;
      the directory holds exactly what its README lists; every uniform a
      pass declares is set by dtouch/flow_gl.py;
-  3. luma.frag (the host-has-a-texture entry) matches flow_luma;
+  3. luma.frag and fit.frag (the host-has-a-texture entry) match flow_luma
+     and the twin's brightness fit;
   4. a consumer shader that prepends flow.glsl reads the three fields;
   5. the unit keeps to its own context;
   6. what a frame costs (check 7), as a ratio to the suite's reference pass.
@@ -26,7 +27,7 @@ from dtouch.flow import FLOW_H, FLOW_W, FlowField, flow_luma, flow_mask
 
 from conftest import assert_within, best_ms, skip_if_contended
 from flow_scenes import (CAM, DT, DotScene, backdrop, disc, texels_per_frame,
-                         to_bgr)
+                         to_bgr, window_room)
 from test_physarum_gl import _lint_es300
 
 moderngl = pytest.importorskip("moderngl")
@@ -136,6 +137,23 @@ def test_the_two_hosts_do_not_drift_apart_over_a_long_hold(gl):
     assert worst["energy"] <= ENERGY_TOL and worst["charge"] <= CHARGE_TOL, worst
 
 
+def test_the_two_hosts_agree_through_exposure_pumping_on_a_scene_that_clips(gl):
+    """A dot sweeps past a blown-out window while the exposure pumps 6% up
+    and down: the row blur's clipped, fitted last frame is the twin's."""
+    light, _ = window_room(*CAM)
+    k = CAM[0] / float(FLOW_W)
+    frames = []
+    for i in range(40):
+        a = disc(*CAM, (30.0 + 2.5 * i) * k, 90.0 * k, 7.0 * k)
+        gain = 1.0 + 0.06 * np.sin(i * 1.3)
+        frames.append(to_bgr((light * (1.0 - a) + 0.9 * a) * gain))
+    assert (frames[0] == 255).mean() > 0.1 and (frames[0] < 250).mean() > 0.5
+    _, worst, peak = _both(gl, frames, [None] * len(frames))
+    assert peak["flow"] > 1.5, peak
+    assert worst["flow"] <= FLOW_TOL, worst
+    assert worst["energy"] <= ENERGY_TOL and worst["charge"] <= CHARGE_TOL, worst
+
+
 # ---------- 2. the shared-shader contract ----------
 
 def test_the_unit_holds_exactly_what_its_readme_lists():
@@ -206,9 +224,10 @@ def test_a_frame_is_nine_draws(gl, monkeypatch):
 # ---------- 3. luma.frag: the host-has-a-texture entry ----------
 
 def test_luma_frag_matches_flow_luma_on_a_camera_texture(gl):
-    """A tinted 720p picture uploaded as a texture: luma.frag's plane lands
-    within 2 levels of flow_luma's, mean.frag's 1x1 mean is that plane's
-    mean, and the flow that follows reads a sweeping dot the same way."""
+    """A tinted 720p picture uploaded as a texture, its brightness pumping
+    while a dot sweeps: luma.frag's plane lands within 2 levels of
+    flow_luma's, fit.frag's gain and lift are the twin's fit of the same two
+    planes, and the flow that follows reads the dot the same way."""
     scene = DotScene(cam=(1280, 720), r=7.0)
     tint = np.array([0.35, 1.0, 0.7], np.float32)          # B, G, R
     with gl.ctx:
@@ -216,24 +235,55 @@ def test_luma_frag_matches_flow_luma_on_a_camera_texture(gl):
         cam.filter = (moderngl.LINEAR, moderngl.LINEAR)
         cam.repeat_x = cam.repeat_y = False
     twin = FlowField()
+
+    def plane(slot):
+        with gl.ctx:
+            return np.frombuffer(gl.src[slot][1].read(components=1, dtype="f4"),
+                                 np.float32).reshape(FLOW_H, FLOW_W).copy()
     try:
         for i in range(12):
-            frame = (scene.frame(40.0 + 2.0 * i, 58.0) * tint).astype(np.uint8)
+            pump = 1.0 - 0.04 * (i % 3)                     # 1, 0.96, 0.92, 1, ...
+            frame = (scene.frame(40.0 + 2.0 * i, 58.0) * tint * pump).astype(np.uint8)
             with gl.ctx:
                 cam.write(np.ascontiguousarray(frame[..., ::-1]).tobytes())   # RGB
             gl.step_texture(cam, None, DT)
             twin.step(frame, None, DT)
-            with gl.ctx:
-                drawn = np.frombuffer(gl.f_src.read(components=1, dtype="f4"),
-                                      np.float32).reshape(FLOW_H, FLOW_W)
-                mean = np.frombuffer(gl.mean[1 - gl._i][1].read(components=1, dtype="f4"),
-                                     np.float32)[0]
+            drawn, last = plane(1 - gl._i), plane(gl._i)    # _i has flipped
             assert np.abs(drawn - flow_luma(frame)).max() < 2.0 / 255.0
-            assert abs(float(mean) - float(drawn.mean(dtype=np.float64))) < 1e-5
+            with gl.ctx:
+                fit = np.frombuffer(gl.f_fit.read(components=2, dtype="f4"), np.float32)
+            want = F.fit_brightness(drawn, last if i else drawn)
+            assert np.abs(fit - want).max() < 2e-4, (i, fit, want)
+            if i % 3:
+                assert abs(float(fit[0]) - (0.96 if i % 3 == 1 else 0.92 / 0.96)) < 0.02
         a, b = texels_per_frame(twin.flow), texels_per_frame(gl.fields()["flow"])
         foot = scene.footprint(40.0 + 2.0 * 11, 58.0)
         assert a[foot, 0].mean() > 1.5
         assert abs(a[foot, 0].mean() - b[foot, 0].mean()) < 0.1
+    finally:
+        with gl.ctx:
+            cam.release()
+
+
+def test_the_two_entries_can_be_mixed_without_losing_the_last_frame(gl):
+    """A frame by step_texture, then one by step: the fit for the second is
+    drawn on the GPU, where the last luma plane is."""
+    frame = to_bgr(backdrop(*CAM, contrast=0.5, level=0.4))
+    with gl.ctx:
+        cam = gl.ctx.texture(CAM, 3, dtype="f1")
+        cam.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        cam.repeat_x = cam.repeat_y = False
+        cam.write(np.ascontiguousarray(frame[..., ::-1]).tobytes())
+    try:
+        gl.step_texture(cam, None, DT)
+        brighter = np.clip(frame.astype(np.float32) * 1.08, 0, 255).astype(np.uint8)
+        f = gl.step(brighter, None, DT).fields()
+        assert not np.abs(f["flow"]).any(), "an 8% gain step is not motion"
+        with gl.ctx:
+            gain = np.frombuffer(gl.f_fit.read(components=2, dtype="f4"), np.float32)[0]
+        # luma.frag's taps smooth a little more than flow_luma's box, which
+        # the fit reads as about a percent of gain on top of the step
+        assert abs(float(gain) - 1.08) < 0.03
     finally:
         with gl.ctx:
             cam.release()
