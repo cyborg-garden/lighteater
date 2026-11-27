@@ -310,7 +310,7 @@ def mosh(prev, timer, bent, flow, dt, ticks, melt, hold, block,
 
 class Mosh:
     """MOSH from frame to frame: the last output, the block timers, the
-    shared flow over the camera, and the tick clock.
+    shared flow over the camera, and the tick count.
 
         m = Mosh()
         out = m.step(bent, camera_bgr, dt, melt, hold, block)
@@ -328,7 +328,7 @@ class Mosh:
         self.prev = None
         self.timer = None
         self.block = None
-        self.clock = 0.0
+        self.ticks = 0.0          # MOSH_TICK_HZ ticks not yet counted, a fraction
 
     def step(self, bent, camera_bgr, dt, melt, hold, block, freeze=False,
              wipe=None, bleed=0.0):
@@ -341,9 +341,11 @@ class Mosh:
             self.prev = bent.copy()
             self.timer = np.full((bh, bw), B.MOSH_TIMER_MAX, np.uint8)
             self.block = block
-        t0 = math.floor(self.clock * B.MOSH_TICK_HZ)
-        self.clock += dt
-        ticks = math.floor(self.clock * B.MOSH_TICK_HZ) - t0
+        # whole ticks this frame; the fraction carries over. The small
+        # allowance keeps 1/30 s from reading as 0.9999 of a tick.
+        self.ticks += dt * B.MOSH_TICK_HZ
+        ticks = int(math.floor(self.ticks + 1e-6))
+        self.ticks -= ticks
         out, self.timer = mosh(self.prev, self.timer, bent, self.flow.flow, dt,
                                ticks, melt, hold, block, freeze, wipe,
                                bleed_weight(bleed, dt))
