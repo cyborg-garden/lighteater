@@ -295,8 +295,8 @@
     "mosh": "on",
     "melt": 1.6,
     "hold": 2.5,
-    "blocks": 16,
-    "bleed": 0.15
+    "blocks": 32,
+    "bleed": 0.12
    },
    "mosh shatter": {
     "effect": "bent",
@@ -306,10 +306,10 @@
     "copy": 0,
     "long": 0,
     "mosh": "on",
-    "melt": 2.4,
+    "melt": 2,
     "hold": 0.8,
     "blocks": 32,
-    "bleed": 0.05
+    "bleed": 0.2
    }
   },
   "safe_look": "mosh"

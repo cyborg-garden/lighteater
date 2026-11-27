@@ -82,11 +82,11 @@ MOSH_LOOKS = {
     "mosh": dict(effect="bent", amount=0.65, split=0, sort="off", copy=0, long=0,
                  mosh="on", melt=1.2, hold=1.5, blocks=16, bleed=0.15),
     "mosh thermal": dict(effect="thermal", amount=0.55, split=0, sort="off",
-                         copy=0, long=0, mosh="on", melt=1.6, hold=2.5, blocks=16,
-                         bleed=0.15),
+                         copy=0, long=0, mosh="on", melt=1.6, hold=2.5, blocks=32,
+                         bleed=0.12),
     "mosh shatter": dict(effect="bent", amount=0.8, split=4, sort="off", copy=0,
-                         long=0, mosh="on", melt=2.4, hold=0.8, blocks=32,
-                         bleed=0.05),
+                         long=0, mosh="on", melt=2.0, hold=0.8, blocks=32,
+                         bleed=0.2),
 }
 MOSH_SAFE_LOOK = "mosh"
 
