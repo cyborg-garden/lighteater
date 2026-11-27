@@ -12,6 +12,7 @@ Strategies:
 - EdgeMatte      — Canny edges, dilated. Outlines of whatever is there.
 - LumaMatte       — plain brightness.
 - PersonMatte    — MediaPipe selfie segmentation (multi-person). One *option*, not the core.
+- HandsMatte     — the performer's hands as a capsule skeleton (needs Hands switched on).
 - AutoMatte      — motion ∪ saliency: moving things dominate, static-but-salient things still
   register. The recommended general default.
 
@@ -25,6 +26,7 @@ import urllib.request
 import cv2
 import numpy as np
 
+from . import hands as _hands
 from .hud import AMBER
 
 _MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/image_segmenter/"
@@ -112,6 +114,40 @@ class PersonMatte:
         return res.confidence_masks[0].numpy_view().astype(np.float32)
 
 
+HANDS_OFF_HINT = "hands matte needs Hands on"
+
+
+class HandsMatte:
+    """The published hands (dtouch.hands) drawn as a capsule skeleton: a
+    filled palm and a thick line along every bone. Its level is the hand's
+    presence, so a hand that tracking loses fades out of the matte over the
+    same half second its span does. It reads no pixels of the frame, only
+    its size."""
+
+    def __init__(self):
+        if not _hands.latest().enabled:
+            raise MatteUnavailable(HANDS_OFF_HINT)
+
+    def compute(self, frame_bgr: np.ndarray) -> np.ndarray:
+        h, w = frame_bgr.shape[:2]
+        m = np.zeros((h, w), np.uint8)
+        for hand in _hands.latest():
+            if not hand.on:
+                continue
+            pts = np.round(hand.points * (w, h)).astype(np.int32)
+            box = int((pts.max(axis=0) - pts.min(axis=0)).max())
+            level = int(round(255 * min(max(hand.presence, 0.0), 1.0)))
+            thick = max(2, int(round(box * 0.09)))
+            layer = np.zeros_like(m)
+            cv2.fillPoly(layer, [pts[[0, 1, 5, 9, 13, 17]]], level)
+            for a, b in _hands.BONES:
+                cv2.line(layer, tuple(int(v) for v in pts[a]),
+                         tuple(int(v) for v in pts[b]), level, thick,
+                         cv2.LINE_AA)
+            np.maximum(m, layer, out=m)
+        return m.astype(np.float32) / 255.0
+
+
 class AutoMatte:
     """Motion ∪ saliency: movement dominates, static-but-salient things still register."""
 
@@ -137,6 +173,7 @@ def ensure_person_model(path: str = _MODEL_PATH):
 KINDS = {
     "auto": AutoMatte, "saliency": SaliencyMatte, "motion": MotionMatte,
     "edges": EdgeMatte, "luma": LumaMatte, "person": PersonMatte,
+    "hands": HandsMatte,
 }
 
 # Plain-language fixes for the optional mattes (DESIGN.md §6.4: a human

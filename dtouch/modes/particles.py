@@ -25,7 +25,7 @@ from ..overlay_ui import build_particles_sections
 from ..particles import ParticleFlow, PALETTES
 from .. import presets as _presets
 
-MATTES = ["auto", "motion", "saliency", "person", "edges", "luma"]
+MATTES = ["auto", "motion", "saliency", "person", "edges", "luma", "hands"]
 
 # matte compute resolution — fixed independent of render/grid res (the shipped
 # 416x234 constant, now named instead of buried in live_flow's body)
