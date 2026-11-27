@@ -10,7 +10,7 @@ can call `hist(uv, age)`:
     prog = ctx.program(vertex_shader=..., fragment_shader=with_history(body))
     ...
     self.hist.push(camera_tex, dt)                    # every frame, in step()
-    self.hist.bind(prog, 4)                           # before drawing prog
+    self.hist.bind(prog, 4)                           # after push, before drawing
     self.hist.release()                               # in stop()
 
 The layout and the ring arithmetic are in `dtouch.history` (no GL).
@@ -60,7 +60,8 @@ class HistoryGL:
     method that issues GL binds the context itself.
 
     push(src, dt)   once per frame: writes `src` into the head tile on every
-                    stride-th call (and into every tile on the first)
+                    stride-th call (and into every tile on the first); a
+                    write takes texture unit 0, so bind textures after it
     bind(prog, n)   binds the atlas to texture unit n and sets the helper's
                     uniforms on a program built with with_history()
     reset()         forget the stored frames; the next push refills
@@ -117,10 +118,18 @@ class HistoryGL:
     def push(self, src, dt=None):
         """Call once per frame with the texture to remember (the camera, or
         a mode's own output) and the frame time. True when this frame was
-        written. A write switches blending off and leaves it off, and leaves
-        the atlas's framebuffer bound: the next pass binds its own target
-        and re-enables what it needs. If the write raises, the ring has not
-        moved and the next push writes in its place."""
+        written. If the write raises, the ring has not moved and the next
+        push writes in its place.
+
+        A write changes GL state and leaves it: blending off, the atlas's
+        framebuffer bound, and `src` bound on texture unit 0. After push(),
+        bind the mode's own target, re-enable blending, and bind textures
+        (bind() included): one the mode had on unit 0 is no longer there.
+
+        The write is one triangle drawn with the context's culling and
+        polygon mode. Back-face culling is fine. Front-face culling,
+        wireframe or RASTERIZER_DISCARD lose the write, and push() still
+        returns True."""
         ring = self.ring
         if ring.due:
             # the ring moves on only once the write is drawn, so a push that
@@ -135,6 +144,7 @@ class HistoryGL:
                 self.prog["u_taps"].value = (float(nx), float(ny))
                 self.prog["u_tapStep"].value = (dx, dy)
                 self.fbo.use()
+                self.fbo.scissor = None
                 for i in (range(self.slices) if ring.writes == 0 else (ring.head,)):
                     self.fbo.viewport = tile_rect(i, self.tier)
                     self.vao.render(gl.TRIANGLES, vertices=3)

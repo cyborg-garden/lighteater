@@ -164,8 +164,15 @@ two slices around it. `uv` is the uv the pushed texture was sampled with.
   safety.
 - **Input changed** (another camera, a still swapped in): call `hist.reset()`.
   The next frame fills every slice, so no age shows the old input.
-- **GL state.** A write turns blending off and leaves the atlas's framebuffer
-  bound. Bind the mode's target and re-enable blending after `push()`.
+- **GL state.** A write turns blending off, leaves the atlas's framebuffer
+  bound, and binds the pushed texture on texture unit 0. So `push()` comes
+  first: after it, bind the mode's target, re-enable blending, and bind
+  textures (`hist.bind()` included). A texture the mode had on unit 0 before
+  `push()` is no longer there.
+- **Lost writes.** The write is one triangle drawn with the context's culling
+  and polygon mode. Back-face culling is fine; front-face culling, wireframe or
+  `RASTERIZER_DISCARD` lose the write and `push()` still returns True. Turn
+  those off before `push()`.
 - **Cost.** One write is 0.08 to 0.14 ms of GPU time (timer query, 1280x720
   into a 480x270 tile, M4 Max), and it runs every second frame.
 - **Changing the layout.** Edit `HISTORY` in `dtouch/history.py`, then run

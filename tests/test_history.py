@@ -960,6 +960,109 @@ def test_a_write_leaves_blending_off_and_the_atlas_bound(ctx):
     hist.release()
 
 
+def test_a_write_leaves_its_source_on_texture_unit_0(ctx):
+    """More of what push() does to GL state. A texture the consumer bound on
+    unit 0 before push() is replaced by the pushed source, so textures are
+    bound after push(); hist.bind() after push() may use unit 0."""
+    import moderngl
+    from dtouch.history_gl import HistoryGL, history_source
+    hist = HistoryGL(ctx, "low")
+    rd = _Reader(ctx, hist)
+    own = _flat(ctx, (0, 255, 0, 255))
+    a, b = _flat(ctx, (10, 20, 30, 255)), _flat(ctx, (200, 150, 100, 255))
+    prog = ctx.program(
+        vertex_shader=history_source("quad.vert"),
+        fragment_shader="#version 330 core\nuniform sampler2D u_tex;\nin vec2 v_uv;\n"
+                        "layout(location = 0) out vec4 o;\n"
+                        "void main() { o = texture(u_tex, v_uv); }\n")
+    vao = ctx.vertex_array(prog, [])
+    out = ctx.framebuffer(color_attachments=[ctx.texture((2, 2), 4)])
+
+    def unit0():
+        prog["u_tex"].value = 0
+        out.use()
+        vao.render(moderngl.TRIANGLES, vertices=3)
+        return np.frombuffer(out.read(components=4), np.uint8)[:4].tolist()
+
+    hist.push(a)                                # the first write
+    own.use(0)
+    assert unit0() == [0, 255, 0, 255]
+    for _ in range(hist.stride - 1):
+        assert hist.push(b) is False            # no write: unit 0 untouched
+        assert unit0() == [0, 255, 0, 255]
+    assert hist.push(b) is True
+    assert unit0() == [200, 150, 100, 255]      # the pushed source, not `own`
+    hist.bind(rd.prog, 0)                       # after push: the atlas on unit 0
+    got = np.rint(rd.read((2, 1), per_pixel=1.0, bind=False)[0] * 255).astype(int)
+    assert got.tolist() == [[200, 150, 100, 255], [10, 20, 30, 255]]
+    hist.release()
+
+
+def test_a_write_lands_with_back_face_culling_on(ctx):
+    import moderngl
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    a, b = _flat(ctx, (10, 20, 30, 255)), _flat(ctx, (200, 150, 100, 255))
+    ctx.enable(moderngl.CULL_FACE)
+    ctx.cull_face = "back"
+    try:
+        hist.push(a)
+        for _ in range(hist.stride):
+            hist.push(b)
+    finally:
+        ctx.disable(moderngl.CULL_FACE)
+    assert (_tile(hist, 0) == np.array([10, 20, 30, 255], np.uint8)).all()
+    assert (_tile(hist, 1) == np.array([200, 150, 100, 255], np.uint8)).all()
+    hist.release()
+
+
+@pytest.mark.parametrize("state", ["cull front", "wireframe", "rasterizer discard"])
+def test_the_states_the_docs_say_lose_a_write_do(ctx, state):
+    """The other half of push()'s docstring: under these the triangle is not
+    rasterized, the tile keeps the older frame and push() still says True."""
+    import moderngl
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    a, b = _flat(ctx, (10, 20, 30, 255)), _flat(ctx, (200, 150, 100, 255))
+    for _ in range(hist.stride):
+        hist.push(a)
+    try:
+        if state == "cull front":
+            ctx.enable(moderngl.CULL_FACE)
+            ctx.cull_face = "front"
+        elif state == "wireframe":
+            ctx.wireframe = True
+        else:
+            ctx.enable(moderngl.RASTERIZER_DISCARD)
+        assert hist.push(b) is True
+    finally:
+        ctx.cull_face = "back"
+        ctx.wireframe = False
+        ctx.disable(moderngl.CULL_FACE | moderngl.RASTERIZER_DISCARD)
+    assert hist.head == 2
+    assert (_tile(hist, 1) == np.array([10, 20, 30, 255], np.uint8)).all()
+    hist.release()
+
+
+def test_a_scissor_set_while_the_atlas_is_bound_does_not_clip_later_writes(ctx):
+    """push() leaves the atlas's framebuffer bound, and moderngl keeps the
+    scissor per framebuffer: a consumer that sets ctx.scissor before binding
+    its own target has set it on the atlas."""
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    a, b = _flat(ctx, (10, 20, 30, 255)), _flat(ctx, (200, 150, 100, 255))
+    hist.push(a)
+    ctx.scissor = (0, 0, 1, 1)
+    for _ in range(hist.stride):
+        hist.push(b)
+    assert (_tile(hist, 1) == np.array([200, 150, 100, 255], np.uint8)).all()
+    hist.reset()
+    ctx.scissor = (0, 0, 1, 1)
+    hist.push(b)                                # the fill of every tile
+    assert (_atlas(hist) == np.array([200, 150, 100, 255], np.uint8)).all()
+    hist.release()
+
+
 def test_bind_sets_every_helper_uniform(ctx):
     from dtouch.history_gl import HistoryGL, UNIFORMS
     hist = HistoryGL(ctx, "low")
