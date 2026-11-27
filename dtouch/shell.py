@@ -1597,6 +1597,7 @@ class Host:
                 ui._hot = []
                 self.menu.rects = draw_menu(bgr, frame, self.menu.cards,
                                             self.menu.sel, boot=self.menu.boot)
+                self.flow_debug.covered()     # the menu is over the strip
                 # HIDDEN-state HUD = toasts + blackout tick only
                 self.hud.draw(bgr, OverlayState.HIDDEN,
                               blackout=self.ps.blackout)

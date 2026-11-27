@@ -96,12 +96,18 @@ class FlowDebug:
             matte = self._matte.compute(cv2.resize(frame_bgr, _MATTE_SIZE))
         return self._twin.step(frame_bgr, matte, dt).fields()
 
+    def covered(self):
+        """The strip is not drawn this frame (the home menu is over it, or
+        the overlay is hidden): forget the private unit, since the frames it
+        misses would read as one frame of motion when it comes back."""
+        if self._twin is not None:
+            self._drop()
+
     def draw(self, bgr, frame_bgr, mode, overlay):
         """Draw the strip onto the window image `bgr`. Nothing happens when
         the view is off, the overlay is hidden, or no camera frame exists."""
         if not self.on or overlay is OverlayState.HIDDEN or frame_bgr is None:
-            if self._twin is not None:
-                self._drop()           # a gap would read as one frame of motion
+            self.covered()
             return bgr
         f = self.fields(frame_bgr, mode)
         h, w = bgr.shape[:2]

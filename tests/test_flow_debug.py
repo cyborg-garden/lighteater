@@ -124,6 +124,26 @@ def test_the_menu_covers_the_strip(tmp_path):
     assert host.flow_debug._twin is None, "the strip is not stepped behind the menu"
 
 
+def test_the_strip_forgets_what_moved_while_the_menu_was_open(tmp_path):
+    """The strip already running, the menu open over a moving camera, then
+    closed on a still one: the private unit starts again, so the first
+    frame back shows no motion that the strip never saw."""
+    host = _host(tmp_path)
+    host.flow_debug.toggle()
+    frames = _sweep_frames(20)
+    for f in frames[:4]:
+        _compose(host, f, OverlayState.HUD)
+    assert host.flow_debug._twin is not None
+    host.menu.open = True
+    for f in frames[4:]:
+        _compose(host, f, OverlayState.HUD)
+    assert host.flow_debug._twin is None
+    host.menu.open = False
+    _compose(host, frames[-1], OverlayState.HUD)
+    f = host.flow_debug._twin.fields()
+    assert not f["flow"].any() and not f["energy"].any()
+
+
 # ---------- what it shows ----------
 
 def _thumbs(bgr):
