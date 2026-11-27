@@ -43,6 +43,7 @@ import dtouch.shell as shell_mod
 from dtouch.modes.dithergirl import DitherGirlMode
 from dtouch.modes.particles import ParticlesMode
 from dtouch.modes.physarum import PhysarumMode
+from dtouch.modes.sand import SandMode
 from dtouch.panelspec import Cycle, Slider, Toggle, visible, walk_spec
 from dtouch.shell import Host
 
@@ -129,6 +130,9 @@ _MODES = {
     "physarum": lambda: PhysarumMode(engine="cpu", grid=RES, n=16000,
                                      seed=7, matte="luma"),
     "dithergirl": lambda: DitherGirlMode(),
+    # the motion matte: deterministic (MOG2), and the drifting blob is
+    # what moves, so the plate rings and the body pulls
+    "sand": lambda: SandMode(matte="motion"),
 }
 # Rigs for controls whose gate is the ENGINE rather than a panel state: the
 # sweep's physarum runs on the CPU fallback (deterministic, no GPU in CI),
@@ -261,6 +265,7 @@ CYCLE_CANDS = {
     "ph_matte_idx": [0, 1, 5],
     "dg_matte_idx": [0, 2, 6],       # off / motion / luma
     "dg_algo_idx": [0, 2, 4],        # Bayer / Floyd-Steinberg / ASCII
+    "sd_matte_idx": [1, 2, 3],       # motion / auto / luma (not person)
 }
 
 
