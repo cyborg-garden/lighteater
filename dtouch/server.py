@@ -277,9 +277,15 @@ class ControlServer:
         self._thread = threading.Thread(target=httpd.serve_forever,
                                         name="lighteater-control", daemon=True)
         self._thread.start()
-        self.session_file = _session.write(self.port, self.token,
-                                           runtime_dir=self._runtime_dir,
-                                           info=self._info)
+        try:
+            self.session_file = _session.write(self.port, self.token,
+                                               runtime_dir=self._runtime_dir,
+                                               info=self._info)
+        except OSError:
+            # no session file means no client can find the token: a server
+            # nobody can reach is not left listening
+            self.close()
+            raise
         return self
 
     def close(self):

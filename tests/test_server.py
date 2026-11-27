@@ -261,3 +261,17 @@ def test_pid_alive_never_signals_and_knows_this_process():
     assert not session_mod.pid_alive(0)
     assert not session_mod.pid_alive("nope")
     assert not session_mod.pid_alive(2 ** 22 + 54321)
+
+
+def test_a_server_that_cannot_write_its_session_file_does_not_stay_up(
+        tmp_path, monkeypatch):
+    """Without the session file no client can find the token, so a server
+    nobody can reach is closed rather than left listening."""
+    def fail(*a, **k):
+        raise OSError("read-only")
+    with Live(tmp_path, monkeypatch) as lv:
+        other = ControlServer(lv.core)
+        monkeypatch.setattr(session_mod, "write", fail)
+        with pytest.raises(OSError):
+            other.start()
+        assert other.port is None and other.session_file is None

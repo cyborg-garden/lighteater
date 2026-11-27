@@ -470,3 +470,18 @@ def test_describe_with_nothing_running_reads_looks_from_the_user_folder(
     names = [l["name"] for l in body["modes"]["particles"]["looks"]]
     assert "mine" in names and "abstract" in names
     assert not (tmp_path / "presets.json").exists()
+
+
+def test_a_data_folder_that_cannot_be_made_does_not_stop_the_launch(
+        capsys, tmp_path, monkeypatch):
+    from dtouch import paths
+
+    def fail(*a, **k):
+        raise OSError("read-only file system")
+    monkeypatch.setattr(paths, "user_files", fail)
+    monkeypatch.chdir(tmp_path)
+    code, out, err = run(capsys, "run", "--headless", "--source", "synthetic",
+                         "--mode", "dithergirl", "--frames", "2",
+                         "--no-control", "--res", "320x180")
+    assert code == 0 and "user data folder unavailable" in out
+    assert (tmp_path / "state.json").is_file()        # beside the launch folder

@@ -253,7 +253,16 @@ def run_instrument(argv=None, deps=None, control_default=True,
         ignored = [f for f in given if f not in used]
         if ignored:
             print("note: %s ignored - booting %s" % (", ".join(ignored), boot))
-    files = paths.user_files(args.presets, args.state, args.rec_dir)
+    try:
+        files = paths.user_files(args.presets, args.state, args.rec_dir)
+    except OSError as e:
+        # a data folder that cannot be made costs the saved looks, not the
+        # show (DESIGN.md §6.4): fall back to files beside the launch folder
+        print("note: user data folder unavailable (%s) - using the launch "
+              "folder" % e)
+        files = {"presets_path": args.presets or "presets.json",
+                 "state_path": args.state or "state.json",
+                 "rec_dir": args.rec_dir}
     # --preset resolves against a mode's real looks; with no mode-implying
     # flag, the mode that owns the named look is the one that boots
     boot, preset = deps.resolve_preset(args.preset, boot,
