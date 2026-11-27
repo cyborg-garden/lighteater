@@ -295,14 +295,13 @@ def mosh(prev, timer, bent, flow, dt, ticks, melt, hold, block,
         out = prev.copy()
     bleeding = moving & ~healed
     if bleed > 0 and bleeding.any():
+        # only the rows of blocks that bleed; the sum stays under 2^16
         rows = np.flatnonzero(bleeding.any(axis=1))
-        for r in rows:
-            y0, y1 = r * block, min(h, (r + 1) * block)
-            cols = px(bleeding[r:r + 1])[0]
-            band = out[y0:y1]
-            mixed = ((band.astype(np.uint16) * (256 - bleed)
-                      + bent[y0:y1].astype(np.uint16) * bleed + 128) >> 8).astype(np.uint8)
-            band[:, cols] = mixed[:, cols]
+        y0, y1 = rows[0] * block, min(h, (rows[-1] + 1) * block)
+        mixed = cv2.addWeighted(out[y0:y1].astype(np.uint16), 256 - bleed,
+                                bent[y0:y1].astype(np.uint16), bleed, 128)
+        mixed = (mixed >> 8).astype(np.uint8)
+        cv2.copyTo(mixed, px(bleeding.astype(np.uint8))[y0:y1], out[y0:y1])
     if healed.any():
         cv2.copyTo(bent, px(healed.astype(np.uint8)), out)
     return out, timer

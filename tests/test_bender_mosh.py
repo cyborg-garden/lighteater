@@ -19,8 +19,8 @@ import numpy as np
 import pytest
 
 from dtouch import bender as B
-from dtouch.bender_post import (Mosh, mosh, mosh_blocks, mosh_thresholds,
-                                mosh_vectors)
+from dtouch.bender_post import (Mosh, bleed_weight, mosh, mosh_blocks,
+                                mosh_thresholds, mosh_vectors)
 from dtouch.flow import FLOW_H, FLOW_W
 from dtouch.modes import bender as M
 from dtouch.modes.bender import BenderMode
@@ -242,10 +242,11 @@ def test_the_rebuild_never_jumps_the_frames_brightness():
 # ---------- 7. cost ----------
 
 def test_the_mosh_step_is_cheap_at_720p(perf_reference):
-    """One MOSH frame at 1280x720 with every block torn and moving (the
-    worst case): within the ratio budget of the suite's reference pass.
-    The ratio (about 6x on an M4 Max, where it is about 1.3 ms) is the
-    budget, so a per-pixel Python path or a full-frame float pass fails."""
+    """One MOSH frame at 1280x720 with every block torn, moving and
+    bleeding (the worst case): within the ratio budget of the suite's
+    reference pass. Measured on the development Mac: 3.3 ms, about 5x the
+    reference. A per-block-row Python loop for the bleed measured 16.8 ms
+    and fails here."""
     rng = np.random.default_rng(1)
     h, w, block = 720, 1280, 16
     prev = rng.integers(0, 256, (h, w, 3), np.uint8)
@@ -253,12 +254,16 @@ def test_the_mosh_step_is_cheap_at_720p(perf_reference):
     flow = rng.normal(0, 0.2, (FLOW_H, FLOW_W, 2)).astype(np.float32)
     bw, bh, _, _ = mosh_blocks(w, h, block)
     timer = np.zeros((bh, bw), np.uint8)
-    mosh(prev, timer, bent, flow, DT, 1, 1.2, 1.5, block)
-    ms = best_ms(lambda: mosh(prev, timer, bent, flow, DT, 1, 1.2, 1.5, block))
-    assert_within(ms, MOSH_RATIO, perf_reference, "mosh 720p")
+    bleed = bleed_weight(0.15, DT)
+
+    def one():
+        return mosh(prev, timer, bent, flow, DT, 1, 1.2, 1.5, block, bleed=bleed)
+    out, _ = one()
+    assert not np.array_equal(out, prev)          # it really dragged and bled
+    assert_within(best_ms(one), MOSH_RATIO, perf_reference, "mosh 720p")
 
 
-MOSH_RATIO = 6.0
+MOSH_RATIO = 5.0
 
 
 # ---------- the mode ----------
