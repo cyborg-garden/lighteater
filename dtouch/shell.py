@@ -28,6 +28,7 @@ from .audio import LiveMic
 from .camera import open_camera
 from .circuit_bent import CircuitBent
 from .commands import Command, CommandRegistry
+from .flow_debug import FlowDebug
 from .hud import (AMBER, RED, Hud, OverlayState, cycle_overlay,
                   draw_corner_tick, draw_help, esc_overlay, put_outlined,
                   u as _u)
@@ -76,6 +77,7 @@ FREE_COMMANDS = frozenset({
     "param.down.big", "param.up.big",
     # no picture change at all
     "preset.save", "record.toggle", "audio.toggle", "debug.toggle", "app.quit",
+    "flow.debug",     # HUD-only strip (dtouch.flow_debug): never in the output
     # agents poured in over seconds, not a cut
     "physarum.burst", "physarum.wave", "layer.flock",
 })
@@ -570,6 +572,7 @@ class Host:
         self.ps = PerformState()
         self.reg = CommandRegistry()
         self.menu = Menu()                # home menu — a shell overlay state (§3)
+        self.flow_debug = FlowDebug()     # HUD-only flow / energy / charge strip
         self.auto = Autopilot()           # the AUTO card — dtouch.auto
         self.pending_mode = None          # mode id posted by a key/menu commit
         self._mode_instances = {}         # id -> constructed Mode (reused on switch)
@@ -775,6 +778,8 @@ class Host:
         # this is the named command the HUD chevron posts, so the mouse path
         # and the key path are one implementation (DESIGN.md principle 7)
         self.reg.add(PANEL_OPEN, "Open the panel", None, self._open_panel)
+        self.reg.add(FlowDebug.COMMAND, "Flow debug view", FlowDebug.KEY,
+                     lambda: self.flow_debug.toggle(self.hud.toasts, self.overlay))
         for cls in REGISTRY:
             # a mode whose id starts with a taken letter declares its own
             # `key` class attr (Physarum can't have 'p' — Particles owns it)
@@ -1618,6 +1623,7 @@ class Host:
                               camera_lost=camera_lost,
                               camera_black=camera_black,
                               status_max_x=status_max_x)
+                self.flow_debug.draw(bgr, frame, mode, self.overlay)
             if self.ps.help_open:
                 # help carries the active mode's accent (§5 one-accent)
                 draw_help(bgr, self.help_rows, accent=mode.accent)
