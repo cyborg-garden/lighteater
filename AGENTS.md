@@ -148,6 +148,7 @@ if h.R.on:                       # R / L: right / left of the mirrored picture
     x, y = h.R.x, h.R.y          # palm centre, uv: x right, y DOWN, 0..1
     size = h.R.span              # landmark box, frame heights; eases to 0 when lost
     closed = h.R.pinch           # 0 open .. 1 thumb and index touching
+    made_fist = h.R.fist > 0.5   # 0 fingers straight .. 1 folded onto the palm
     tip = h.R.tips[1]            # index fingertip, uv
 ```
 
@@ -168,7 +169,9 @@ every matte cycle. It is refused with a toast while Hands is off.
 **Offer a pinch knob.** Mark at most one `Slider` per hand in the mode's
 `panel_spec()`: `Slider("Tempo", "ph_gain", 0.4, 2.5, hand="R")`. With
 **Pinch knobs** on, a pinch held 0.3 s grabs it, hand height moves it, opening
-lets go. Only sliders can be hand knobs; pick ones that are safe to sweep
+lets go. The grab starts from an open hand facing the camera; a fist, a hand
+turned away and a pinch that was already closed when it came into view grab
+nothing. Only sliders can be hand knobs; pick ones that are safe to sweep
 (no full-frame brightness jump).
 
 Rules for anything that touches hands:

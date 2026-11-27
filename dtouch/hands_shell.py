@@ -66,9 +66,9 @@ def build_rows():
                    "matte can follow them."),
         Toggle("Pinch knobs", KNOBS_ATTR, save=False, gap=4,
                show_when=_hands_on,
-               tip="Pinch and hold to grab a slider in the air, one per "
-                   "hand. Raise or lower the hand to move it; open to let "
-                   "go."),
+               tip="Show an open hand to the camera, then pinch and hold "
+                   "to grab a slider in the air, one per hand. Raise or "
+                   "lower the hand to move it; open to let go."),
     ]
 
 

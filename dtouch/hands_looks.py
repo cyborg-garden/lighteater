@@ -54,6 +54,14 @@ def payload():
             "open": hands.PINCH_OPEN,
             "palm_width_gain": hands.PALM_WIDTH_GAIN,
         },
+        "facing": {
+            "palm_shape": [list(p) for p in hands.PALM_SHAPE],
+        },
+        "fist": {
+            "fingers": [list(f) for f in hands.FREE_FINGERS],
+            "open": hands.FIST_OPEN,
+            "closed": hands.FIST_CLOSED,
+        },
         "match": {
             "min": hands.MATCH_MIN,
             "spans": hands.MATCH_SPANS,
@@ -65,6 +73,7 @@ def payload():
             "pinch_on": hands_knobs.PINCH_ON,
             "pinch_off": hands_knobs.PINCH_OFF,
             "facing_min": hands_knobs.FACING_MIN,
+            "fist_max": hands_knobs.FIST_MAX,
             "arm_speed_max": hands_knobs.ARM_SPEED_MAX,
             "settle": hands_knobs.SETTLE,
         },

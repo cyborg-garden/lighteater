@@ -17,7 +17,9 @@ mirrored picture. Each is a `Hand`:
     span      size of the landmark box, in frame heights; eases to 0 when lost
     pinch     0 (open) .. 1 (thumb and index tips touching)
     gap       thumb-to-index tip distance, in palm lengths (what pinch is from)
-    facing    1 flat to the camera .. 0 edge-on
+    facing    1 palm (or back of the hand) flat to the camera .. 0 edge-on:
+              the cosine of the palm's tilt, whichever way it tilts
+    fist      0 middle, ring and little fingers straight .. 1 folded
     speed     palm speed, frame heights per second (vx, vy are its parts)
     tips      (5, 2) fingertip uv: thumb, index, middle, ring, pinky
     points    (21, 2) all landmarks in uv, MediaPipe's order
@@ -42,6 +44,23 @@ sticky: a hand keeps its slot while it is tracked, wherever it goes.
 
 Pinch is the thumb-index tip distance over the PALM size, not over the
 landmark box, because the box changes with every finger that curls.
+
+Facing compares the five palm landmarks with a palm seen flat
+(`PALM_SHAPE`). A flat shape seen at a tilt is squeezed along one direction
+by the cosine of the tilt and keeps its size along the other, whichever way
+it is turned, so the squeeze of the best-fitting map is the tilt. A ratio
+of the palm's length to its width cannot see a hand tilted on both axes at
+once: both shrink together.
+
+A fist also brings the thumb onto the index finger, so pinch alone reads it
+as closed. `fist` is how folded the other three fingers are: how far each
+tip reaches past its knuckle along the line from the wrist through that
+knuckle, in wrist-to-knuckle lengths. A straight finger reaches the same
+at any tilt; a folded one comes back over the palm and reaches less than
+nothing.
+
+`PALM_SHAPE` and the fist thresholds are set on the hand model in
+tests/hand_fixture.py, not on a recorded hand.
 """
 from __future__ import annotations
 
@@ -60,6 +79,7 @@ WRIST, THUMB_TIP, INDEX_MCP, INDEX_TIP = 0, 4, 5, 8
 MIDDLE_MCP, PINKY_MCP = 9, 17
 TIPS = (4, 8, 12, 16, 20)            # thumb, index, middle, ring, pinky
 PALM = (0, 5, 9, 13, 17)             # wrist and the four finger knuckles
+FREE_FINGERS = ((9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
 BONES = ((0, 1), (1, 2), (2, 3), (3, 4),
          (0, 5), (5, 6), (6, 7), (7, 8),
          (5, 9), (9, 10), (10, 11), (11, 12),
@@ -85,6 +105,15 @@ PINCH_CLOSED = 0.2    # gap (in palm lengths) at and under which pinch is 1
 PINCH_OPEN = 0.7      # gap at and over which pinch is 0
 PALM_WIDTH_GAIN = 1.45   # knuckle width times this is one palm length
 
+# The PALM landmarks of a hand seen flat, in palm lengths (wrist to middle
+# knuckle is 1): wrist, then the index, middle, ring and little knuckles.
+PALM_SHAPE = ((0.0, 0.0), (-0.26, 0.95), (0.0, 1.0), (0.21, 0.95),
+              (0.40, 0.84))
+
+FIST_OPEN = 0.55      # free fingers reaching this far past their knuckles
+                      # (in wrist-to-knuckle lengths) or further: fist 0
+FIST_CLOSED = 0.15    # ...and this far or less: fist 1
+
 MATCH_MIN = 0.3       # a detection this near a slot (frame heights) is that hand
 MATCH_SPANS = 2.0     # ...or within this many of the hand's own spans
 
@@ -95,11 +124,11 @@ _OFF_XY = -1.0
 
 class Features:
     """What one set of landmarks says. Lengths are in frame heights."""
-    __slots__ = ("centre", "box", "gap", "pinch", "facing")
+    __slots__ = ("centre", "box", "gap", "pinch", "facing", "fist")
 
-    def __init__(self, centre, box, gap, pinch, facing):
+    def __init__(self, centre, box, gap, pinch, facing, fist=0.0):
         self.centre, self.box, self.gap = centre, box, gap
-        self.pinch, self.facing = pinch, facing
+        self.pinch, self.facing, self.fist = pinch, facing, fist
 
 
 def to_heights(uv, aspect):
@@ -115,18 +144,54 @@ def pinch_from_gap(gap):
     return min(max((PINCH_OPEN - gap) / (PINCH_OPEN - PINCH_CLOSED), 0.0), 1.0)
 
 
+_PALM_IDX = list(PALM)
+_FREE_MCP = [f[0] for f in FREE_FINGERS]
+_FREE_TIP = [f[-1] for f in FREE_FINGERS]
+_shape = np.array(PALM_SHAPE, np.float64)
+# least squares: (palm landmarks about their mean) = (_shape about its mean) @ A
+_PALM_FIT = np.linalg.pinv(_shape - _shape.mean(axis=0))
+del _shape
+
+
+def facing_of(palm, centre):
+    """1 flat to the camera .. 0 edge-on, from the five PALM points and
+    their mean: the ratio of the two singular values of the map that carries
+    `PALM_SHAPE` onto them (see the module docstring)."""
+    (a, b), (c, d) = _PALM_FIT @ (palm - centre)
+    total = a * a + b * b + c * c + d * d
+    if total <= 1e-18:
+        return 0.0
+    # singular values s1 >= s2: s1^2 + s2^2 = total, s1 * s2 = |det|
+    q = min(abs(a * d - b * c) / total, 0.5)
+    if q <= 1e-9:
+        return 0.0
+    return float((1.0 - math.sqrt(max(1.0 - 4.0 * q * q, 0.0))) / (2.0 * q))
+
+
+def fist_of(pts):
+    """0 (middle, ring and little fingers straight) .. 1 (folded onto the
+    palm), from how far each tip reaches past its knuckle along the line
+    from the wrist through that knuckle."""
+    palm = pts[_FREE_MCP] - pts[WRIST]                   # (3, 2)
+    reach = (((pts[_FREE_TIP] - pts[_FREE_MCP]) * palm).sum(axis=-1)
+             / np.maximum((palm * palm).sum(axis=-1), 1e-12))
+    return min(max((FIST_OPEN - float(reach.mean()))
+                   / (FIST_OPEN - FIST_CLOSED), 0.0), 1.0)
+
+
 def features(pts):
-    """Palm centre, box size, pinch and facing of (21, 2) points given in
-    frame heights (`to_heights`)."""
-    centre = pts[list(PALM)].mean(axis=0)
+    """Palm centre, box size, pinch, facing and fist of (21, 2) points given
+    in frame heights (`to_heights`)."""
+    palm_pts = pts[_PALM_IDX]
+    centre = palm_pts.mean(axis=0)
     box = float((pts.max(axis=0) - pts.min(axis=0)).max())
     length = float(np.linalg.norm(pts[MIDDLE_MCP] - pts[WRIST]))
     width = PALM_WIDTH_GAIN * float(np.linalg.norm(pts[PINKY_MCP]
                                                    - pts[INDEX_MCP]))
     palm = max(length, width, 1e-6)
     gap = float(np.linalg.norm(pts[THUMB_TIP] - pts[INDEX_TIP])) / palm
-    facing = min(length, width) / palm
-    return Features(centre, box, gap, pinch_from_gap(gap), facing)
+    return Features(centre, box, gap, pinch_from_gap(gap),
+                    facing_of(palm_pts, centre), fist_of(pts))
 
 
 # ----- smoothing -----------------------------------------------------------------
@@ -170,14 +235,14 @@ class OneEuro:
 class Hand:
     """One hand at one frame time. See the module docstring for the fields."""
     __slots__ = ("side", "on", "tracked", "x", "y", "span", "pinch", "gap",
-                 "facing", "speed", "vx", "vy", "presence", "age", "tips",
-                 "points")
+                 "facing", "fist", "speed", "vx", "vy", "presence", "age",
+                 "tips", "points")
 
     def __init__(self, side):
         self.side = side
         self.on = self.tracked = False
         self.x = self.y = _OFF_XY
-        self.span = self.pinch = self.facing = 0.0
+        self.span = self.pinch = self.facing = self.fist = 0.0
         self.gap = PINCH_OPEN
         self.speed = self.vx = self.vy = 0.0
         self.presence = self.age = 0.0
@@ -187,7 +252,8 @@ class Hand:
     def as_dict(self):
         return {"on": self.on, "tracked": self.tracked, "x": self.x,
                 "y": self.y, "span": self.span, "pinch": self.pinch,
-                "gap": self.gap, "facing": self.facing, "speed": self.speed,
+                "gap": self.gap, "facing": self.facing, "fist": self.fist,
+                "speed": self.speed,
                 "vx": self.vx, "vy": self.vy,
                 "tips": self.tips.tolist()}
 
@@ -479,7 +545,7 @@ class Smoother:
         h.x = float((f.centre[0] + shift[0]) / self.aspect)
         h.y = float(f.centre[1] + shift[1])
         h.span = f.box * p
-        h.gap, h.pinch, h.facing = f.gap, f.pinch, f.facing
+        h.gap, h.pinch, h.facing, h.fist = f.gap, f.pinch, f.facing, f.fist
         h.vx, h.vy = float(s.vel[0]), float(s.vel[1])
         h.speed = float(math.hypot(h.vx, h.vy))
         h.age = max(now - s.t_first, 0.0)

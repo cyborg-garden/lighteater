@@ -69,6 +69,110 @@ def test_a_hand_turned_edge_on_is_not_facing_the_camera():
     assert edge.facing < 0.5
 
 
+def _features(**pose):
+    return H.features(H.to_heights(hand_points(0.5, 0.5, **pose), ASPECT))
+
+
+def test_facing_is_the_cosine_of_the_tilt_whichever_way_the_hand_tilts():
+    """Tilted on one axis or on two, facing is how far the palm is turned
+    from the camera. Roll (a spin in the picture plane) and size do not
+    change it."""
+    for yaw, pitch in ((0.0, 0.0), (0.7, 0.0), (0.0, 0.9), (0.8, 0.8),
+                       (-1.5, -1.05), (1.35, 1.0), (-1.2, 0.6)):
+        want = abs(np.cos(yaw) * np.cos(pitch))
+        for roll, size in ((0.0, 0.25), (0.9, 0.25), (-2.0, 0.12)):
+            got = _features(yaw=yaw, pitch=pitch, roll=roll, size=size).facing
+            assert got == pytest.approx(want, abs=0.01), (yaw, pitch, roll)
+
+
+def test_a_hand_tilted_on_two_axes_is_not_facing_the_camera():
+    """Turned nearly edge-on AND tipped toward the camera, the palm's length
+    and width shrink together on screen. It still reads as turned away."""
+    for pose in (dict(yaw=1.5, pitch=-1.05), dict(yaw=-1.5, pitch=1.05),
+                 dict(yaw=-1.5, pitch=-1.05, mirror=True)):
+        f = _features(**pose)
+        assert f.pinch == 1.0                   # the tips do overlap on screen
+        assert f.facing < 0.1
+
+
+def test_no_open_pose_reads_as_a_closed_pinch_facing_the_camera():
+    """Every way of holding an open hand (loose curl at most), swept over
+    yaw, pitch and roll: none reads closed, facing and not a fist at once,
+    which is what arming a pinch knob takes."""
+    from dtouch import hands_knobs as K
+    seen = closed = 0
+    for yaw in np.arange(-1.5, 1.51, 0.075):
+        for pitch in np.arange(-1.5, 1.51, 0.075):
+            for roll in (0.0, 0.5, -0.9):
+                for curl in (0.0, 0.12, 0.22):
+                    f = _features(pinch=curl, yaw=yaw, pitch=pitch, roll=roll)
+                    seen += 1
+                    closed += f.pinch >= K.PINCH_ON
+                    assert not (f.pinch >= K.PINCH_ON
+                                and f.facing >= K.FACING_MIN
+                                and f.fist <= K.FIST_MAX), (yaw, pitch, roll,
+                                                            curl)
+    # the sweep is not an easy one: plenty of these poses read closed
+    assert closed > 0.05 * seen
+
+
+@pytest.mark.parametrize("wide", [0.85, 1.0, 1.15])
+def test_a_broad_or_narrow_palm_still_reads_as_facing(wide):
+    flat = _features(wide=wide)
+    assert flat.facing > 0.84
+    assert _features(wide=wide, pinch=1.0).facing == pytest.approx(
+        flat.facing, abs=1e-6)                  # a pinch does not move the palm
+    assert _features(wide=wide, yaw=1.5, pitch=-1.05).facing < 0.2
+
+
+def test_a_fist_reads_as_a_fist_and_an_open_or_pinching_hand_does_not():
+    assert _features().fist == 0.0
+    assert _features(pinch=1.0).fist < 0.1
+    assert _features(fist=1.0).fist > 0.9
+    # the reason it is measured: a fist's thumb lies on its index finger
+    assert _features(fist=1.0).pinch == 1.0
+    # near or far, spun in the picture, mirrored: the same
+    for pose in (dict(size=0.12), dict(size=0.4), dict(roll=1.2),
+                 dict(mirror=True)):
+        assert _features(fist=1.0, **pose).fist > 0.9, pose
+        assert _features(**pose).fist == 0.0, pose
+
+
+def test_a_tilted_fist_is_still_a_fist_while_it_faces_the_camera():
+    """Seen from above or below, a fist's fingers look like short straight
+    lines. They still point back at the wrist."""
+    from dtouch import hands_knobs as K
+    checked = 0
+    for yaw in np.arange(-1.2, 1.21, 0.1):
+        for pitch in np.arange(-1.2, 1.21, 0.1):
+            for roll in (0.0, 0.7):
+                f = _features(fist=1.0, yaw=yaw, pitch=pitch, roll=roll)
+                if f.facing >= K.FACING_MIN:
+                    checked += 1
+                    assert f.fist > 0.8, (yaw, pitch, f.fist)
+    assert checked > 200
+
+
+def test_straight_fingers_are_no_fist_however_the_hand_tilts():
+    checked = 0
+    for yaw in np.arange(-1.4, 1.41, 0.1):
+        for pitch in np.arange(-1.4, 1.41, 0.1):
+            f = _features(yaw=yaw, pitch=pitch)
+            if f.facing >= 0.3:
+                checked += 1
+                assert f.fist == 0.0, (yaw, pitch)
+    assert checked > 300
+
+
+def test_the_published_hand_carries_fist():
+    sm = _smoother()
+    for i in range(12):
+        sm.observe([hand_points(0.3, 0.5, fist=1.0)], i / HZ)
+    h = sm.sample(11 / HZ).L
+    assert h.fist > 0.9 and h.as_dict()["fist"] == h.fist
+    assert H.Hand("L").fist == 0.0
+
+
 def test_landmarks_that_are_not_a_hand_are_ignored():
     sm = _smoother()
     bad = [np.full((21, 2), np.nan, np.float32),

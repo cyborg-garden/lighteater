@@ -17,7 +17,8 @@ from dtouch import hands_knobs as K
 from dtouch.modes import REGISTRY
 from dtouch.overlay_ui import OverlayUI, build_particles_spec
 from dtouch.panelspec import Cycle, Slider, Toggle, walk_spec
-from hand_fixture import ASPECT, dance_stream, hand_points, pinch_hold_stream
+from hand_fixture import (ASPECT, dance_stream, fist_stream, hand_points,
+                          pinch_hold_stream)
 
 FPS = 60.0
 LATE = 0.035
@@ -128,6 +129,7 @@ def test_the_value_trails_the_hand_by_the_lag():
     """The held hand steps up by half the travel in one frame. The slider
     covers 63% of the way in LAG_S and is there after a few more."""
     knobs, ui = _bound(), _ui()
+    knobs.update(_still_right_hand(-1 / FPS, 0.6, pinch=0.0), ui)   # seen open
     t = 0.0
     while knobs.held("R") is None:
         knobs.update(_still_right_hand(t, 0.6), ui)
@@ -155,7 +157,7 @@ def test_each_hand_moves_only_its_own_slider():
     for i in range(int(2.5 * hz)):
         t = i / hz
         up = min(max((t - 1.0) / 1.0, 0.0), 1.0) * 0.1
-        stream.append((t, [hand_points(0.25, 0.6 - up, pinch=1.0),
+        stream.append((t, [hand_points(0.25, 0.6 - up, pinch=min(1.0, t / 0.3)),
                            hand_points(0.75, 0.6, pinch=0.0)]))
     ui = _ui()
     events, _ = play(stream, _bound(), ui, until=2.4)
@@ -217,7 +219,7 @@ def test_after_losing_a_slider_the_hand_must_open_to_grab_again():
     stream = []
     for i in range(int(4.0 * hz)):
         t = i / hz
-        pinch = 0.0 if 2.2 < t < 2.6 else 1.0          # opens once, briefly
+        pinch = 0.0 if t < 0.2 or 2.2 < t < 2.6 else 1.0   # reopens once
         stream.append((t, [hand_points(0.7, 0.5, size=0.26, pinch=pinch)]))
     ui = _ui()
     wrote = []
@@ -294,9 +296,6 @@ def test_arming_reports_its_progress():
 # ----- the dancer -------------------------------------------------------------------
 
 DANCES = [1, 2, 3, 5, 8, 10, 20, 21]
-# Clips where a loose stillness guard alone lets a grab through (measured
-# over seeds 1-24). Without the facing guard every clip grabs.
-NEED_STILLNESS = [10, 20, 21]
 
 
 @pytest.mark.parametrize("seed", DANCES)
@@ -323,22 +322,184 @@ def test_a_dance_with_open_hands_grabs_nothing(seed):
     assert (ui.left, ui.right) == (0.5, 5.0)
 
 
-@pytest.mark.parametrize("seed", DANCES)
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
 def test_the_dance_grabs_without_the_facing_guard(seed):
-    """The same clip with facing ignored: a grab happens, in every clip.
-    The guard, not the fixture, keeps a hand that points at the camera off
+    """The half-speed clip with facing ignored: a grab happens, in every
+    clip. The guard, not the fixture, keeps a hand that is turned away off
     the knobs."""
-    events, _ = play(dance_stream(seed=seed), _bound(facing_min=0.0), _ui())
+    stream = dance_stream(seconds=40.0, seed=seed, speed=0.5)
+    events, _ = play(stream, _bound(facing_min=0.0), _ui())
     assert _kinds(events).count("grab") >= 1
 
 
-@pytest.mark.parametrize("seed", NEED_STILLNESS)
-def test_the_dance_grabs_without_the_stillness_guard(seed):
-    """These clips have a moment where a moving hand reads as a closed,
-    facing pinch for the whole hold. Only stillness rules it out."""
-    events, _ = play(dance_stream(seed=seed),
-                     _bound(arm_speed_max=math.inf), _ui())
-    assert _kinds(events).count("grab") >= 1
+def _moving_pinch(v=0.6, stop_at=1.4, seconds=3.0, hz=15.0):
+    """A hand facing the camera closes its pinch while sweeping sideways at
+    `v` frame heights a second, and stops at `stop_at`."""
+    stream = []
+    for i in range(int(seconds * hz)):
+        t = i / hz
+        x = 0.52 + (v / ASPECT) * min(t, stop_at)
+        stream.append((t, [hand_points(x, 0.5, size=0.26,
+                                       pinch=min(1.0, t / 0.3))]))
+    return stream
+
+
+def test_a_pinch_on_a_moving_hand_grabs_only_once_the_hand_is_still():
+    events, trace = play(_moving_pinch(), _bound(), _ui())
+    moving = [h.R for t, h in trace if 0.6 < t < 1.3]
+    assert all(r.pinch >= K.PINCH_ON and r.facing > 0.9 for r in moving)
+    assert all(r.speed > K.ARM_SPEED_MAX for r in moving)
+    assert _kinds(events)[:1] == ["grab"] and _kinds(events).count("grab") == 1
+    assert events[0][0] > 1.4 + K.GRAB_HOLD_S * 0.7        # after the stop
+
+
+def test_the_moving_pinch_grabs_at_once_without_the_stillness_guard():
+    events, _ = play(_moving_pinch(), _bound(arm_speed_max=math.inf), _ui())
+    assert _kinds(events)[:1] == ["grab"]
+    assert events[0][0] < 1.0
+
+
+SLOW = [(speed, seed) for speed in (0.8, 0.65, 0.5, 0.35, 0.2)
+        for seed in (1, 2, 3, 4, 5)]
+
+
+@pytest.mark.parametrize("speed,seed", SLOW)
+def test_a_slow_dance_with_open_hands_grabs_nothing(speed, seed):
+    """The same movement played slower, so every pose is held long enough
+    to pass the stillness guard and the hold. A hand turned away on two
+    axes at once reads as a closed pinch for seconds; it is not facing, so
+    it is not grabbing."""
+    stream = dance_stream(seconds=20.0 / speed, seed=seed, speed=speed)
+    ui = _ui()
+    closed = total = 0
+
+    def count(now, hands):
+        nonlocal closed, total
+        for h in hands:
+            if h.on:
+                total += 1
+                closed += h.pinch >= K.PINCH_ON
+
+    events, _ = play(stream, _bound(), ui, on_frame=count)
+    assert closed / total > 0.10
+    assert events == []
+    assert (ui.left, ui.right) == (0.5, 5.0)
+
+
+def _turned_away_stream(hz=15.0):
+    """An open hand, flat to the camera, turns to yaw 1.5 / pitch -1.05,
+    holds that pose for two seconds, then is lifted 0.1 frame heights."""
+    stream = []
+    for i in range(int(4.5 * hz)):
+        t = i / hz
+        k = min(max((t - 0.4) / 0.6, 0.0), 1.0)
+        up = 0.1 * min(max((t - 3.0) / 1.0, 0.0), 1.0)
+        stream.append((t, [hand_points(0.7, 0.5 - up, yaw=1.5 * k,
+                                       pitch=-1.05 * k)]))
+    return stream
+
+
+def test_one_doubly_tilted_pose_held_still_grabs_nothing():
+    """The pose the dance passes through, held and then lifted: closed on
+    screen, perfectly still, and not a grab."""
+    ui = _ui()
+    events, trace = play(_turned_away_stream(), _bound(), ui)
+    held = [h.R for t, h in trace if 1.3 < t < 4.4 and h.R.tracked]
+    assert held and all(r.pinch >= K.PINCH_ON for r in held)
+    assert all(r.facing < 0.1 for r in held)
+    assert events == [] and ui.right == 5.0
+
+
+def test_the_doubly_tilted_pose_grabs_without_the_facing_guard():
+    ui = _ui()
+    events, _ = play(_turned_away_stream(), _bound(facing_min=0.0), ui)
+    assert _kinds(events)[:1] == ["grab"] and ui.right > 6.5
+
+
+FISTS = [dict(), dict(roll=0.8), dict(yaw=0.5), dict(pitch=0.6),
+         dict(pitch=-0.6), dict(yaw=-0.6, pitch=0.5), dict(size=0.16)]
+
+
+@pytest.mark.parametrize("pose", FISTS, ids=lambda p: repr(sorted(p.items())))
+def test_a_fist_grabs_nothing(pose):
+    """An open hand closes into a fist, holds it and raises it. The thumb
+    lies on the index finger the whole time, so the pinch reads closed; the
+    folded fingers say it is a fist."""
+    stream, at = fist_stream(cx=0.7, cy0=0.6, cy1=0.4, **pose)
+    ui = _ui()
+    events, trace = play(stream, _bound(), ui)
+    held = [h.R for t, h in trace if at["closed"] + 0.3 < t < at["end"]
+            and h.R.tracked]
+    assert held and all(r.pinch >= K.PINCH_ON for r in held)
+    assert events == [] and ui.right == 5.0
+
+
+def test_the_fist_grabs_without_the_fist_guard():
+    """The same fist with the guard off: grabbed, and raising it drives the
+    slider. The guard, not the fixture, keeps a fist off the knobs."""
+    stream, _at = fist_stream(cx=0.7, cy0=0.6, cy1=0.4)
+    ui = _ui()
+    events, _ = play(stream, _bound(fist_max=1.0), ui)
+    assert _kinds(events)[:1] == ["grab"] and ui.right > 8.0
+
+
+def test_a_pinch_found_already_closed_grabs_nothing():
+    """A hand that comes into view pinched, and stays pinched and still,
+    never grabs: a grab starts from a hand seen open."""
+    hz = 15.0
+    stream = [(i / hz, [hand_points(0.7, 0.5, pinch=1.0)] if i >= 8 else [])
+              for i in range(int(3.0 * hz))]
+    ui = _ui()
+    events, _ = play(stream, _bound(), ui)
+    assert events == [] and ui.right == 5.0
+
+
+def test_a_pinch_that_turns_to_face_the_camera_already_closed_grabs_nothing():
+    """Open while facing, then turned away, pinched out of sight of the
+    guard, and turned back closed: found closed, so no grab."""
+    hz, stream = 15.0, []
+    for i in range(int(5.0 * hz)):
+        t = i / hz
+        yaw = 1.4 * min(max((t - 0.5) / 0.5, 0.0), 1.0)        # turn away
+        yaw -= 1.4 * min(max((t - 2.0) / 0.5, 0.0), 1.0)       # and back
+        pinch = 1.0 if t > 1.2 else 0.0
+        stream.append((t, [hand_points(0.7, 0.5, pinch=pinch, yaw=yaw)]))
+    ui = _ui()
+    events, trace = play(stream, _bound(), ui)
+    late = [h.R for t, h in trace if t > 3.0 and h.R.tracked]
+    assert all(r.pinch >= K.PINCH_ON and r.facing > 0.9 for r in late)
+    assert events == [] and ui.right == 5.0
+
+
+def test_a_lost_hand_must_open_before_it_grabs_again():
+    """Pinched for the whole clip; the tracker loses the hand for a second
+    in the middle. The slider is let go at the loss and is not snatched
+    back when the hand returns still pinched."""
+    hz, stream = 15.0, []
+    for i in range(int(6.0 * hz)):
+        t = i / hz
+        pinch = min(1.0, max(0.0, (t - 0.3) / 0.3))            # opens only once
+        gone = 1.8 <= t < 2.8
+        stream.append((t, [] if gone else
+                       [hand_points(0.7, 0.5, size=0.26, pinch=pinch)]))
+    ui = _ui()
+    events, _ = play(stream, _bound(), ui)
+    assert _kinds(events) == ["grab", "release"]
+    assert 1.8 < events[1][0] < 2.8 + H.LOST_S
+
+
+def test_one_missed_result_during_the_hold_does_not_ask_for_a_reopen():
+    """The tracker misses the hand for one result while the pinch is being
+    held closed. The hold starts over, and the grab still comes without the
+    hand having to open again."""
+    stream, at = pinch_hold_stream(cx=0.7, hold_s=1.5)
+    miss = next(i for i, (t, _d) in enumerate(stream)
+                if t > at["closed"] + 0.1)
+    stream[miss] = (stream[miss][0], [])
+    ui = _ui()
+    events, _ = play(stream, _bound(), ui, until=at["lifted_from"])
+    assert _kinds(events) == ["grab"]
+    assert events[0][0] > stream[miss][0]
 
 
 # ----- the spec ----------------------------------------------------------------------

@@ -243,3 +243,7 @@ def test_the_table_carries_the_live_constants():
     assert t["uniforms"] == {"uHand": [2, 4], "uTip": [10, 2]}
     assert t["landmarks"]["tips"] == list(H.TIPS)
     assert t["knobs"]["grab_hold_s"] == 0.3 and t["knobs"]["lag_s"] == 0.15
+    assert t["facing"]["palm_shape"] == [list(p) for p in H.PALM_SHAPE]
+    assert len(t["facing"]["palm_shape"]) == len(H.PALM)
+    assert t["fist"]["open"] == H.FIST_OPEN > t["fist"]["closed"] == H.FIST_CLOSED
+    assert t["knobs"]["fist_max"] == 0.5

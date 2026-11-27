@@ -12,17 +12,28 @@ both on:
 
 A slider is also let go when its hand is lost, when its row leaves the
 panel, and when anything else writes it (a look, a key, the mouse: the other
-writer wins). After any of those the hand has to open before it can grab
-again, so a pinch that is still closed does not snatch the slider back.
+writer wins).
+
+A grab starts from an open hand. A hand may arm only after it has been seen
+open (`PINCH_OFF`) while tracked and facing the camera, and it has to be
+seen open again after it lets go of a slider, after it leaves (gone long
+enough to have faded out) and after it turns away from the camera. A pinch
+that is found already closed therefore never grabs, and one that is still
+closed does not snatch a slider back. A single missed tracker result only
+restarts the hold.
 
 Only a `Slider` has a `hand` field. A pinch can therefore never step a
 cycle or flip a toggle, the controls that swap the whole picture at once.
 
 A dancer's hands are not grabbing. To arm, the pinch must be closed on a
-hand that is facing the camera (`FACING_MIN`: an edge-on hand's thumb and
-index overlap on screen without touching) and nearly still
-(`ARM_SPEED_MAX`), for the whole hold. Once a slider is held, the hand may
-move as fast as it likes.
+hand that is facing the camera (`FACING_MIN`: a hand turned away brings its
+thumb and index together on screen without touching), that is not a fist
+(`FIST_MAX`: a fist lays the thumb on the index finger too) and that is
+nearly still (`ARM_SPEED_MAX`), for the whole hold. Once a slider is held,
+the hand may move as fast as it likes.
+
+The guards are set on the hand model in tests/hand_fixture.py (its dance
+at full and slowed speed, its fist), not on a recorded hand.
 
 Every write goes through one function, `PinchKnobs.write(state, widget,
 value)`, which defaults to setting the UI attribute the panel itself sets.
@@ -42,7 +53,8 @@ TRAVEL = 0.4          # frame heights of hand travel for the slider's full range
 PINCH_ON = 0.8        # pinch at or above this counts as closed
 PINCH_OFF = 0.4       # pinch at or below this lets go
 FACING_MIN = 0.5      # arming needs the hand at least this flat to the camera
-ARM_SPEED_MAX = 0.4   # ...and slower than this, in frame heights per second
+FIST_MAX = 0.5        # ...its other three fingers no more folded than this
+ARM_SPEED_MAX = 0.4   # ...and the hand slower than this, frame heights per second
 
 SETTLE = 0.005        # within this fraction of the range, land on the target
 
@@ -95,13 +107,14 @@ class PinchKnobs:
     when the panel changes and `update(hands, state)` once a frame."""
 
     def __init__(self, write=None, facing_min=FACING_MIN,
-                 arm_speed_max=ARM_SPEED_MAX):
+                 arm_speed_max=ARM_SPEED_MAX, fist_max=FIST_MAX):
         self.write = write or _set_attr
         self.facing_min, self.arm_speed_max = facing_min, arm_speed_max
+        self.fist_max = fist_max
         self._knob = {}
         self._held = {}
         self._armed = {}
-        self._wait_open = set()             # hands that must open before arming
+        self._opened = set()                # hands seen open, so free to arm
         self._t = None
 
     # -- the panel --
@@ -109,7 +122,7 @@ class PinchKnobs:
         """Take the hand sliders of a (new) panel spec. Anything held is
         let go: its slider may not exist on this panel."""
         self._knob = hand_sliders(spec)
-        self._wait_open.update(self._held)
+        self._opened.difference_update(self._held)
         self._held.clear()
         self._armed.clear()
 
@@ -150,19 +163,23 @@ class PinchKnobs:
         """Let go of everything (Hands or Pinch knobs switched off)."""
         events = [("release", side, h.w, getattr(state, h.w.attr, h.value))
                   for side, h in self._held.items()]
-        self._wait_open.update(self._held)
+        self._opened.difference_update(self._held)
         self._held.clear()
         self._armed.clear()
         return events
 
     def _arm(self, side, hand, state, now, events):
         w = self._knob.get(side)
-        if not hand.on or hand.pinch <= PINCH_OFF:
-            self._wait_open.discard(side)
+        facing = hand.facing >= self.facing_min
+        if not hand.on or (hand.tracked and not facing):
+            self._opened.discard(side)      # left, or turned away
+        elif hand.tracked and hand.pinch <= PINCH_OFF:
+            self._opened.add(side)
         ready = (w is not None and hand.tracked
-                 and side not in self._wait_open
+                 and side in self._opened
                  and hand.pinch >= PINCH_ON
-                 and hand.facing >= self.facing_min
+                 and facing
+                 and hand.fist <= self.fist_max
                  and hand.speed <= self.arm_speed_max
                  and visible(state, w))
         if not ready:
@@ -187,7 +204,7 @@ class PinchKnobs:
                   or not visible(state, w))
         if let_go:
             del self._held[side]
-            self._wait_open.add(side)       # cleared once the hand is open
+            self._opened.discard(side)      # it has to open before the next
             events.append(("release", side, w, current))
             return
         if hand.tracked:

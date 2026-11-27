@@ -71,7 +71,8 @@ Prepend `hands.glsl` after the ES header (`#version 300 es` and the
 floats), in the layout above. `hands.json` holds the numbers that make a
 browser tracker publish the same hands: the landmark indices, the tracker's
 frame size and rate, the presence timings, the smoothing constants, the
-pinch thresholds and the pinch-knob timings (`dtouch/hands_knobs.py`).
+pinch thresholds, the flat palm that facing is measured against, the fist
+thresholds and the pinch-knob timings and guards (`dtouch/hands_knobs.py`).
 
 `hands.json` is generated:
 
