@@ -28,12 +28,12 @@ from .audio import LiveMic
 from .camera import open_camera
 from .circuit_bent import CircuitBent
 from .commands import Command, CommandRegistry
-from .hands_shell import HandsRig
 from .hud import (AMBER, RED, Hud, OverlayState, cycle_overlay,
                   draw_corner_tick, draw_help, esc_overlay, put_outlined,
                   u as _u)
 from .imgui import in_rect, panel_handle, panel_handle_rect
 from .auto import Autopilot
+from .hands_shell import HandsRig
 from .menu import Menu, draw_menu, render_boot_card
 from .modes import REGISTRY, mode_by_id
 from .overlay_ui import (BASE_H, OverlayUI, build_signal_section,
@@ -572,6 +572,7 @@ class Host:
         self.reg = CommandRegistry()
         self.menu = Menu()                # home menu — a shell overlay state (§3)
         self.auto = Autopilot()           # the AUTO card — dtouch.auto
+        self.hand_rig = HandsRig(self)    # hands input; sets self.hands
         self.pending_mode = None          # mode id posted by a key/menu commit
         self._mode_instances = {}         # id -> constructed Mode (reused on switch)
         self._mode_preset = {}            # id -> last selected look (re-entry)
@@ -588,8 +589,6 @@ class Host:
         self._err_prints = 0      # stdout lines spent on errors this window…
         self._err_print_t0 = None  # …and when that window opened
         self._frame_ok = True     # did THIS frame's produce half succeed?
-        # hands input (dtouch.hands_shell): sets self.hands, read by modes
-        self.hand_rig = HandsRig(self)
 
     # ----- mode lifecycle (DESIGN.md §2.1) -----
     def _resolve_boot_mode(self):

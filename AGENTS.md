@@ -178,7 +178,8 @@ Rules for anything that touches hands:
   the window image only, never into the output or a recording.
 - Nothing downloads the model at runtime. With it absent, Hands toasts
   `hand model missing - run: python -m dtouch.hands_model` and stays off.
-  That command is the one place hands touch the network.
+  That command is the one place hands touch the network; the file it
+  fetches lands in `dtouch/assets/` and is gitignored.
 - Tests never open the camera. Feed `hands.Smoother.observe()` the synthetic
   landmarks in `tests/hand_fixture.py`, or hand the rig a scripted tracker
   (`tests/test_hands_shell.py` shows both).
@@ -207,5 +208,5 @@ Rules for anything that touches hands:
   recordings never contain the panel, HUD or menu (the mode-switch boot card is the one
   deliberate recorded UI frame). Both are contracts, not habits (DESIGN.md principle 2); a
   change that leaks UI into either is a release blocker.
-- **`presets.json`, `state.json`, their `.bak.json` backups, and `dtouch/assets/*.tflite` /
-  `*.task`** are gitignored (user data / downloaded models).
+- **`presets.json`, `state.json`, their `.bak.json` backups, and `dtouch/assets/*.tflite`** are
+  gitignored (user data / downloaded model).
