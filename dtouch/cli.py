@@ -168,7 +168,11 @@ def build_run_parser(prog="lighteater run", control_default=True):
                   "--no-control leaves it off." if control_default
                   else "--control turns it on."))
     ap.add_argument("--mode", default=None,
-                    choices=["flow", "grid", "dithergirl", "physarum", "bender"])
+                    choices=["particles", "dithergirl", "physarum", "bender",
+                             "flow", "grid"],
+                    help="boot into this mode. particles is the id every "
+                         "other verb uses; flow is its older name here and "
+                         "grid is the legacy non-shell path")
     ap.add_argument("--still", default=None, metavar="PATH",
                     help="load a still image (implies --mode dithergirl)")
     ap.add_argument("--ui", default="panel", choices=["panel", "keys"],
@@ -236,6 +240,9 @@ def run_instrument(argv=None, deps=None, control_default=True,
     deps = deps if deps is not None else sys.modules[__name__]
     ap = build_run_parser(prog, control_default)
     args = ap.parse_args(argv)
+    # one id everywhere: `particles` is the mode's id; the launcher's own
+    # name for it is `flow`
+    args.mode = MODE_ARG.get(args.mode, args.mode)
 
     if args.list_cameras:
         cams = deps.list_cameras()
@@ -475,12 +482,16 @@ def _as_person(sess):
 
 
 def _finish(reply, args, text=None):
-    """Print a reply and turn it into an exit status."""
+    """Print a reply and turn it into an exit status. A refusal that comes
+    with a `hint` (what to do about it) prints the hint after the sentence."""
     if getattr(args, "json", False):
         print(json.dumps(reply, indent=None))
     else:
-        print(text if text is not None else reply.get("message") or
-              json.dumps(reply))
+        if text is None:
+            text = reply.get("message") or json.dumps(reply)
+            if not reply.get("ok") and reply.get("hint"):
+                text = "%s. %s" % (text, reply["hint"])
+        print(text)
     return 0 if reply.get("ok") else 1
 
 
@@ -581,6 +592,11 @@ def _describe_text(d, mode=None):
                  % (lim["flash_limiter"]["max_flashes_per_s"],
                     lim["slider_full_range_s"]))
     lines.append("pilot: %s" % d["pilot"]["rule"])
+    lines.append("tags: [agent-only] has no row on the panel, it is set by "
+                 "id only; [locked] can be read and is a person's to "
+                 "change; [idle now] is accepted and does nothing until the "
+                 "control it waits on is on; [not for agents] is a command "
+                 "only a person runs.")
     return "\n".join(lines)
 
 
@@ -700,10 +716,13 @@ def cmd_snap(args):
     if fmt is None:
         fmt = "jpg" if path and path.lower().endswith((".jpg", ".jpeg")) else "png"
     if not path:
-        d = paths.ensure_dir(os.path.join(paths.runtime_dir(), "snaps"),
-                             private=True)
-        path = os.path.join(d, "snap-%s.%s" % (time.strftime("%Y%m%d-%H%M%S"),
-                                               fmt))
+        try:
+            d = paths.ensure_dir(os.path.join(paths.runtime_dir(), "snaps"),
+                                 private=True)
+        except OSError as e:
+            raise ClientError("no private folder for snapshots (%s); give "
+                              "snap a PATH" % e)
+        path = _snap_path(d, fmt)
     q = ("?w=%d" % args.width) if args.width else ""
     payload, headers = _request(sess, "GET", "/snapshot.%s%s"
                                 % ("jpg" if fmt == "jpg" else "png", q),
@@ -715,8 +734,19 @@ def cmd_snap(args):
             return _finish(json.loads(payload.decode("utf-8")), args)
         except ValueError:
             raise ClientError("the instrument did not send a picture")
-    path = os.path.abspath(os.path.expanduser(path))
-    with open(path, "wb") as f:
+    if args.path:
+        path = os.path.abspath(os.path.expanduser(path))
+        f = open(path, "wb")                 # a named file is theirs to replace
+    else:
+        # a name this command picked is never one that is already there,
+        # even if two snaps picked it in the same millisecond
+        while True:
+            try:
+                f = open(path, "xb")
+                break
+            except FileExistsError:
+                path = _snap_path(os.path.dirname(path), fmt)
+    with f:
         f.write(payload)
     reply = {"ok": True, "result": "saved", "path": path, "bytes": len(payload),
              "mode": headers.get("X-LightEater-Mode"),
@@ -724,6 +754,19 @@ def cmd_snap(args):
              "frame": headers.get("X-LightEater-Frame"),
              "message": path}
     return _finish(reply, args)
+
+
+def _snap_path(folder, fmt, now=None):
+    """A snapshot name that is not taken: the time to the millisecond, and
+    a counter after that. Two snaps a moment apart (look, change, look) are
+    two files; the second never replaces the first."""
+    now = time.time() if now is None else now
+    stamp = "%s-%03d" % (time.strftime("%Y%m%d-%H%M%S", time.localtime(now)),
+                         int(now * 1000) % 1000)
+    path, n = os.path.join(folder, "snap-%s.%s" % (stamp, fmt)), 2
+    while os.path.exists(path):
+        path, n = os.path.join(folder, "snap-%s-%d.%s" % (stamp, n, fmt)), n + 1
+    return path
 
 
 def cmd_watch(args):

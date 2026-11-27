@@ -240,6 +240,40 @@ def test_saying_human_does_not_get_the_microphone_from_the_command(
     code, out, _ = run(capsys, "set", "global.audio", "on", "--as", "human")
     assert code == 1 and out.startswith("refused:") and "microphone" in out
     assert live.host.ui.audio is False and live.host.mic is None
+
+
+def test_a_plain_refusal_says_what_to_do_about_it(live, capsys):
+    """The what-to-do used to be in --json only."""
+    run(capsys, "set", "toy.gain", "1.01")
+    live.host.human_touched("key")
+    code, out, _ = run(capsys, "set", "toy.gain", "1.5")
+    assert code == 1 and out.startswith("refused: a person is flying")
+    assert "T key" in out and "lighteater handback" in out
+    assert "wait for status to say pilot agent" in out
+    assert len(out.strip().splitlines()) == 1
+
+
+def test_two_snaps_in_the_same_second_are_two_files(live, capsys):
+    """Look, change, look: the second snap must not replace the first."""
+    paths = [run(capsys, "snap")[1].strip() for _ in range(4)]
+    assert len(set(paths)) == 4
+    assert all(os.path.isfile(p) for p in paths)
+    # and at the very same instant the name still is not reused
+    folder = os.path.dirname(paths[0])
+    a = cli._snap_path(folder, "png", now=1795750000.25)
+    open(a, "wb").close()
+    b = cli._snap_path(folder, "png", now=1795750000.25)
+    assert a != b and not os.path.exists(b)
+
+
+def test_describe_explains_its_tags_and_gives_every_number_a_range(capsys):
+    code, out, _ = run(capsys, "describe")
+    assert code == 0
+    assert "tags: [agent-only]" in out and "[idle now]" in out
+    row = next(l for l in out.splitlines() if "particles.attract_speed" in l)
+    assert "0..12" in row and "number  number" not in row
+
+
 def test_session_can_be_named(live, capsys, monkeypatch):
     code, body = run_json(capsys, "status", "--session", str(os.getpid()))
     assert code == 0 and body["mode"] == "toy"

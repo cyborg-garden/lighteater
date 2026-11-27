@@ -120,6 +120,19 @@ def test_mode_flag_wins_over_still_and_engine_flags(launch, tmp_path):
     assert host.mode.kw["matte"] == "person"
 
 
+def test_particles_is_accepted_as_the_mode_id_it_is_everywhere_else(launch):
+    """describe, `mode` and the guide call it `particles`; `flow` is the
+    launcher's older name for the same thing and still works."""
+    by_id = launch("--mode", "particles", "--matte", "person")
+    assert isinstance(by_id.mode, FakeMode)
+    assert by_id.mode.kw["matte"] == "person"
+    by_old_name = launch("--mode", "flow", "--matte", "person")
+    assert by_old_name.mode.kw == by_id.mode.kw
+    from dtouch import cli
+    choices = cli.build_run_parser()._option_string_actions["--mode"].choices
+    assert "particles" in choices and "flow" in choices
+
+
 def test_explicit_dithergirl_mode_warns_about_dropped_engine_flags(launch,
                                                                   capsys):
     launch("--mode", "dithergirl", "--matte", "person")
