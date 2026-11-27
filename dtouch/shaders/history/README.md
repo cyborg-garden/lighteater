@@ -36,12 +36,53 @@ tiers hold 64 frames (2.13 s at 30 frames a second), so a delay in seconds
 means the same on either; `low` holds half the slices at two thirds the
 width and height, for 22% of the memory.
 
+## The ring
+
+Which frame goes in which tile, and what a slice is worth in seconds. The
+shaders hold none of this: each host keeps it (`dtouch.history.HistoryRing`
+on the desktop) and a page follows this section. Per history:
+
+- `head`: the tile the next write lands in. Starts at 0.
+- `frame`: the frames pushed so far. A frame is a **write frame** when
+  `frame mod stride` is 0, so the first one is.
+- `phase`: `(frame mod stride) / stride` for the frame just pushed. The
+  fraction of a slice since the newest write: 0 on a write frame.
+- `slice_s`: the seconds one slice is worth. Starts at `stride / 30`.
+- `period`, `timed`: the frame times summed since the last write, and how
+  many frames gave one.
+
+Once per frame, with `dt` that frame's time in seconds:
+
+1. If `dt` is a positive, finite number, add it to `period` and add one to
+   `timed`. Anything else is a frame without a time.
+2. On a write frame: draw the write (next section); if `timed` equals
+   `stride`, move `slice_s` as below; set `period` and `timed` to 0; set
+   `head = (head + 1) mod slices`.
+3. Set `phase`, then add one to `frame`.
+
+Step 2 moves `slice_s` toward the measured period, and holds the move:
+
+```
+want    = slice_s + 0.1 x (period - slice_s)
+hold    = 0.5 / slices
+slice_s = min(max(want, slice_s x (1 - hold)), slice_s / (1 - hold))
+```
+
+The hold is what keeps a stalled frame or a new frame rate from cutting
+time: one write moves no age the ring holds by more than half a slice. A
+frame rate that doubles or halves is followed within 240 frames.
+
+When the input changes (another camera, a still swapped in), set `head` and
+`frame` to 0 and clear `period` and `timed`; `slice_s` keeps its value. The
+next frame is then a first write.
+
 ## Writing
 
-`head` is the tile the next write lands in. On a write frame the host sets
-the viewport to tile `head`, draws `quad.vert` + `write.frag` with `u_src`
-bound, then sets `head = (head + 1) mod slices`. The very first write goes
-into every tile, so no age ever reads a tile nobody wrote.
+On a write frame the host sets the viewport to tile `head` and draws
+`quad.vert` + `write.frag` with `u_src` bound. The first write, and the
+first after the input changed, goes into every tile, so no age ever reads a
+tile nobody wrote. A write that fails leaves the ring where it was: the next
+frame is the write frame again. A new atlas is cleared to transparent black.
 
 `write.frag` uniforms: `u_src` (the frame; sampled with `v_uv`, so the tile
 keeps the source's orientation), `u_taps` (vec2: the bilinear taps averaged
@@ -81,11 +122,21 @@ Uniforms the host sets: `u_hist` (the atlas), `u_histGrid` (vec2: `cols`,
 `rows`), `u_histTile` (vec2: `tile_w`, `tile_h`), `u_histHead` (float:
 `head`, a whole number).
 
-A consumer that wants a delay in seconds divides by the seconds one slice is
-worth (`stride` x the frame time; `HistoryRing.slice_s` on the desktop).
+A delay in seconds, from the ring's numbers:
 
-**Rule for consumers:** the age of a pixel changes by at most one slice per
-frame, so time never cuts.
+```
+age = seconds / slice_s - phase
+```
+
+The newest slice is already `phase` slices old, which is what the second
+term is for: without it the picture holds still between writes and steps on
+each one. For a delay per pixel, pass `slice_s` and `phase` as uniforms and
+do this in the shader.
+
+**Rule for consumers:** what a pixel shows moves by at most one slice per
+frame, so time never cuts. A fixed delay through the formula above keeps the
+rule on both tiers whatever the frame times. A consumer that changes a
+pixel's delay holds its own change to one slice per frame.
 
 Changing a uniform name, the tile numbering, or the table's shape here is an
 API change for the browser page: say so in the PR.

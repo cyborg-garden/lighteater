@@ -158,10 +158,13 @@ two slices around it. `uv` is the uv the pushed texture was sampled with.
 
 - **Seconds to slices.** `hist.age_of(seconds)` for one value. For a per-pixel
   delay map kept in seconds, pass `hist.slice_s` and `hist.phase` as uniforms and
-  use `seconds / slice_s - phase` in the shader.
-- **The rule.** A pixel's age changes by at most one slice per frame, so time
-  never cuts. History makes no picture of its own; the consumer owns its flash
-  safety.
+  use `seconds / slice_s - phase` in the shader. `slice_s` follows the measured
+  frame time slowly: a doubled or halved frame rate within 240 frames.
+- **The rule.** What a pixel shows moves by at most one slice per frame, so time
+  never cuts. A fixed delay through `age_of()` or the formula above keeps the
+  rule by itself, a stalled frame included. A mode that changes a pixel's delay
+  holds its own change to one slice per frame. History makes no picture of its
+  own; the consumer owns its flash safety.
 - **Input changed** (another camera, a still swapped in): call `hist.reset()`.
   The next frame fills every slice, so no age shows the old input.
 - **GL state.** A write turns blending off, leaves the atlas's framebuffer

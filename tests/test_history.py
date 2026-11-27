@@ -291,6 +291,60 @@ def test_age_of_turns_seconds_into_slices_and_stays_inside_the_ring():
     assert r.age_of(0.0) == 0.0                          # never negative
 
 
+def _readme_ring(tier, dts):
+    """The README's section "The ring", step for step, as a page would write
+    it from that text alone. Yields (write, head, phase, slice_s) per frame."""
+    lay = layout(tier)
+    slices, stride = lay["slices"], lay["stride"]
+    head = frame = timed = 0
+    slice_s, period = stride / 30.0, 0.0
+    for dt in dts:
+        if dt is not None and np.isfinite(dt) and dt > 0.0:
+            period += dt
+            timed += 1
+        write = frame % stride == 0
+        if write:
+            if timed == stride:
+                want = slice_s + 0.1 * (period - slice_s)
+                hold = 0.5 / slices
+                slice_s = min(max(want, slice_s * (1.0 - hold)), slice_s / (1.0 - hold))
+            period, timed = 0.0, 0
+            head = (head + 1) % slices
+        phase = (frame % stride) / float(stride)
+        frame += 1
+        yield write, head, phase, slice_s
+
+
+@pytest.mark.parametrize("tier", sorted(HISTORY["tiers"]))
+def test_the_readme_s_ring_is_the_python_ring(tier):
+    """The browser page has no HistoryRing: it follows the README. That
+    recipe, run beside the real ring over frame times that include stalls,
+    untimed frames and garbage, must agree on every frame, and its delay in
+    seconds must be age_of()."""
+    rng = np.random.default_rng(7)
+    dts = (rng.choice([1 / 120.0, 1 / 60.0, 1 / 30.0, 0.1, 0.25], 4000)
+           * rng.uniform(0.7, 1.4, 4000)).tolist()
+    for i in rng.integers(0, 4000, 200):
+        dts[i] = [None, float("nan"), float("inf"), 0.0, -1.0][i % 5]
+    r = HistoryRing(tier)
+    for dt, (write, head, phase, slice_s) in zip(dts, _readme_ring(tier, dts)):
+        assert r.tick(dt) is write
+        assert (r.head, r.phase, r.slice_s) == (head, phase, slice_s)
+        for seconds in (0.0, 0.3, 1.0, 2.0, 50.0):
+            age = min(max(seconds / slice_s - phase, 0.0), r.slices - 1.0)
+            assert r.age_of(seconds) == age
+
+
+def test_the_readme_states_the_ring_s_numbers():
+    readme = _read(os.path.join(UNIT_DIR, "README.md"))
+    for text in ("age = seconds / slice_s - phase",
+                 f"stride / {H.NOMINAL_FPS:g}",
+                 f"{H.SLICE_EMA:g} x (period - slice_s)",
+                 f"{H.SLICE_SLEW:g} / slices",
+                 "(frame mod stride) / stride"):
+        assert text in readme, text
+
+
 def test_reset_starts_the_ring_again():
     r = HistoryRing("full")
     for _ in range(7):
