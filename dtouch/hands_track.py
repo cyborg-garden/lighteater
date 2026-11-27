@@ -10,8 +10,8 @@ freshness, not frames of the show.
 The detector is anything with `detect(bgr, t) -> [landmarks, ...]` (each a
 (21, 2) array in uv of the frame it was given) and `close()`. The real one
 is `MediaPipeDetector` (MediaPipe Tasks hand landmarker, the `person`
-extra). It is built ON the worker thread, because importing mediapipe takes
-about a second.
+extra). It is built ON the worker thread: importing mediapipe and loading
+the model took half a second when measured, which is fifteen frames.
 
 Nothing here downloads anything. The hand model is a file that either
 exists or does not; `availability()` says in one sentence what is missing
@@ -80,8 +80,7 @@ def shrink(frame_bgr, long_side=FRAME_PX):
 
 
 class MediaPipeDetector:
-    """MediaPipe Tasks hand landmarker in video mode (it tracks between
-    frames instead of searching every one)."""
+    """MediaPipe Tasks hand landmarker, in its video running mode."""
 
     def __init__(self, path=None, max_hands=MAX_HANDS):
         path = path or model_path()
@@ -108,7 +107,8 @@ class MediaPipeDetector:
     def detect(self, bgr, t):
         rgb = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
         img = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
-        # video mode wants whole milliseconds that only ever increase
+        # video mode takes whole milliseconds and refuses one that does not
+        # increase, so a repeated or earlier time is nudged forward
         ms = max(int(t * 1000.0), self._last_ms + 1)
         self._last_ms = ms
         res = self._lm.detect_for_video(img, ms)

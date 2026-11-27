@@ -79,6 +79,18 @@ def test_landmarks_that_are_not_a_hand_are_ignored():
     assert hands.count == 0
 
 
+def test_more_than_two_hands_keeps_the_two_largest():
+    sm = _smoother()
+    sm.observe([hand_points(0.5, 0.2, size=0.10),          # a far, small hand
+                hand_points(0.2, 0.6, size=0.30),
+                hand_points(0.8, 0.6, size=0.28)], 0.0)
+    hands = sm.sample(0.05)
+    assert hands.count == 2
+    assert abs(hands.L.x - 0.2) < 0.02 and abs(hands.R.x - 0.8) < 0.02
+    with pytest.raises(KeyError):
+        hands["middle"]
+
+
 # ----- which hand is which ---------------------------------------------------
 
 def test_left_and_right_go_by_screen_side():

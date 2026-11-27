@@ -11,9 +11,10 @@ command, run once, by a person:
 
 The download is pinned to one published version and checked against its
 sha256 before it is moved into place, so a truncated or altered file is
-refused. The model is Google's (MediaPipe Hand Landmarker, float16,
-Apache-2.0); it lands in `dtouch/assets/`, which git ignores, or at
-`$LIGHTEATER_HAND_MODEL` when that is set.
+refused. The model is the float16 hand landmarker Google publishes with
+MediaPipe (its licence is on that model card). It lands in
+`dtouch/assets/`, which git ignores, or at `$LIGHTEATER_HAND_MODEL` when
+that is set.
 """
 from __future__ import annotations
 

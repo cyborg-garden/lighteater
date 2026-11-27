@@ -7,6 +7,7 @@ camera or loads a model.
 """
 import threading
 import time
+import types
 
 import cv2
 import numpy as np
@@ -436,6 +437,38 @@ def test_a_rig_that_breaks_never_takes_the_picture_down(tmp_path):
     assert any(t.startswith("hands stopped") for t in _toasts(host))
 
 
+def test_a_mark_that_cannot_be_drawn_switches_hands_off_not_the_window(
+        tmp_path):
+    tr = StreamTracker(_stream(lambda t: [hand_points(0.3, 0.5)]))
+    host = _host(tmp_path, 8, tracker=tr)
+    host.run()
+    host.ui.hands = True
+    host.hands = H.Hands(enabled=True)
+
+    def broken(bgr, hands):
+        raise RuntimeError("no font")
+
+    host.hand_rig._draw = broken
+    canvas = np.zeros((108, 192, 3), np.uint8)
+    host.hand_rig.draw_hud(canvas, OverlayState.HUD)        # does not raise
+    assert host.ui.hands is False and host.hands is H.NO_HANDS
+    assert any(t.startswith("hands stopped") for t in _toasts(host))
+
+
+def test_a_ui_state_gets_its_two_attrs_with_the_rows():
+    """compose_spec runs before the first frame; the panel must be able to
+    read both switches as soon as it has the rows."""
+    ui = types.SimpleNamespace()
+    host = types.SimpleNamespace(ui=ui)
+    rig = S.HandsRig(host)
+    rows = rig.panel_rows([Toggle("Record (R)", "record")])
+    assert [r.attr for r in rows] == ["hands", "hand_knobs", "record"]
+    assert ui.hands is False and ui.hand_knobs is False
+    ui.hands = True                              # already set: left alone
+    rig.panel_rows([])
+    assert ui.hands is True
+
+
 def test_switching_hands_off_stops_the_tracker_and_clears_the_hands(tmp_path):
     tr = StreamTracker(_stream(lambda t: [hand_points(0.3, 0.5)]))
     mode = Probe()
@@ -543,6 +576,59 @@ def test_no_marks_once_hands_is_switched_off(tmp_path):
     host.run()
     assert marks[10] > 50                       # on: the marks are there
     assert marks[14] == 0                       # off: none
+
+
+def _marks(tmp_path, at_frame, stream, knobs_on=True):
+    """The marks the rig would draw over frame `at_frame`, on black."""
+    got = {}
+
+    def on_read(i, host):
+        if i == at_frame + 1:
+            canvas = np.zeros((720, 1280, 3), np.uint8)
+            host.hand_rig.draw_hud(canvas, OverlayState.HUD)
+            got["img"], got["host"] = canvas, host
+
+    tmp_path.mkdir()
+    host = _host(tmp_path, at_frame + 2, tracker=StreamTracker(stream),
+                 knobs_on=knobs_on, on_read=on_read)
+    host.run()
+    return got["img"], host
+
+
+def _has(img, bgr):
+    """At least a few pixels of this colour (the lines are anti-aliased, so
+    near it rather than exactly it)."""
+    near = (np.abs(img.astype(np.int32) - np.array(bgr)) <= 16).all(axis=2)
+    return int(near.sum()) >= 12
+
+
+def test_the_marks_say_what_each_hand_is_doing(tmp_path):
+    """Open hand: a plain ring. Pinch closing: a dot at the pinch and an
+    amber arc while it arms. Held: the ring in the mode's accent."""
+    stream, at = pinch_hold_stream(cx=0.7, hold_s=1.5)
+    accent = tuple(int(c) for c in Probe.accent)
+    assert accent not in (S.INK, S.AMBER)
+
+    early, _ = _marks(tmp_path / "a", 3, stream)                  # still open
+    assert _has(early, S.INK) and not _has(early, S.AMBER)
+    assert not _has(early, accent)
+
+    arming_at = int((at["closed"] + 0.2) * FPS)
+    arming, host = _marks(tmp_path / "b", arming_at, stream)
+    assert _has(arming, S.AMBER), "no arc while the pinch arms"
+    assert not _has(arming, accent)
+
+    held_at = int((at["closed"] + 1.0) * FPS)
+    held, host = _marks(tmp_path / "c", held_at, stream)
+    assert _has(held, accent), "a held knob does not show"
+    assert not _has(held, S.AMBER)
+    # more ink while pinched than open: the dot at the pinch point
+    assert (held.any(axis=2).sum() > early.any(axis=2).sum())
+
+    # with Pinch knobs off there is nothing to arm or hold
+    plain, _ = _marks(tmp_path / "d", held_at, stream, knobs_on=False)
+    assert _has(plain, S.INK)
+    assert not _has(plain, S.AMBER) and not _has(plain, accent)
 
 
 # ----- pinch knobs through the shell ------------------------------------------------------

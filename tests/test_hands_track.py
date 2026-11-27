@@ -8,6 +8,7 @@ sentence, never a download and never a traceback.
 import hashlib
 import io
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -167,6 +168,31 @@ def test_the_worker_gets_a_small_copy_of_the_frame():
         tr.stop(wait=2.0)
 
 
+def test_the_detector_is_built_and_run_on_the_worker_thread():
+    where = {}
+
+    class Det(FakeDetector):
+        def detect(self, bgr, t):
+            where["detect"] = threading.current_thread()
+            return FakeDetector.detect(self, bgr, t)
+
+    def make():
+        where["build"] = threading.current_thread()
+        return Det()
+
+    tr = T.Tracker(make)
+    tr.start()
+    try:
+        assert _wait(lambda: tr.ready)
+        assert tr.offer(_frame(), 0.0)
+        assert _wait(lambda: tr.poll())
+    finally:
+        tr.stop(wait=2.0)
+    me = threading.current_thread()
+    assert where["build"] is not me and where["detect"] is where["build"]
+    assert where["build"].daemon
+
+
 # ----- failure is a sentence -----------------------------------------------------
 
 def test_a_detector_that_cannot_be_built_says_why_and_stops():
@@ -244,6 +270,26 @@ def test_the_model_path_defaults_to_the_assets_folder(monkeypatch):
     monkeypatch.delenv(T.MODEL_ENV, raising=False)
     p = T.model_path()
     assert p.endswith(os.path.join("dtouch", "assets", "hand_landmarker.task"))
+
+
+def test_git_ignores_the_downloaded_model():
+    root = os.path.dirname(os.path.dirname(T.__file__))
+    with open(os.path.join(root, ".gitignore"), encoding="utf-8") as fh:
+        assert "dtouch/assets/*.task" in fh.read().split()
+
+
+def test_asking_about_availability_imports_nothing_heavy():
+    """The render loop calls availability() when Hands is switched on; it
+    must not pull mediapipe in (that import is the worker's to pay)."""
+    root = os.path.dirname(os.path.dirname(T.__file__))
+    code = ("import sys; import dtouch.hands_track as T; T.availability(); "
+            "print('mediapipe' in sys.modules, T.__file__)")
+    out = subprocess.run([sys.executable, "-c", code], cwd=root,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    loaded, path = out.stdout.split()[:2]
+    assert loaded == "False"
+    assert os.path.samefile(path, T.__file__)
 
 
 def test_the_real_detector_refuses_a_missing_model_without_fetching(
@@ -359,5 +405,8 @@ def test_mediapipe_on_an_empty_frame_finds_no_hands():
     try:
         assert det.detect(np.zeros((144, 256, 3), np.uint8), 0.0) == []
         assert det.detect(np.zeros((144, 256, 3), np.uint8), 0.05) == []
+        # the same instant twice, and a step back: still answers
+        assert det.detect(np.zeros((144, 256, 3), np.uint8), 0.05) == []
+        assert det.detect(np.zeros((144, 256, 3), np.uint8), 0.01) == []
     finally:
         det.close()
