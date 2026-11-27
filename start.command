@@ -38,4 +38,8 @@ elif ! ls .venv/lib/python*/site-packages/mediapipe >/dev/null 2>&1; then
 fi
 
 echo "Launching… close the window (red X) to quit."
-exec ./.venv/bin/python experiments/05-live-webcam/run.py "$@"
+# `python -m dtouch` is the `lighteater` command. It is spelled this way so a
+# .venv set up before the command existed still launches. It starts the
+# loopback control server (127.0.0.1, token-protected), which is what lets an
+# agent or another view drive this window; add --no-control to leave it off.
+exec ./.venv/bin/python -m dtouch run "$@"

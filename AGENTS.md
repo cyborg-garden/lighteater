@@ -58,6 +58,23 @@ modes rack into it):
 | `presets.py`       | per-mode looks, banks, setlists (v2 JSON) + `state.json` autosave   |
 | `live.py`          | thin shim: `live_flow` (shell + ParticlesMode) and `live` (legacy grid) |
 
+The control surface (an agent, a script or another view drives the running instrument through
+these; **[docs/AGENT.md](docs/AGENT.md)** is the guide for an agent using it):
+
+| Module             | Role                                                                |
+|--------------------|---------------------------------------------------------------------|
+| `uistate.py`       | `UIState` — every control's live value + the mailboxes, no toolkit import; `OverlayUI` is this plus drawing |
+| `params.py`        | a public id per control (`<mode\|signal\|global>.<key>`), read/write by value, `AgentParam` for state with no panel row |
+| `control.py`       | `ControlCore` — describe/get/set/do/mode/look/status/snapshot/cue over a `Host`; an inbox the loop drains once per frame; no network |
+| `cue.py`           | the cue file format + `Scheduler` (a timeline played on the loop thread) |
+| `flashguard.py`    | `FlashLimiter` — the output flash floor (WCAG 2.3.1); always on, no switch |
+| `server.py`        | the loopback HTTP server over `ControlCore` (127.0.0.1, bearer token) |
+| `session.py`       | the session registry (pid, port, token per running instrument)      |
+| `cli.py`           | the `lighteater` command: the launcher and every client verb        |
+| `framesource.py`   | camera-free frame sources: `SyntheticSource`, `FileSource`          |
+| `consent.py`       | camera and microphone consent (a terminal, or `LIGHTEATER_ALLOW_CAMERA=1`) |
+| `paths.py`         | the per-user data and runtime folders                               |
+
 Rendering is **headless moderngl** (`create_standalone_context`) → renders to an offscreen FBO,
 read back as a NumPy array, then blitted to an OpenCV window. This is why it's all self-verifiable.
 
@@ -76,9 +93,21 @@ python -m pip install --upgrade pip   # stock macOS pip 21.2 predates PEP 660 (n
 pip install -e .                 # engine only
 pip install -e ".[person,dev]"   # + mediapipe for the person matte, + pytest
 pytest tests/ -q                 # the full suite, a few seconds, no camera needed
-python experiments/05-live-webcam/run.py     # the live instrument (or double-click start.command)
-python experiments/05-live-webcam/run.py --mode dithergirl --still photo.jpg
+lighteater                                   # the live instrument (or double-click start.command)
+lighteater run --mode dithergirl --still photo.jpg
+lighteater run --headless --source synthetic # no window, no camera: drive it with the other verbs
+lighteater run --smoke                       # a few frames of every mode, headless; exits 0
 ```
+
+`experiments/05-live-webcam/run.py` is a thin shim over the same launcher (`dtouch/cli.py`).
+In an environment that was installed without the `lighteater` script, run `pip install -e .`
+again, or use `python -m dtouch` in its place.
+
+**Never open the camera, the microphone or a window from an agent or a test.** Opening the camera
+needs a terminal or `LIGHTEATER_ALLOW_CAMERA=1` and is refused otherwise (`dtouch/consent.py`); a
+test drives `Host(show=False, source=<fake>, max_frames=N)`. Tests run inside temporary data and
+runtime folders (an autouse fixture in `tests/conftest.py`), and `dtouch/paths.py` refuses the
+real ones under pytest.
 
 **`cv2` is pinned to 4.x, and that takes two pins.** The panel is drawn entirely with cv2
 primitives, and cv2 5 rasterises Hershey text differently — enough to move every panel pixel.
@@ -119,7 +148,13 @@ and the goldens must run rather than skip.
   deliberately — read that test's docstring first.
 - **New key:** register a `Command` (name, label, key, run) — mode-local ones in the mode's
   `commands()`, global ones in `shell.py`. The `?` overlay is generated from the registry, so a
-  registered key documents itself.
+  registered key documents itself. Add the same name, key and label to the mode's `COMMAND_HELP`
+  table: it is what `lighteater describe` prints before the mode has started, and a test holds
+  the two equal.
+- **New agent-only control:** state the panel should not grow a row for goes in as a
+  `dtouch.params.AgentParam` from the mode's `agent_params()` (or the shell's, in
+  `control.py`). It gets an id, a type, a range and a tip like any control. A new panel control
+  needs nothing extra: its id comes from the spec.
 - **New mode:** a class satisfying the `Mode` protocol in `modes/`, plus one line in `REGISTRY`.
   That is the whole wiring: menu card, `p`/`d`-style key, preset namespace, panel.
 - **New experiment:** `experiments/NN-name/` with a `run.py` that composes `dtouch` operators and
@@ -147,4 +182,12 @@ and the goldens must run rather than skip.
   deliberate recorded UI frame). Both are contracts, not habits (DESIGN.md principle 2); a
   change that leaks UI into either is a release blocker.
 - **`presets.json`, `state.json`, their `.bak.json` backups, and `dtouch/assets/*.tflite`** are
-  gitignored (user data / downloaded model).
+  gitignored (user data / downloaded model). A launch reads and writes them in the user data
+  folder (`dtouch/paths.py`), not beside the checkout; `Host(...)` called directly takes plain
+  paths.
+- **The loop thread owns the instrument.** A control request never touches `ui`, the registry or
+  GL from another thread: it goes in `ControlCore`'s inbox and the loop handles it once per
+  frame. A new control op is a `_op_*` method on `ControlCore`, never a direct write from the
+  server thread.
+- **The flash floor has no switch.** `FlashLimiter` runs on every outgoing frame; do not add a
+  flag, a setting or an environment variable that skips it.

@@ -18,8 +18,14 @@ cd lighteater
 python3 -m venv .venv && source .venv/bin/activate
 python3 -m pip install --upgrade pip   # stock macOS pip (21.2) can't do editable installs
 pip install -e ".[person]"        # engine + person segmentation
-python experiments/05-live-webcam/run.py
+lighteater                        # start the instrument
 ```
+
+`lighteater` is the one command: with no verb it starts the instrument, and
+the other verbs drive a running one from another terminal (`lighteater
+describe`, `set`, `snap`, `cue`, ...). **Agents: read
+[docs/AGENT.md](docs/AGENT.md).** `python experiments/05-live-webcam/run.py`
+still launches it with the same flags.
 
 That `pip` upgrade is not optional on a stock macOS python3: the pip that ships
 with 3.9's `venv` predates PEP 660, so `pip install -e .` stops with
@@ -155,7 +161,13 @@ generated from the commands themselves, so it can't go stale. The ones worth mem
 
 Every key answers with a big momentary toast, so you can play in the dark without reading the
 panel. Your saved looks live in `presets.json`, and the mode, bank and current look autosave to
-`state.json` — both next to the app, both gitignored, so a restart lands you where you were.
+`state.json`, so a restart lands you where you were. Both, and your recordings, live in the user
+data folder: `~/Library/Application Support/LightEater` on macOS, `%APPDATA%\LightEater` on
+Windows, `$XDG_DATA_HOME/lighteater` on Linux (`LIGHTEATER_HOME` moves it). A `presets.json` or
+`state.json` beside the app is copied in on the first launch.
+
+The `t` key hands the controls to an agent after you have touched them: your touch always wins,
+and an agent waits until you hand back.
 
 ## Dither
 
