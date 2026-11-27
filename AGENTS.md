@@ -36,6 +36,8 @@ small, composable operator — the "node graph as code":
 | `dither.py`        | Bayer / blue-noise / Floyd-Steinberg / Riemersma, gamma-correct     |
 | `circuit_bent.py`  | `CircuitBent` — the SIGNAL post-FX rack (glitch chain + dither)     |
 | `pipeline.py`      | `Op`/`Graph` — wire operators by threading a context dict           |
+| `history.py`       | frame history: the atlas table, `HistoryRing` (which frame goes in which tile) |
+| `history_gl.py`    | `HistoryGL` — the last 2 s of a texture on the GPU; `with_history()` gives a shader `hist(uv, age)` |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
@@ -124,6 +126,51 @@ and the goldens must run rather than skip.
   That is the whole wiring: menu card, `p`/`d`-style key, preset namespace, panel.
 - **New experiment:** `experiments/NN-name/` with a `run.py` that composes `dtouch` operators and
   writes `out/*.mp4` + a `_frame0.png`; commit a sample frame under `docs/`.
+
+## Shared input: frame history
+
+The last 64 frames of a texture (2.13 s at 30 fps), kept in one RGBA8 atlas so a
+fragment shader can show a different moment in each pixel. There is no global
+history: only one GL context is live at a time, so a mode builds its own
+`HistoryGL` on its own context and releases it in `stop()`.
+
+```python
+from dtouch.history_gl import HistoryGL, with_history
+
+# start(), once the mode's moderngl context exists
+self.hist = HistoryGL(ctx)                    # 32 slices of 480x270, 16.6 MB
+self.prog = ctx.program(vertex_shader=vs,
+                        fragment_shader=with_history(body))   # body: no #version
+
+# step(), once per frame
+self.hist.push(self.cam_tex, dt)              # writes every second frame
+self.hist.bind(self.prog, 4)                  # atlas on unit 4, sets u_hist*
+self.prog["u_age"].value = self.hist.age_of(0.5)   # half a second ago, in slices
+# ... bind the mode's own framebuffer and draw
+
+# stop()
+self.hist.release()
+```
+
+In the shader, `vec4 past = hist(uv, age);`. `age` is in **slices**: 0 is the
+newest stored frame, 31 the oldest, and a fractional age is the exact mix of the
+two slices around it. `uv` is the uv the pushed texture was sampled with.
+
+- **Seconds to slices.** `hist.age_of(seconds)` for one value. For a per-pixel
+  delay map kept in seconds, pass `hist.slice_s` and `hist.phase` as uniforms and
+  use `seconds / slice_s - phase` in the shader.
+- **The rule.** A pixel's age changes by at most one slice per frame, so time
+  never cuts. History makes no picture of its own; the consumer owns its flash
+  safety.
+- **Input changed** (another camera, a still swapped in): call `hist.reset()`.
+  The next frame fills every slice, so no age shows the old input.
+- **GL state.** A write turns blending off and leaves the atlas's framebuffer
+  bound. Bind the mode's target and re-enable blending after `push()`.
+- **Cost.** One write is 0.11 ms of GPU time (timer query, 1280x720 into a
+  480x270 tile, M4 Max), and it runs every second frame.
+- **Changing the layout.** Edit `HISTORY` in `dtouch/history.py`, then run
+  `python -m dtouch.history_looks`. `dtouch/shaders/history/README.md` is the
+  contract the browser page vendors: uniform names, tile numbering, the tiers.
 
 ## Gotchas (hard-won)
 
