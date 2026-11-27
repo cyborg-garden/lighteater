@@ -210,6 +210,13 @@ class SandMode:
     def safe_look(self):
         return "white sand"
 
+    def look_applied(self, cfg):
+        """A look that lands before the first frame is where the mode starts,
+        not a flip: its paper shows at once. Later looks fade as K does."""
+        if self.t == 0.0 and "paper" in cfg:
+            self.paper_on = bool(cfg["paper"])
+            self.paper_amt = 1.0 if self.paper_on else 0.0
+
     def status_tail(self, cam_name):
         return f"src {cam_name[:16]}"
 

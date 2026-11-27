@@ -404,3 +404,26 @@ def test_a_matte_with_a_channel_axis_works_with_every_fold():
         m.mat = _FixedMatte(_figure_mask()[..., None])
         out = m.step(_still_frame(), None, DT)
         assert out.shape == (RES[1], RES[0], 3)
+
+
+def test_booting_on_paper_starts_on_paper_and_later_flips_fade(tmp_path):
+    """A look that lands before the first frame is the starting state, not
+    a flip: booting on `paper` shows paper from the first frame. Once the
+    mode has drawn, a look with the other paper fades as usual."""
+    from dtouch.shell import Host
+    from test_shell import SyntheticSource
+    host = Host(SandMode(matte="motion"), source=SyntheticSource(), res=(192, 108),
+                show=False, preset="paper", max_frames=1,
+                presets_path=str(tmp_path / "p.json"),
+                state_path=str(tmp_path / "s.json"))
+    _, out = host.run()
+    m = host.mode
+    assert m.paper_on is True
+    assert m.paper_amt == 1.0
+    m.start(host)
+    m.step(_still_frame(), None, DT)
+    host._apply_look("white sand", SandMode.BUILTIN["white sand"])
+    lums = [_lum(m.step(_still_frame(), None, DT)) for _ in range(12)]
+    assert max(abs(b - a) for a, b in zip(lums, lums[1:])) < 0.1
+    assert lums[-1] < 0.3
+    m.stop()
