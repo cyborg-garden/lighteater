@@ -47,14 +47,16 @@ FOLD_N = {"off": 0, "2": 2, "4": 4}
 TINTS = {
     "white": dict(ink=(236, 232, 222), ground=(6, 6, 8)),
     "gold": dict(ink=(242, 196, 112), ground=(10, 7, 4)),
-    "bone": dict(ink=(222, 214, 196), ground=(14, 12, 11)),
     "ochre": dict(ink=(226, 150, 82), ground=(12, 8, 6)),
 }
 TINT_NAMES = list(TINTS)
 
 
 def tint_index(name):
+    """A tint's value in a look."""
     return float(TINT_NAMES.index(name))
+
+
 PAPER_INK = (24, 20, 22)
 PAPER_GROUND = (236, 230, 214)
 
@@ -66,7 +68,7 @@ class SandMode:
 
     id = "sand"
     title = "Sand"
-    key = "n"                    # s is Save; n is free in every mode
+    key = "n"                    # s is Save; n is bound in no mode
     accent = ACCENT
     accepts_still = False
     blurb = "sand on a\nringing plate"
