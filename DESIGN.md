@@ -562,6 +562,7 @@ lowercase; an uppercase-only table would silently demand Shift).
 | `?` | `help.overlay` — live key map on a plate over the scrim; any key closes | — |
 | `q` | quit: first press toasts `q again to quit`, second within 2 s quits | toast |
 | `s` | `preset.save` (PANEL state only — edit action) | name toast |
+| `t` | `pilot.handback` (hand the controls to the agent; §10) | toast |
 
 Param nudging without the panel: `,`/`.` select prev/next control in spec
 order (OSD shows name + value + bar), `-`/`=` nudge by 1/40 of range
@@ -734,3 +735,48 @@ tests pin: every v1 fixture applies to identical engine state before and after.
 - FS/Riemersma at full res: amber inline warning, never silent drops.
 - Deviations needing explicit sign-off: Flocking-as-layer (vs issue #7's mode
   list), Esc repurposing, `gui.py` deletion.
+
+---
+
+## 10. Remote control, the pilot lease and the flash floor
+
+The instrument has a second input surface beside the keys and the mouse: a
+control core (`dtouch/control.py`) that an agent, a script or another view
+drives. It serves principle 7 (every action is a named command; keyboard,
+and now a remote surface, are bindings) and it adds no control to the panel.
+
+- **One surface, generated.** Every control declared in a panel spec has a
+  public id, `<mode|signal|global>.<look key>`, and is described, read and
+  written by value. State with no panel row (physarum's ink paper and mirror
+  fold, the autopilot, the overlay state, blackout) is an agent-only
+  parameter: an id, a type and a tip, and no row. That is how the surface for
+  agents stays rich while the panel stays small.
+- **The loop owns the instrument.** A request is queued and handled once per
+  frame on the loop thread. Nothing reaches the UI state, the registry or a
+  renderer from another thread.
+- **The pilot lease.** Exactly one of three flies: a person, the autopilot,
+  or an agent (`Host.pilot`). A person's scene input (a scene key, a panel
+  click, a menu pick: the same set that releases AUTO) takes the controls
+  and pauses the agent, whose changes are then refused with the reason. The
+  person hands back with `t` or the hand-back command. The agent never takes
+  the controls itself. Casts and toggles do not take them, the same rule
+  AUTO follows.
+- **One flash budget, in order.** A remote look, mode, cycle, toggle or
+  gated command takes the same one-change-per-half-second budget a key
+  does. A change that finds it busy waits its turn and the reply says when
+  it lands. Remote slider moves are slew-limited: the whole range takes two
+  seconds.
+- **The flash floor.** The frame that leaves is measured
+  (`dtouch/flashguard.py`): at most three general flashes a second
+  (WCAG 2.3.1), whoever asked for the change. It sits after blackout and
+  before the recorder and the window. It has no switch. A frame that does
+  not flash passes as the same bytes.
+- **Seeing.** `snapshot` returns the post-FX, pre-overlay frame: the
+  recorder's picture, never the panel or the HUD (principle 2).
+- **Consent.** The camera opens only for a launch with a terminal or
+  `LIGHTEATER_ALLOW_CAMERA=1`; `=0` is a hard no. The microphone follows the
+  same rule for a launch flag and for anything an agent asks.
+- **Local only.** The server binds 127.0.0.1 on a random port and needs the
+  token from a session file only the user can read.
+
+`docs/AGENT.md` is the guide for an agent using it.
