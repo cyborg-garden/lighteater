@@ -154,6 +154,8 @@ if h.R.on:                       # R / L: right / left of the mirrored picture
 
 With Hands off, with mediapipe or the model missing, or with no hands in
 view, both hands are simply absent (`on` False, `span` 0, position (-1, -1)).
+A hand that tracking loses, or that is there when Hands is switched off,
+eases out first: `span` runs down to 0 over half a second, in place.
 Write the mode so that state is exactly its look without hands, and it needs
 no other branch.
 
@@ -164,7 +166,8 @@ no other branch.
 frame before the draw.
 
 **Follow them with a matte.** Nothing to write: `hands` is a matte kind in
-every matte cycle. It is refused with a toast while Hands is off.
+every matte cycle. It is refused with a toast while Hands is off, and a
+cycle left on it when Hands goes off steps back to the matte before it.
 
 **Offer a pinch knob.** Mark at most one `Slider` per hand in the mode's
 `panel_spec()`: `Slider("Tempo", "ph_gain", 0.4, 2.5, hand="R")`. With

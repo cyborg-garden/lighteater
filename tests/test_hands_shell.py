@@ -18,6 +18,7 @@ from dtouch import hands_shell as S
 from dtouch import hands_track as T
 from dtouch.commands import CommandRegistry
 from dtouch.hud import OverlayState
+from dtouch.matte import make_matte, select_matte
 from dtouch.modes import REGISTRY
 from dtouch.panelspec import Toggle, visible, walk_spec
 from dtouch.shell import Host
@@ -127,6 +128,15 @@ def _host(tmp_path, frames, mode=None, tracker=None, hands_on=True,
 
 def _toasts(host):
     return [t.text for t in host.hud.toasts._hints]
+
+
+def _hints(host):
+    """Record every hint the host posts from here on: [(text, args, kw)]."""
+    said = []
+    hint = host.hud.toasts.hint
+    host.hud.toasts.hint = lambda text, *a, **k: (said.append((text, a, k)),
+                                                  hint(text, *a, **k))[1]
+    return said
 
 
 # ----- off by default ---------------------------------------------------------------
@@ -475,14 +485,17 @@ def test_a_tracker_that_dies_mid_show_switches_hands_off_and_says_so(tmp_path):
             tr.error = "hand tracking stopped: graph died"
 
     mode = Probe()
-    host = _host(tmp_path, 20, mode=mode, tracker=tr, on_read=on_read)
+    host = _host(tmp_path, 40, mode=mode, tracker=tr, on_read=on_read)
+    said = _hints(host)
     count, _ = host.run()
-    assert count == 20
+    assert count == 40
     assert mode.seen[5][0].L.on
-    assert all(h is H.NO_HANDS for h, _u in mode.seen[9:])
     assert host.ui.hands is False and tr.stopped
-    assert "hand tracking stopped: graph died" in _toasts(host)
+    assert [t for t, _a, _k in said].count(
+        "hand tracking stopped: graph died") == 1
     assert host._err_seen == {}
+    # from the performer's side the hand was lost: it eases out, in place
+    _assert_glides_out(mode.seen, 9)
 
 
 def test_a_rig_that_breaks_never_takes_the_picture_down(tmp_path):
@@ -517,6 +530,151 @@ def test_a_mark_that_cannot_be_drawn_switches_hands_off_not_the_window(
     assert any(t.startswith("hands stopped") for t in _toasts(host))
 
 
+def _assert_glides_out(seen, k):
+    """`seen[k]` is the first step after the tracker went (switched off or
+    died). From there the left hand's span eases to zero over LOST_S in
+    frame-sized steps, the hand stays put, the hands read as not enabled,
+    and once it is gone the mode is handed NO_HANDS."""
+    full = seen[k - 1][1][0][0, 2]
+    x0, y0 = seen[k - 1][0].L.x, seen[k - 1][0].L.y
+    assert full > 0.1
+    n = int(round(H.LOST_S * FPS))
+    spans = [u[0][0, 2] for _h, u in seen[k - 1:k + n + 2]]
+    drops = [a - b for a, b in zip(spans, spans[1:])]
+    assert all(d >= -1e-6 for d in drops)
+    assert max(drops) <= full / n * 1.1, "span fell in a jump: %r" % (spans,)
+    # spans[1] is the step the tracker went on: still full, then a line down
+    for j in range(1, n + 2):
+        assert spans[j] == pytest.approx(full * (1.0 - (j - 1) / n),
+                                         abs=0.02 * full), j
+    assert spans[-1] == 0.0
+    fading = [h for h, _u in seen[k:k + n - 2]]
+    assert all(h.L.on and not h.L.tracked and not h.enabled for h in fading)
+    assert max(abs(h.L.x - x0) + abs(h.L.y - y0) for h in fading) < 1e-3
+    assert all(h is H.NO_HANDS for h, _u in seen[k + n + 1:])
+    assert len(seen) > k + n + 2
+
+
+def test_hands_switched_back_on_mid_fade_do_not_blink(tmp_path):
+    """Off at frame 12 and on again at frame 18, while the hand is still
+    easing out. The span turns round and grows; it never drops to zero."""
+    tr = StreamTracker(_stream(lambda t: [hand_points(0.3, 0.5)]))
+    mode = Probe()
+
+    def on_read(i, host):
+        if i == 12:
+            host.ui.hands = False
+        if i == 18:
+            host.ui.hands = True
+
+    host = _host(tmp_path, 40, mode=mode, tracker=tr, on_read=on_read)
+    host.run()
+    spans = [u[0][0, 2] for _h, u in mode.seen]
+    full = spans[10]
+    assert min(spans[10:]) > 0.5 * full
+    assert spans[16] < 0.9 * full                # it had begun to fade
+    assert spans[-1] == pytest.approx(full, rel=0.02)
+    assert mode.seen[-1][0].enabled and mode.seen[-1][0].L.tracked
+
+
+class MatteProbe(GlFreeParticles):
+    """GL-free Particles that keeps its matte the way ParticlesMode.step
+    does, and writes down what the matte holds each frame."""
+
+    def start(self, host):
+        self.host = host
+        self.matte_kind, self.mat = "auto", make_matte("auto")
+        self.peaks, self.kinds = [], []
+
+    def step(self, frame_bgr, audio_levels, dt):
+        ui = self.host.ui
+        if ui.matte_name != self.matte_kind:
+            mat, self.matte_kind = select_matte(
+                ui, "matte_idx", ui.mattes, self.matte_kind,
+                self.host.hud.toasts)
+            if mat is not None:
+                self.mat = mat
+        self.kinds.append(self.matte_kind)
+        self.peaks.append(float(self.mat.compute(frame_bgr).max()))
+        return GlFreeParticles.step(self, frame_bgr, audio_levels, dt)
+
+
+def _flashes(host):
+    said = []
+    flash = host.hud.toasts.flash
+    host.hud.toasts.flash = lambda text, *a, **k: (said.append((text, a)),
+                                                   flash(text, *a, **k))[1]
+    return said
+
+
+def _matte_run(tmp_path, off_how, frames=75):
+    """Particles goes onto the hands matte at frame 10 (from luma); Hands
+    goes away at frame 40, switched off or with a dead tracker."""
+    tr = StreamTracker(_stream(lambda t: [hand_points(0.3, 0.5, size=0.4)]))
+    mode = MatteProbe()
+
+    def on_read(i, host):
+        ui = host.ui
+        if i == 5:
+            ui.matte_idx = ui.mattes.index("luma")
+        if i == 10:
+            ui.matte_idx = ui.mattes.index("hands")
+        if i == 40:
+            if off_how == "switch":
+                ui.hands = False
+            else:
+                tr.error = "hand tracking stopped: graph died"
+
+    host = _host(tmp_path, frames, mode=mode, tracker=tr, on_read=on_read)
+    said = _flashes(host)
+    host.run()
+    return host, mode, said
+
+
+@pytest.mark.parametrize("off_how", ["switch", "dead tracker"])
+def test_when_hands_go_a_mode_on_the_hands_matte_goes_back_and_is_told(
+        tmp_path, off_how):
+    """The matte follows the hands while they are there, fades with them
+    over LOST_S, and then the cycle steps back to the matte it was on
+    before, with the amber toast a refused matte gets. The mode is never
+    left on an empty matte."""
+    from dtouch.matte import HANDS_OFF_HINT
+    host, mode, said = _matte_run(tmp_path, off_how)
+    assert mode.kinds[20] == "hands" and mode.peaks[20] > 0.9
+    n = int(round(H.LOST_S * FPS))
+    fade = mode.peaks[39:39 + n]
+    assert all(a >= b - 1e-6 for a, b in zip(fade, fade[1:]))
+    assert 0.2 < fade[n // 2] < 0.8
+    # back on luma (the matte before hands), and it stays there
+    assert host.ui.matte_name == "luma"
+    assert set(mode.kinds[39 + n + 2:]) == {"luma"}
+    assert all(k == "hands" for k in mode.kinds[10:39 + n - 2])
+    assert [s for s in said if s[0] == HANDS_OFF_HINT] == [
+        (HANDS_OFF_HINT, (S.AMBER,))]
+
+
+def test_a_look_that_names_the_hands_matte_with_hands_off_steps_back(
+        tmp_path):
+    """Hands is never saved and the matte choice is, so a look can ask for
+    the hands matte in a session where Hands is off. The cycle steps back
+    with the toast instead of holding an empty matte."""
+    from dtouch.matte import HANDS_OFF_HINT
+    mode = MatteProbe()
+
+    def on_read(i, host):
+        if i == 5:
+            host.ui.matte_idx = host.ui.mattes.index("edges")
+        if i == 10:
+            host.ui.matte_idx = host.ui.mattes.index("hands")
+
+    host = _host(tmp_path, 20, mode=mode, hands_on=False, on_read=on_read)
+    said = _flashes(host)
+    host.run()
+    assert host.ui.matte_name == "edges"
+    assert "hands" not in mode.kinds
+    assert [s[0] for s in said].count(HANDS_OFF_HINT) == 1
+
+
 def test_a_ui_state_gets_its_two_attrs_with_the_rows():
     """compose_spec runs before the first frame; the panel must be able to
     read both switches as soon as it has the rows."""
@@ -534,12 +692,16 @@ def test_a_ui_state_gets_its_two_attrs_with_the_rows():
 def test_switching_hands_off_stops_the_tracker_and_clears_the_hands(tmp_path):
     tr = StreamTracker(_stream(lambda t: [hand_points(0.3, 0.5)]))
     mode = Probe()
-    host = _host(tmp_path, 20, mode=mode, tracker=tr,
-                 on_read=lambda i, h: i == 12 and setattr(h.ui, "hands", False))
+    stopped_at = []
+    host = _host(tmp_path, 40, mode=mode, tracker=tr,
+                 on_read=lambda i, h: (i == 12 and setattr(h.ui, "hands", False),
+                                       i == 13 and stopped_at.append(tr.stopped)))
     host.run()
     assert mode.seen[10][0].L.on
-    assert all(h is H.NO_HANDS for h, _u in mode.seen[11:])
+    assert stopped_at == [True]                  # the tracker ends at once
     assert tr.stopped and host.hand_rig.tracker is None
+    # the hand does not: it eases out where it was, then there are no hands
+    _assert_glides_out(mode.seen, 11)
     assert H.latest() is H.NO_HANDS
 
 
@@ -743,14 +905,6 @@ def test_a_grab_releases_the_autopilot(tmp_path):
     host, seen = _knob_run(tmp_path, knobs_on=True, auto=True)
     assert seen["auto"] is False
     assert host.auto.last_reason == "you took over"
-
-
-def _hints(host):
-    said = []
-    hint = host.hud.toasts.hint
-    host.hud.toasts.hint = lambda text, *a, **k: (said.append((text, a, k)),
-                                                  hint(text, *a, **k))[1]
-    return said
 
 
 def _slow_run(tmp_path, every, knobs_on=True, frames=150):

@@ -297,8 +297,9 @@ class Hand:
 class Hands:
     """Both hands at one frame time: `.L`, `.R`, or index 0 / 1 / "L" / "R".
 
-    `enabled` says the Hands switch is on and a tracker is running; with it
-    off both hands are simply absent."""
+    `enabled` says the Hands switch is on and a tracker is running. With it
+    off both hands are absent, after easing out for LOST_S if they were
+    there when it went off."""
     __slots__ = ("L", "R", "t", "enabled", "aspect")
 
     def __init__(self, left=None, right=None, t=0.0, enabled=False,
@@ -600,6 +601,12 @@ class Smoother:
         for i, s in enumerate(self._slots):
             if i not in used:
                 s.lose(t)
+
+    def release(self, now):
+        """The tracker is gone (switched off, or it died): every hand is
+        lost as of `now`. `sample` then eases them out like any lost hand."""
+        for s in self._slots:
+            s.lose(now)
 
     def _match(self, dets, t):
         """{detection index: (slot index, fresh)}. Nearest hand first keeps

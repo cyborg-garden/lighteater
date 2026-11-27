@@ -18,6 +18,18 @@ Two panel switches, both off at boot and never saved in a look:
 - **Pinch knobs** (shown only while Hands is on) lets a held pinch grab the
   mode's hand sliders (dtouch.hands_knobs).
 
+When Hands goes off, by the switch or because the tracker died, the tracker
+stops at once and the hands a mode reads ease out over `LOST_S` where they
+were (with `enabled` False, so the marks go with the switch), and then they
+are `NO_HANDS`. A slider a pinch was holding is let go at once.
+
+While Hands is off, no matte cycle on the panel may sit on `hands`: the
+matte would be empty. The rig steps such a cycle back to the option it was
+on before, with the amber toast a refused matte gets. That covers a mode
+left on the hands matte when Hands goes off (after the fade, so the matte
+fades with the hands) and a look that names the hands matte in a session
+where Hands is off.
+
 DESIGN.md §6.4 applies throughout. A missing extra or model is one amber
 toast naming the fix, and the Hands switch flips itself back off, so the
 panel never says hands are on when they are not. A tracker that dies
@@ -39,13 +51,15 @@ import cv2
 from . import hands as _hands
 from . import hands_track
 from .commands import Command
-from .hands import NO_HANDS, SIDES, Smoother
+from .hands import LOST_S, NO_HANDS, SIDES, Smoother
 from .hands_knobs import GRAB_HOLD_S, PINCH_ON, PinchKnobs
 from .hud import AMBER, INK, OverlayState, put_outlined, u as _u
-from .panelspec import Toggle, display_fmt
+from .matte import HANDS_OFF_HINT
+from .panelspec import Cycle, Toggle, display_fmt, walk_spec
 
 HANDS_ATTR = "hands"            # UI attr: the Hands switch
 KNOBS_ATTR = "hand_knobs"       # UI attr: the Pinch knobs switch
+HANDS_MATTE = "hands"           # the matte kind that needs Hands on
 TOGGLE = "hands.toggle"         # named commands (unbound: no free key)
 KNOBS_TOGGLE = "hands.knobs"
 TOAST_S = 4.0
@@ -93,6 +107,10 @@ class HandsRig:
         self._shown = {}                    # side -> last value put on the OSD
         self._slow_since = None             # when results were first too far apart
         self._slow_said = False             # the slow hint, once per tracker
+        self._fade_until = None             # hands ease out until this time
+        self._matte_spec = None             # the panel spec _matte_rows is from
+        self._matte_rows = []               # its cycles that offer the hands matte
+        self._matte_before = {}             # attr -> index it held before hands
         self._publish(NO_HANDS)
 
     # ----- panel and commands ---------------------------------------------
@@ -155,20 +173,28 @@ class HandsRig:
             if why is not None:
                 self._refuse(why)
             else:
-                self.smoother.reset()
+                if self._fade_until is None:
+                    self.smoother.reset()
+                # else: hands still easing out stay, for the tracker to
+                # pick up where they are
+                self._fade_until = None
                 self._slow_since, self._slow_said = None, False
                 self.tracker = self.make_tracker()
                 self.tracker.start()
         elif not want and self.tracker is not None:
             self._drop_tracker()
+            self._begin_fade()
         tr = self.tracker
         if tr is not None and tr.error is not None:
             self._drop_tracker()
+            self._begin_fade()
             self._refuse(tr.error)
             tr = None
         if tr is None:
             self._let_go(ui)
-            self._publish(NO_HANDS)
+            self._publish(self._fading())
+            if self._fade_until is None:
+                self._keep_mattes_off_hands(ui)
             return
         now = self.clock()
         tr.offer(frame_bgr, now)
@@ -177,11 +203,72 @@ class HandsRig:
             self.smoother.observe(dets, t, aspect=w / float(h))
         hands = self.smoother.sample(now)
         self._publish(hands)
+        self._note_mattes(ui)
         if getattr(ui, KNOBS_ATTR):
             self._say_if_slow(now)
             self._run_knobs(ui, hands)
         else:
             self._let_go(ui)
+
+    # ----- going off -----------------------------------------------------------
+    def _begin_fade(self):
+        """The tracker has just gone. Its hands are lost as of now and ease
+        out over LOST_S."""
+        now = self.clock()
+        self.smoother.release(now)
+        self._fade_until = now + LOST_S
+
+    def _fading(self):
+        """The hands to publish with no tracker: the last ones easing out
+        (not `enabled`: the switch is off), then NO_HANDS."""
+        if self._fade_until is None:
+            return NO_HANDS
+        now = self.clock()
+        if now < self._fade_until:
+            hands = self.smoother.sample(now)
+            if hands.count:
+                hands.enabled = False
+                return hands
+        self._fade_until = None
+        return NO_HANDS
+
+    # ----- the hands matte needs Hands -----------------------------------------
+    def _matte_cycles(self, ui):
+        spec = getattr(ui, "spec", None)
+        if spec is not self._matte_spec:
+            self._matte_spec = spec
+            self._matte_rows = [w for _s, w in walk_spec(spec or [])
+                                if isinstance(w, Cycle)
+                                and HANDS_MATTE in w.options]
+        return self._matte_rows
+
+    def _note_mattes(self, ui):
+        """Remember what each matte cycle holds while it is not on hands:
+        where to step back to."""
+        for w in self._matte_cycles(ui):
+            i = int(getattr(ui, w.attr, 0)) % len(w.options)
+            if w.options[i] != HANDS_MATTE:
+                self._matte_before[w.attr] = i
+
+    def _keep_mattes_off_hands(self, ui):
+        """Hands is off and nothing is easing out: a matte cycle sitting on
+        `hands` steps back to what it held before, with the toast."""
+        stepped = False
+        for w in self._matte_cycles(ui):
+            i = int(getattr(ui, w.attr, 0)) % len(w.options)
+            if w.options[i] != HANDS_MATTE:
+                self._matte_before[w.attr] = i
+                continue
+            back = self._matte_before.get(w.attr)
+            if back is None or back >= len(w.options) \
+                    or w.options[back] == HANDS_MATTE:
+                back = next(k for k, o in enumerate(w.options)
+                            if o != HANDS_MATTE)
+            setattr(ui, w.attr, back)
+            stepped = True
+        if stepped:
+            self.host.hud.toasts.flash(HANDS_OFF_HINT, AMBER)
+            print("matte unavailable:", HANDS_OFF_HINT)
 
     def _say_if_slow(self, now):
         """One amber hint per tracker when its results stay too far apart
@@ -209,8 +296,11 @@ class HandsRig:
         print("hands unavailable:", why)
 
     def _fail(self, why):
+        """The rig itself broke. No easing out here: what broke may be the
+        smoother. The next tick steps any matte cycle off `hands`."""
         try:
             self._drop_tracker()
+            self._fade_until = None
             self._publish(NO_HANDS)
             self._refuse(why)
         except Exception:                       # noqa: BLE001 - last resort
@@ -227,6 +317,7 @@ class HandsRig:
         in flight, so the worker is not left running into interpreter
         exit."""
         self._drop_tracker(wait=STOP_WAIT_S)
+        self._fade_until = None
         self._publish(NO_HANDS)
 
     # ----- pinch knobs ----------------------------------------------------------
