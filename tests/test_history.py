@@ -674,10 +674,14 @@ def test_a_fractional_age_is_the_exact_mix_of_two_slices(ctx):
 
 @pytest.mark.parametrize("tier", ["full", "low"])
 def test_the_atlas_is_the_size_and_memory_the_table_says(ctx, tier):
-    """Acceptance 4: one RGBA8 texture, tiles x tile size, no mip chain."""
+    """Acceptance 4: one RGBA8 texture, tiles x tile size, LINEAR filtered,
+    clamped, no mip chain."""
+    import moderngl
     from dtouch.history_gl import HistoryGL
     hist = HistoryGL(ctx, tier)
     lay = layout(tier)
+    assert hist.tex.filter == (moderngl.LINEAR, moderngl.LINEAR)
+    assert hist.tex.repeat_x is False and hist.tex.repeat_y is False
     assert hist.tex.size == hist.size == (lay["atlas_w"], lay["atlas_h"])
     assert hist.tex.components == 4 and hist.tex.dtype == "f1"
     assert hist.nbytes == lay["bytes"]
@@ -782,20 +786,68 @@ def test_a_source_the_size_of_a_tile_is_stored_byte_for_byte(ctx):
     hist.release()
 
 
-def test_a_larger_source_is_averaged_down_not_point_sampled(ctx):
+def _lines(size, period, offset, axis, on=(0,)):
+    """Opaque black (h, w, 4) with white lines one texel thick across `axis`
+    (0: columns, 1: rows) at offset + each of `on`, every `period` texels."""
+    px = np.zeros((size[1], size[0], 4), np.uint8)
+    px[..., 3] = 255
+    for o in on:
+        if axis == 0:
+            px[:, (offset + o) % period::period, :3] = 255
+        else:
+            px[(offset + o) % period::period, :, :3] = 255
+    return px
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_a_larger_source_is_averaged_down_not_point_sampled(ctx, axis):
     """A source four times the tile: each stored texel covers 4 x 4 source
-    texels. Columns repeat black, white, white, black, so the true average
-    is mid grey, while one bilinear tap at the texel's centre reads white."""
+    texels. Lines repeat black, white, white, black across each axis in
+    turn, so the true average is mid grey, while one bilinear tap at the
+    texel's centre reads white."""
     from dtouch.history_gl import HistoryGL
     hist = HistoryGL(ctx, "low")
     w, h = hist.tile
-    px = np.zeros((h * 4, w * 4, 4), np.uint8)
-    px[..., 3] = 255
-    px[:, 1::4, :3] = 255
-    px[:, 2::4, :3] = 255
-    hist.push(_tex(ctx, px))
+    hist.push(_tex(ctx, _lines((w * 4, h * 4), 4, 1, axis, on=(0, 1))))
     got = _tile(hist, 0)[..., :3].astype(int)
     assert np.abs(got - 127.5).max() <= 1.0, (got.min(), got.max())
+    hist.release()
+
+
+@pytest.mark.parametrize("size", [(320, 720), (1280, 180)])
+def test_a_source_larger_on_one_axis_is_averaged_on_that_axis_alone(ctx, size):
+    """Noise four times the tile on one axis and the tile's size on the
+    other: each stored texel is the mean of the four source texels along the
+    long axis, and nothing is mixed along the other."""
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    w, h = hist.tile
+    px = np.random.default_rng(5).integers(0, 256, (size[1], size[0], 4), dtype=np.uint8)
+    hist.push(_tex(ctx, px))
+    want = px.reshape(h, size[1] // h, w, size[0] // w, 4).mean(axis=(1, 3))
+    got = _tile(hist, 0).astype(float)
+    assert np.abs(got - want).max() <= 1.0, np.abs(got - want).max()
+    hist.release()
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+@pytest.mark.parametrize("ratio", [2, 4])
+def test_a_source_two_or_four_times_the_tile_is_a_true_average(ctx, ratio, axis):
+    """One white line every `ratio` source texels, so every stored texel
+    covers exactly one and the true mean is 255 / ratio wherever the line
+    falls inside it. A tap pattern that skips source texels stores 0 for
+    some offsets and too much for others."""
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    w, h = hist.tile
+    size = (w * ratio, h) if axis == 0 else (w, h * ratio)
+    for offset in range(ratio):
+        hist.reset()
+        src = _tex(ctx, _lines(size, ratio, offset, axis))
+        hist.push(src)
+        src.release()
+        got = _tile(hist, 0)[..., :3].astype(float)
+        assert np.abs(got - 255.0 / ratio).max() <= 1.0, (offset, got.min(), got.max())
     hist.release()
 
 
@@ -940,6 +992,17 @@ def test_release_is_idempotent(ctx):
     hist.release()
     hist.release()
     assert hist.tex is None and hist.fbo is None
+
+
+def test_release_frees_all_four_gl_objects(ctx):
+    import moderngl
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    held = {n: getattr(hist, n) for n in ("vao", "prog", "fbo", "tex")}
+    hist.release()
+    for name, obj in held.items():
+        assert getattr(hist, name) is None, name
+        assert isinstance(obj.mglo, moderngl.InvalidObject), f"{name} was not released"
 
 
 def test_release_after_the_context_is_gone_does_not_raise():
