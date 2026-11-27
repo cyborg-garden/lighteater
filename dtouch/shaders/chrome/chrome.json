@@ -1,0 +1,162 @@
+{
+ "chrome": {
+  "sim": [
+   480,
+   270
+  ],
+  "folds": [
+   0,
+   2,
+   4
+  ],
+  "foldLabels": [
+   "off",
+   "2",
+   "4"
+  ],
+  "constants": {
+   "rise_per_s": 2.0,
+   "body_floor": 0.3,
+   "body_pillow": 0.4,
+   "body_luma": 0.3,
+   "pillow_sigma": 7.0,
+   "keep_tight": 0.02,
+   "keep_runny": 0.55,
+   "slide_tight": 0.0,
+   "slide_runny": 9.0,
+   "drag_tight": 0.35,
+   "drag_runny": 1.0,
+   "blur_tight": 3.5,
+   "blur_runny": 6.0,
+   "src_tau": 0.05,
+   "crease_tight": 0.9,
+   "crease_runny": 1.8,
+   "wave_c2": 0.42,
+   "wave_keep": 0.45,
+   "wave_push": 0.9,
+   "wave_spring": 0.03,
+   "wave_deadband": 6.0,
+   "substep_s": 0.011111111111111112,
+   "substeps_max": 6,
+   "relief": 12.0,
+   "drift_hz": 0.035,
+   "film_hz": 0.02,
+   "bass_melt": 0.35,
+   "treble_film": 0.25,
+   "seam_tau": 0.6,
+   "fold_fade_s": 0.45,
+   "expo_target": 0.36,
+   "expo_tau": 1.6,
+   "expo_lo": 0.7,
+   "expo_hi": 1.5,
+   "void_lo": 0.05,
+   "void_hi": 0.55,
+   "void_soft": 0.2
+  },
+  "metals": {
+   "ember": {
+    "tint": [
+     0.92,
+     0.94,
+     1.0
+    ],
+    "film_a": [
+     1.0,
+     0.45,
+     0.1
+    ],
+    "film_b": [
+     0.1,
+     0.38,
+     1.0
+    ],
+    "rainbow": 0.0
+   },
+   "silver": {
+    "tint": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "film_a": [
+     0.75,
+     0.9,
+     1.0
+    ],
+    "film_b": [
+     0.85,
+     0.75,
+     1.0
+    ],
+    "rainbow": 0.0
+   },
+   "slick": {
+    "tint": [
+     0.8,
+     0.78,
+     0.95
+    ],
+    "film_a": [
+     1.0,
+     0.25,
+     0.7
+    ],
+    "film_b": [
+     0.15,
+     0.7,
+     1.0
+    ],
+    "rainbow": 1.0
+   },
+   "gold": {
+    "tint": [
+     1.0,
+     0.76,
+     0.4
+    ],
+    "film_a": [
+     0.1,
+     0.75,
+     0.7
+    ],
+    "film_b": [
+     0.8,
+     0.2,
+     0.55
+    ],
+    "rainbow": 0.0
+   }
+  },
+  "looks": {
+   "moth": {
+    "melt": 0.4,
+    "sheen": 0.35,
+    "fold": "2",
+    "void": 0.25,
+    "metal": "ember"
+   },
+   "mercury": {
+    "melt": 0.2,
+    "sheen": 0.1,
+    "fold": "off",
+    "void": 0.2,
+    "metal": "silver"
+   },
+   "slick": {
+    "melt": 0.65,
+    "sheen": 0.8,
+    "fold": "4",
+    "void": 0.3,
+    "metal": "slick"
+   },
+   "gilt": {
+    "melt": 0.5,
+    "sheen": 0.3,
+    "fold": "off",
+    "void": 0.35,
+    "metal": "gold"
+   }
+  },
+  "safeLook": "moth"
+ }
+}
