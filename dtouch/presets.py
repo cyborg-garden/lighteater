@@ -20,7 +20,9 @@ File schema (v2):
   DESIGN.md §2.1); this module stores what it is given and never filters.
 - Bank slots are explicit assignments (not list position) — slot stability
   across saves/deletes. delete/rename keep bank + setlist consistent.
-- The file stays in the launch dir (./presets.json), one file for all modes.
+- One file for all modes. Every function takes its path; a launch resolves
+  it to the user data folder (dtouch.paths), and a bare call reads
+  ./presets.json.
 
 Migration: load detects a v1 file (top-level looks, no "version"), migrates in
 memory (every v1 look → modes.particles.looks, filtered through the v1 KEYS

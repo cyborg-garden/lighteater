@@ -91,7 +91,7 @@ AUTO_RELEASE_KEYS = frozenset(
     [ord(c) for c in "0123456789[],.-=_+xpdoj"]
 )
 
-REC_DIR = "out"        # recordings land beside the launch dir; created on first take
+REC_DIR = "out"        # where takes land when no rec_dir is given; created on first take
 RESUME_HINT = "enter resumes"    # boot-menu hint prefix; retired when Enter lands
 ERR_TOAST_S = 5.0      # a repeating per-frame error re-toasts at most this often
 ERR_TOAST_MAX = 3      # ...and at most this many DISTINCT errors per window

@@ -911,3 +911,10 @@ def test_cue_stop(rig):
     rig.at(5, lambda: c.cue(action="stop"), "r")
     rig.run()
     assert rig.out["r"]["ok"] and rig.host.ui.toy_shape_idx == 0
+
+
+def test_describe_after_the_loop_has_ended_says_not_running(rig):
+    rig.run()
+    d = rig.core.describe()
+    assert d["running"] is False and d["active"]["mode"] is None
+    assert "value" not in d["modes"]["toy"]["params"]["toy.gain"]

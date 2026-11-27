@@ -104,6 +104,10 @@ From an agent's shell a camera launch is refused with a message. Use
 loop runs thirty times a second. Anything that must land on time goes in a
 cue list (below), not in a live call.
 
+**Black is always allowed.** `lighteater set global.blackout on` cuts the
+output to black at once. Prefer it to `do output.blackout`, which is a toggle
+and cannot tell you which way it went.
+
 **Do not change what is not yours.** Output size (`global.res`) is locked.
 Quitting, saving looks and the hand-back key are a person's. `describe` marks
 these `[not for agents]` or `[locked]`.

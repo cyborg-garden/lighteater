@@ -166,6 +166,7 @@ class ControlCore:
         self.cues = Scheduler()
         self.agent_seen = False             # an agent has acted this session
         self._tables = {}                   # mode id -> static param table
+        self._safe = {}                     # mode id -> its safe look
         self._live = None                   # (spec, mode, table, by id)
         self._small = None                  # last frame, subsampled (motion)
         self._motion = 0.0
@@ -438,6 +439,11 @@ class ControlCore:
             self._tables[cls.id] = params
         return self._tables[cls.id]
 
+    def _safe_look(self, cls):
+        if cls.id not in self._safe:
+            self._safe[cls.id] = cls().safe_look()
+        return self._safe[cls.id]
+
     def _table(self):
         """The live table: the active mode's composed spec (the very widgets
         the UI state is bound to) plus the agent-only parameters."""
@@ -541,7 +547,8 @@ class ControlCore:
     def _op_describe(self):
         from .modes import REGISTRY
         host = self.host
-        running = host.ui is not None and host.mode is not None
+        running = (host.ui is not None and host.mode is not None
+                   and not self.closed.is_set())
         active = host.mode.id if running else None
         ui = host.ui
         modes = {}
@@ -564,8 +571,7 @@ class ControlCore:
                 "title": cls.title,
                 "about": one_line(getattr(cls, "blurb", "")),
                 "active": is_active,
-                "safe_look": cls().safe_look() if not is_active
-                else host.mode.safe_look(),
+                "safe_look": self._safe_look(cls),
                 "looks": self._looks(cls),
                 "params": own,
                 "commands": self._command_rows(
