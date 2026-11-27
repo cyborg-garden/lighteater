@@ -49,6 +49,7 @@ KNOBS_ATTR = "hand_knobs"       # UI attr: the Pinch knobs switch
 TOGGLE = "hands.toggle"         # named commands (unbound: no free key)
 KNOBS_TOGGLE = "hands.knobs"
 TOAST_S = 4.0
+STOP_WAIT_S = 1.0               # teardown gives a detection in flight this long
 
 
 def _hands_on(state):
@@ -194,14 +195,17 @@ class HandsRig:
         except Exception:                       # noqa: BLE001 - last resort
             pass
 
-    def _drop_tracker(self):
+    def _drop_tracker(self, wait=0.0):
         tr, self.tracker = self.tracker, None
         if tr is not None:
-            tr.stop()
+            tr.stop(wait)
 
     def stop(self):
-        """Teardown: end the tracker thread and publish no hands."""
-        self._drop_tracker()
+        """Teardown: end the tracker thread and publish no hands. Unlike a
+        switch-off mid-show, this waits (up to STOP_WAIT_S) for a detection
+        in flight, so the worker is not left running into interpreter
+        exit."""
+        self._drop_tracker(wait=STOP_WAIT_S)
         self._publish(NO_HANDS)
 
     # ----- pinch knobs ----------------------------------------------------------

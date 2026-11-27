@@ -293,7 +293,13 @@ def test_arming_reports_its_progress():
 
 # ----- the dancer -------------------------------------------------------------------
 
-@pytest.mark.parametrize("seed", [1, 2, 3, 5, 8, 11])
+DANCES = [1, 2, 3, 5, 8, 10, 20, 21]
+# Clips where a loose stillness guard alone lets a grab through (measured
+# over seeds 1-24). Without the facing guard every clip grabs.
+NEED_STILLNESS = [10, 20, 21]
+
+
+@pytest.mark.parametrize("seed", DANCES)
 def test_a_dance_with_open_hands_grabs_nothing(seed):
     """Brief acceptance 4, on a synthetic clip (there is no recorded one and
     the tests may not open a camera): twenty seconds of two open hands that
@@ -317,17 +323,22 @@ def test_a_dance_with_open_hands_grabs_nothing(seed):
     assert (ui.left, ui.right) == (0.5, 5.0)
 
 
-def test_the_dance_would_grab_without_the_guards():
-    """The same clips with facing and stillness ignored: grabs happen. The
-    guards, not the fixture, are what keep the dancer's hands off the
-    knobs."""
-    grabs = 0
-    for seed in (1, 2, 3, 5, 8, 11):
-        ui = _ui()
-        events, _ = play(dance_stream(seed=seed),
-                         _bound(facing_min=0.0, arm_speed_max=math.inf), ui)
-        grabs += _kinds(events).count("grab")
-    assert grabs > 0
+@pytest.mark.parametrize("seed", DANCES)
+def test_the_dance_grabs_without_the_facing_guard(seed):
+    """The same clip with facing ignored: a grab happens, in every clip.
+    The guard, not the fixture, keeps a hand that points at the camera off
+    the knobs."""
+    events, _ = play(dance_stream(seed=seed), _bound(facing_min=0.0), _ui())
+    assert _kinds(events).count("grab") >= 1
+
+
+@pytest.mark.parametrize("seed", NEED_STILLNESS)
+def test_the_dance_grabs_without_the_stillness_guard(seed):
+    """These clips have a moment where a moving hand reads as a closed,
+    facing pinch for the whole hold. Only stillness rules it out."""
+    events, _ = play(dance_stream(seed=seed),
+                     _bound(arm_speed_max=math.inf), _ui())
+    assert _kinds(events).count("grab") >= 1
 
 
 # ----- the spec ----------------------------------------------------------------------

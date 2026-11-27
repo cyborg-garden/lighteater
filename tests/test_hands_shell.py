@@ -263,6 +263,68 @@ def test_a_tracker_that_never_answers_does_not_slow_the_frames(tmp_path):
     assert det.calls <= 1
 
 
+class SlowDetector:
+    def __init__(self, seconds):
+        self.seconds, self.calls, self.closed = seconds, 0, False
+
+    def detect(self, bgr, t):
+        self.calls += 1
+        time.sleep(self.seconds)
+        return []
+
+    def close(self):
+        self.closed = True
+
+
+def test_teardown_waits_for_a_detection_in_flight(tmp_path):
+    """The run ends while the detector is mid-call. By the time run()
+    returns the worker has finished and closed the detector."""
+    det = SlowDetector(0.3)
+    made = []
+
+    def make():
+        made.append(T.Tracker(lambda: det))
+        return made[0]
+
+    host = _host(tmp_path, 400)
+    host.hand_rig.make_tracker = make
+
+    def stop_once_busy(frame, real=host.hand_rig.tick):
+        real(frame)
+        if made and made[0].busy:
+            host.max_frames = 0                  # end the run mid-detection
+
+    host.hand_rig.tick = stop_once_busy
+    host.run()
+    assert det.calls == 1, "the run ended before a detection was in flight"
+    assert not made[0].alive and det.closed
+
+
+def test_switching_off_mid_show_does_not_wait_for_the_detector(tmp_path):
+    gate = threading.Event()
+    det = StuckDetector(gate)
+    host = _host(tmp_path, 40,
+                 on_read=lambda i, h: i == 30 and setattr(h.ui, "hands", False))
+    host.hand_rig.make_tracker = lambda: T.Tracker(lambda: det)
+    worst = [0.0]
+    real_tick = host.hand_rig.tick
+
+    def timed(frame):
+        a = time.perf_counter()
+        real_tick(frame)
+        worst[0] = max(worst[0], time.perf_counter() - a)
+
+    host.hand_rig.tick = timed
+    t0 = time.perf_counter()
+    try:
+        host.run()
+    finally:
+        gate.set()
+    assert det.calls == 1                        # it was mid-call at frame 30
+    assert worst[0] < 0.25 and time.perf_counter() - t0 < 2.0
+    assert host.hand_rig.tracker is None and host.ui.hands is False
+
+
 class _InstantTracker(StreamTracker):
     """Takes a frame on every offer and shrinks it like the real one."""
 
