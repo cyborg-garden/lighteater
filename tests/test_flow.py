@@ -26,15 +26,16 @@ from flow_scenes import (CAM, DT, DotScene, backdrop, texels_per_frame,
 
 
 def _gl_unit():
+    """The GLSL host, or a skip where no GL context can be made at all. With
+    a context to be had, a unit that fails to build is a failure, not a
+    skip: a shader that stops compiling must turn this suite red."""
     try:
-        import moderngl                                    # noqa: F401
-        from dtouch.flow_gl import FlowGL, FlowGLUnavailable
-    except ImportError as e:
-        pytest.skip(f"no moderngl: {e}")
-    try:
-        return FlowGL()
-    except FlowGLUnavailable as e:
+        import moderngl
+        moderngl.create_standalone_context().release()
+    except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
+    from dtouch.flow_gl import FlowGL
+    return FlowGL()
 
 
 @pytest.fixture(params=["numpy", "glsl"])

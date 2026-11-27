@@ -47,10 +47,13 @@ def _read(name):
 
 @pytest.fixture
 def gl():
+    """A unit on its own context. Skips only where no GL context can be made
+    at all; with one to be had, a unit that fails to build fails the test."""
     try:
-        unit = FlowGL()
-    except FlowGLUnavailable as e:
+        moderngl.create_standalone_context().release()
+    except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
+    unit = FlowGL()
     yield unit
     unit.release()
 
@@ -203,10 +206,11 @@ def test_a_frame_is_nine_draws(gl, monkeypatch):
 # ---------- 3. luma.frag: the host-has-a-texture entry ----------
 
 def test_luma_frag_matches_flow_luma_on_a_camera_texture(gl):
-    """A 720p picture uploaded as a texture and reduced by luma.frag lands
-    within 2 levels of flow_luma's plane, and the flow that follows reads a
-    sweeping dot the same way."""
+    """A tinted 720p picture uploaded as a texture: luma.frag's plane lands
+    within 2 levels of flow_luma's, mean.frag's 1x1 mean is that plane's
+    mean, and the flow that follows reads a sweeping dot the same way."""
     scene = DotScene(cam=(1280, 720), r=7.0)
+    tint = np.array([0.35, 1.0, 0.7], np.float32)          # B, G, R
     with gl.ctx:
         cam = gl.ctx.texture((1280, 720), 3, dtype="f1")
         cam.filter = (moderngl.LINEAR, moderngl.LINEAR)
@@ -214,7 +218,7 @@ def test_luma_frag_matches_flow_luma_on_a_camera_texture(gl):
     twin = FlowField()
     try:
         for i in range(12):
-            frame = scene.frame(40.0 + 2.0 * i, 58.0)
+            frame = (scene.frame(40.0 + 2.0 * i, 58.0) * tint).astype(np.uint8)
             with gl.ctx:
                 cam.write(np.ascontiguousarray(frame[..., ::-1]).tobytes())   # RGB
             gl.step_texture(cam, None, DT)
@@ -222,7 +226,10 @@ def test_luma_frag_matches_flow_luma_on_a_camera_texture(gl):
             with gl.ctx:
                 drawn = np.frombuffer(gl.f_src.read(components=1, dtype="f4"),
                                       np.float32).reshape(FLOW_H, FLOW_W)
+                mean = np.frombuffer(gl.mean[1 - gl._i][1].read(components=1, dtype="f4"),
+                                     np.float32)[0]
             assert np.abs(drawn - flow_luma(frame)).max() < 2.0 / 255.0
+            assert abs(float(mean) - float(drawn.mean(dtype=np.float64))) < 1e-5
         a, b = texels_per_frame(twin.flow), texels_per_frame(gl.fields()["flow"])
         foot = scene.footprint(40.0 + 2.0 * 11, 58.0)
         assert a[foot, 0].mean() > 1.5
