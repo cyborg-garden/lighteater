@@ -5,8 +5,9 @@
   "activityTau": 0.25,
   "bassGain": 0.5,
   "bassTau": 0.25,
-  "blurSigma": 3.0,
-  "cellGain": 2.0,
+  "blockSpread": 0.7,
+  "blurSigma": 2.5,
+  "cellGain": 4.0,
   "cellsH": 9,
   "cellsW": 16,
   "centreTau": 0.3,
@@ -14,23 +15,24 @@
   "delayW": 240,
   "depthMax": 2.0,
   "fall": 0.75,
+  "floorPercentile": 30.0,
   "grain": 0.012,
   "handRadius": 1.2,
   "liveBelow": 1.0,
   "prismMax": 0.5,
   "prismSlew": 0.006,
-  "ringBands": 5,
-  "ringReach": 0.9,
+  "ringBands": 6,
+  "ringReach": 0.45,
   "rise": 0.6,
-  "rowGain": 2.0,
+  "rowGain": 4.0,
   "rows": 18,
-  "smoothGain": 3.0
+  "smoothGain": 8.0
  },
  "looks": {
   "prism lag": {
    "depth": 1.0,
    "flip": false,
-   "prism": 0.45,
+   "prism": 0.6,
    "shape": "smooth"
   },
   "ripple": {

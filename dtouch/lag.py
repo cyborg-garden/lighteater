@@ -46,16 +46,27 @@ LAG = {
     # the horizontal bands rows take the most motion over
     "rows": 18,
     # field = clamp(gain * energy): energy 1 is 3 flow texels a frame, a
-    # hand moving at a normal pace reads 0.2 to 0.5
-    "smoothGain": 3.0,
-    "cellGain": 2.0,
-    "rowGain": 2.0,
+    # hand moving at a normal pace reads 0.2 to 0.5, so a slow one still
+    # lags most of the way
+    "smoothGain": 8.0,
+    "cellGain": 4.0,
+    "rowGain": 4.0,
+    # the whole frame moving (a handheld camera, a pan) is not performance:
+    # this percentile of the cell grid is taken off every motion sample, so
+    # only motion busier than most of the frame lags. A performer in a still
+    # room leaves it at 0 unless they fill more than 70% of the cells.
+    "floorPercentile": 30.0,
+    # tiles and rows: each cell or band lags by its own fixed share of the
+    # depth, 1 - blockSpread * hash(cell), so a moving body breaks into a
+    # mosaic (or strips) of different moments. Fixed per cell: nothing moves
+    # by itself, and no motion is still no delay.
+    "blockSpread": 0.7,
     # the smooth shape's blur, in flow texels (two separable passes)
-    "blurSigma": 3.0,
+    "blurSigma": 2.5,
     # rings: distance from the motion's centre (frame heights) that reaches
     # full depth, and how many bands it is cut into
-    "ringReach": 0.9,
-    "ringBands": 5,
+    "ringReach": 0.45,
+    "ringBands": 6,
     # how much motion counts as "someone is moving" for rings and flip:
     # activity is smoothstep(lo, hi, the busiest cell's energy)
     "activityLo": 0.03, "activityHi": 0.25,
@@ -130,10 +141,18 @@ def ema(current, target, dt, tau):
     return current + (target - current) * k
 
 
+def motion_floor(cells):
+    """The share of motion the whole frame has: the floorPercentile of the
+    cell grid. Taken off every motion sample before the shapes read it."""
+    c = np.asarray(cells, np.float32)
+    return float(np.percentile(c, LAG["floorPercentile"])) if c.size else 0.0
+
+
 def activity_and_centre(cells):
-    """From the cell grid of motion energy (cellsH x cellsW): how much
-    someone is moving (0..1, before smoothing) and the energy-weighted
-    centre of that motion in uv (None when nothing moves)."""
+    """From the cell grid of motion energy (cellsH x cellsW), with the
+    motion floor already taken off: how much someone is moving (0..1,
+    before smoothing) and the energy-weighted centre of that motion in uv
+    (None when nothing moves)."""
     c = np.asarray(cells, np.float32)
     peak = float(c.max()) if c.size else 0.0
     act = smoothstep(LAG["activityLo"], LAG["activityHi"], peak)

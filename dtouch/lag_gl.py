@@ -11,8 +11,9 @@ Per frame, `render(frame_bgr, params, dt)`:
   2. the flow unit steps on it, giving the motion energy and the stillness
      charge; fresh motion is the energy where nothing has held still since;
   3. fresh motion is reduced to the cell grid and the bands, and blurred wide;
-  4. the cell grid is read back (16 x 9 floats) for how much someone is
-     moving and where (rings and flip read both);
+  4. the cell grid is read back (16 x 9 floats) for the motion floor (what
+     the whole frame has: a moving camera) and, above it, how much someone
+     is moving and where (rings and flip read both);
   5. the delay map moves one frame on (delay.frag);
   6. the picture is drawn at the output size (out.frag) and read back.
 
@@ -27,7 +28,8 @@ import numpy as np
 
 from . import hands as _hands
 from .history_gl import HistoryGL, with_history
-from .lag import LAG, SHAPES, activity_and_centre, cover_crop, ema, prism_a, slew
+from .lag import (LAG, SHAPES, activity_and_centre, cover_crop, ema, motion_floor,
+                  prism_a, slew)
 
 SHADERS_ROOT = os.path.join(os.path.dirname(__file__), "shaders")
 LAG_DIR = os.path.join(SHADERS_ROOT, "lag")
@@ -214,7 +216,8 @@ class LagGL:
             cells = np.frombuffer(
                 self.cells[1].read(components=1, dtype="f2", alignment=1),
                 np.float16).astype(np.float32).reshape(LAG["cellsH"], LAG["cellsW"])
-            act, centre = activity_and_centre(cells)
+            floor = motion_floor(cells)
+            act, centre = activity_and_centre(np.maximum(cells - floor, 0.0))
             self.activity = ema(self.activity, act, dt, LAG["activityTau"])
             if centre is not None:
                 self.centre = (ema(self.centre[0], centre[0], dt, LAG["centreTau"]),
@@ -234,6 +237,8 @@ class LagGL:
             depth_slices = float(p["depth"]) / hist.slice_s
             prism = float(p["prism"])
             self._set(prog, "u_crop", crop)
+            self._set(prog, "u_floor", floor)
+            self._set(prog, "u_spread", LAG["blockSpread"])
             self._set(prog, "u_shape", float(SHAPES.index(p["shape"])))
             self._set(prog, "u_flip", 1.0 if p["flip"] else 0.0)
             self._set(prog, "u_activity", float(self.activity))

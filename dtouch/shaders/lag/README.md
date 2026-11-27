@@ -32,7 +32,9 @@ reads hands (`../hands/`) when the host has them.
 2. `fresh.frag` into a flow-sized R16F target.
 3. `reduce.frag` into the cell grid and into the bands (`u_blocks` = the
    target's size). `blur.frag` across, then down, into the trail.
-4. Read the cell grid back. `activity` is
+4. Read the cell grid back. The motion floor is its `floorPercentile`
+   (what the whole frame has, as when the camera moves); it is taken off
+   every motion sample. Above it, `activity` is
    `smoothstep(activityLo, activityHi, the busiest cell)`, smoothed over
    `activityTau`; the centre of motion is the cells' energy-weighted mean,
    smoothed over `centreTau`, and kept where it was when nothing moves.
@@ -42,7 +44,9 @@ reads hands (`../hands/`) when the host has them.
 ## The rules a host keeps
 
 - **No motion, no delay.** Every shape's field is 0 on a still scene: the
-  smooth, tiles and rows fields are gain times fresh motion; rings and Flip
+  smooth, tiles and rows fields are gain times fresh motion above the
+  floor (tiles and rows times each block's fixed share,
+  `1 - blockSpread * hash`); rings and Flip
   are multiplied by `activity`. D falls to 0 and the picture is the live
   camera plus the grain.
 - **Time never cuts.** `u_slew` is `(rise, fall) / (1 + 2a)` slices a frame
@@ -56,7 +60,7 @@ reads hands (`../hands/`) when the host has them.
 ## Uniforms
 
 `delay.frag`: `u_prev`, `u_trail`, `u_cells`, `u_rows` (samplers), `u_crop`
-(vec4), `u_shape` (0 smooth, 1 tiles, 2 rows, 3 rings), `u_flip` (0 or 1),
+(vec4), `u_floor` (the motion floor), `u_spread` (blockSpread), `u_shape` (0 smooth, 1 tiles, 2 rows, 3 rings), `u_flip` (0 or 1),
 `u_activity`, `u_centre` (camera uv), `u_aspect` (camera w / h), `u_gain`
 (smoothGain, cellGain, rowGain), `u_ring` (ringReach, ringBands), `u_depth`
 (slices), `u_slew` (rise, fall), `u_handRadius`, and the hands include's

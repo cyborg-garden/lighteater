@@ -66,7 +66,7 @@ class LagMode:
     # and the panic target: a normal picture that tears into colour ghosts
     # only where you move.
     BUILTIN = {
-        "prism lag": dict(depth=1.0, prism=0.45, shape="smooth", flip=False),
+        "prism lag": dict(depth=1.0, prism=0.6, shape="smooth", flip=False),
         "time tiles": dict(depth=1.4, prism=0.3, shape="tiles", flip=False),
         "slit rows": dict(depth=1.2, prism=0.7, shape="rows", flip=False),
         "ripple": dict(depth=1.6, prism=0.35, shape="rings", flip=False),

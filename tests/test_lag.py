@@ -25,7 +25,8 @@ import pytest
 
 from dtouch import hands as H
 from dtouch.lag import (LAG, PRISM_MAX, SHAPES, activity_and_centre,
-                        cover_crop, prism_a, slew, step_delay, step_prism)
+                        cover_crop, motion_floor, prism_a, slew, step_delay,
+                        step_prism)
 from dtouch.modes import REGISTRY, mode_by_id
 from dtouch.modes.lag import COMMAND_KEYS, LagMode
 from dtouch.panelspec import walk_spec
@@ -152,6 +153,15 @@ def test_no_motion_gives_no_activity_and_no_centre():
     act, (cx, cy) = activity_and_centre(cells)
     assert act == 1.0
     assert cx == pytest.approx(12.5 / 16) and cy == pytest.approx(2.5 / 9)
+
+
+def test_the_motion_floor_ignores_a_performer_and_catches_a_pan():
+    cells = np.zeros((9, 16), np.float32)
+    cells[2:7, 6:10] = 0.6                      # a body: 20 of 144 cells
+    assert motion_floor(cells) == 0.0
+    pan = np.full((9, 16), 0.4, np.float32)
+    pan[2:7, 6:10] = 0.6
+    assert motion_floor(pan) == pytest.approx(0.4)
 
 
 def test_cover_crop_keeps_the_middle():
@@ -319,6 +329,30 @@ def test_lag_follows_the_mover_not_the_whole_room():
         assert float(far.max()) == 0.0
     finally:
         m.stop()
+
+
+def test_a_camera_pan_lags_less_than_a_performer():
+    """The whole room sliding (a handheld camera) is not performance: the
+    motion floor takes it off, so it lags far less than one moving body."""
+    room = cv2.resize(_backdrop(), (W + 200, HH), interpolation=cv2.INTER_LINEAR)
+
+    def pan(i):
+        x = int(100 + 60 * np.sin(i / 8.0))
+        return _noisy(np.ascontiguousarray(room[:, x:x + W]), i)
+
+    def body(i):
+        x = W / 2 + 60 * np.sin(i / 8.0)
+        return _noisy(_disc(_backdrop(), x, HH * 0.5, HH / 5, (60, 230, 250)), i)
+
+    means = {}
+    for name, scene in (("pan", pan), ("body", body)):
+        m, _ = _rig(lg_depth=1.0)
+        try:
+            _run(m, scene, 60)
+            means[name] = float(m.gl.delay().mean())
+        finally:
+            m.stop()
+    assert means["pan"] < 0.5 * means["body"], means
 
 
 def test_an_open_palm_shows_the_past_and_a_pinch_closes_it():
