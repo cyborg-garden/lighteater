@@ -200,3 +200,40 @@ class Rig:
     def run(self):
         return self.host.run()
 
+
+
+class Live:
+    """A toy instrument running on its own thread with a control server:
+    what `lighteater run --headless` is, in-process. Use as a context
+    manager."""
+
+    def __init__(self, tmp_path, monkeypatch, **kw):
+        from dtouch.server import ControlServer
+        self.rig = Rig(tmp_path, monkeypatch, frames=None, **kw)
+        self.host, self.core = self.rig.host, self.rig.core
+        self.host.fps_cap = 200          # do not spin a core flat out
+        # the loop's wall clock, not the frame-stepped test clock: the
+        # server's callers live in real time
+        self.core._clock = __import__("time").monotonic
+        self.host.scene_clock = __import__("time").monotonic
+        self.host._now = __import__("time").monotonic
+        self.server = ControlServer(self.core, info={"mode": "toy",
+                                                     "window": False,
+                                                     "source": "synthetic"})
+        self.thread = threading.Thread(target=self.host.run, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        assert self.core.ready.wait(20)
+        self.server.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.host.request_stop()
+        self.thread.join(20)
+        self.server.close()
+
+    @property
+    def session(self):
+        return {"port": self.server.port, "token": self.server.token,
+                "pid": __import__("os").getpid()}

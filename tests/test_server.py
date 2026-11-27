@@ -1,0 +1,263 @@
+"""The loopback control server (dtouch.server) and the session registry.
+
+A toy instrument runs on its own thread; requests go over real HTTP to
+127.0.0.1 on an ephemeral port.
+"""
+import inspect
+import json
+import os
+import stat
+import urllib.error
+import urllib.request
+
+import pytest
+
+from dtouch import session as session_mod
+from dtouch.server import ControlServer
+
+from rig import Live
+
+
+def http(live, method, path, body=None, token="right", host=None, timeout=10):
+    url = "http://127.0.0.1:%d%s" % (live.server.port, path)
+    data = None if body is None else (
+        body if isinstance(body, bytes) else json.dumps(body).encode())
+    req = urllib.request.Request(url, data=data, method=method)
+    if token == "right":
+        req.add_header("Authorization", "Bearer " + live.server.token)
+    elif token:
+        req.add_header("Authorization", "Bearer " + token)
+    if host:
+        req.add_header("Host", host)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read(), r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.headers
+
+
+def js(live, method, path, body=None, **kw):
+    code, raw, _ = http(live, method, path, body, **kw)
+    return code, json.loads(raw.decode())
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    with Live(tmp_path, monkeypatch) as lv:
+        yield lv
+
+
+# ---------------------------------------------------------- where it listens
+
+def test_it_binds_loopback_only_and_has_no_option_to_do_otherwise(live):
+    assert live.server.address == "127.0.0.1"
+    assert live.server._httpd.socket.getsockname()[0] == "127.0.0.1"
+    assert live.server.port > 0
+    params = inspect.signature(ControlServer.__init__).parameters
+    assert not any(n in params for n in ("host", "address", "bind"))
+    src = inspect.getsource(inspect.getmodule(ControlServer))
+    assert "0.0.0.0" not in src
+
+
+def test_the_session_file_is_private_and_names_the_port_and_token(live):
+    path = live.server.session_file
+    assert os.path.dirname(path) == os.path.join(
+        os.environ["LIGHTEATER_RUNTIME"], "sessions")
+    data = json.load(open(path))
+    assert data["port"] == live.server.port
+    assert data["token"] == live.server.token and len(data["token"]) >= 32
+    assert data["pid"] == os.getpid() and data["mode"] == "toy"
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode) == 0o700
+    listed = session_mod.list_sessions()
+    assert [s["pid"] for s in listed] == [os.getpid()]
+
+
+def test_closing_the_server_removes_the_session_file(tmp_path, monkeypatch):
+    with Live(tmp_path, monkeypatch) as lv:
+        path = lv.server.session_file
+        assert os.path.exists(path)
+    assert not os.path.exists(path)
+    assert session_mod.list_sessions() == []
+
+
+# ------------------------------------------------------------------- auth
+
+def test_no_token_or_a_wrong_one_is_refused(live):
+    for token in (None, "wrong", live.server.token[:-1]):
+        code, body = js(live, "GET", "/status", token=token)
+        assert code == 401 and body["error"] == "unauthorized"
+    code, body = js(live, "POST", "/set", {"id": "toy.gain", "value": 2},
+                    token=None)
+    assert code == 401
+    assert live.host.ui.toy_gain == 1.0
+
+
+def test_a_foreign_host_header_is_refused(live):
+    code, body = js(live, "GET", "/status", host="evil.example:80")
+    assert code == 403 and body["error"] == "bad_host"
+    code, _ = js(live, "GET", "/status",
+                 host="localhost:%d" % live.server.port)
+    assert code == 200
+
+
+# ------------------------------------------------------------------- reads
+
+def test_describe_status_and_get(live):
+    code, d = js(live, "GET", "/describe")
+    assert code == 200 and d["running"] and "toy.gain" in d["modes"]["toy"]["params"]
+    code, st = js(live, "GET", "/status")
+    assert code == 200 and st["mode"] == "toy" and st["pilot"] == "agent"
+    assert "brightness" in st and "motion" in st and "human_last_touch" in st
+    code, one = js(live, "GET", "/get?id=toy.gain")
+    assert one["value"] == 1.0
+    code, allv = js(live, "GET", "/get")
+    assert allv["values"]["toy.shape"] == "bars"
+    code, bad = js(live, "GET", "/get?id=toy.nope")
+    assert code == 200 and bad["ok"] is False and bad["error"] == "unknown_id"
+
+
+def test_snapshot_jpg_and_png(live):
+    code, raw, headers = http(live, "GET", "/snapshot.jpg?w=96")
+    assert code == 200 and headers["Content-Type"] == "image/jpeg"
+    assert raw[:2] == b"\xff\xd8"
+    assert headers["X-LightEater-Mode"] == "toy"
+    assert headers["X-LightEater-Look"] == "plain"
+    code, raw, headers = http(live, "GET", "/snapshot.png")
+    assert code == 200 and raw[:4] == b"\x89PNG"
+    code, body = js(live, "GET", "/snapshot.jpg?w=wide")
+    assert code == 400
+
+
+def test_watch_streams_status_lines_and_events(live):
+    js(live, "POST", "/set", {"id": "toy.gain", "value": 1.02})
+    code, raw, headers = http(live, "GET", "/watch?every=0.2&seconds=0.7")
+    assert code == 200 and headers["Content-Type"] == "application/x-ndjson"
+    lines = [json.loads(l) for l in raw.decode().splitlines()]
+    kinds = [l["type"] for l in lines]
+    assert kinds[-1] == "end" and lines[-1]["reason"] == "time"
+    assert kinds.count("status") >= 2
+    events = [l for l in lines if l["type"] == "event"]
+    assert any(e["event"] == "set" and e["id"] == "toy.gain" for e in events)
+    status = next(l for l in lines if l["type"] == "status")
+    assert status["mode"] == "toy" and "pilot" in status
+
+
+# ------------------------------------------------------------------ writes
+
+def test_set_do_mode_look_over_http(live):
+    code, r = js(live, "POST", "/set", {"id": "toy.gain", "value": 1.6,
+                                        "glide": 0.4})
+    assert code == 200 and r["result"] == "gliding"
+    code, r = js(live, "POST", "/set", {"id": "toy.shape", "value": "dots"})
+    assert r["ok"] and r["result"] in ("applied", "deferred")
+    code, r = js(live, "POST", "/do", {"command": "toy.poke"})
+    assert r["ok"]
+    code, r = js(live, "POST", "/look", {"name": "hot"})
+    assert r["ok"] and r["look"] == "hot"
+    code, r = js(live, "POST", "/mode", {"name": "toy2"})
+    assert r["ok"] and r["mode"] == "toy2"
+    # refusals are the instrument's answer: HTTP 200, ok false, in words
+    code, r = js(live, "POST", "/set", {"id": "toy.gain", "value": "loud"})
+    assert code == 200 and r["ok"] is False and r["result"] == "refused"
+    assert "number" in r["message"]
+
+
+def test_the_server_only_enqueues(live):
+    """A handler thread never runs the command itself: it lands on the loop
+    thread."""
+    import time
+    js(live, "POST", "/do", {"command": "toy.poke"})
+    deadline = time.time() + 5
+    while live.host.mode.poked == 0 and time.time() < deadline:
+        time.sleep(0.02)
+    assert live.host.mode.threads == {live.thread.ident}
+
+
+def test_the_lease_and_hand_back_over_http(live):
+    live.core.post("set", id="toy.gain", value=1.01).wait(5)   # an agent acted
+    live.host.human_touched("key")
+    code, r = js(live, "POST", "/set", {"id": "toy.gain", "value": 0.4})
+    assert code == 200 and r["error"] == "paused" and r["pilot"] == "human"
+    assert r["handback"]["command"] == "lighteater handback"
+    code, r = js(live, "POST", "/handback", {"actor": "agent"})
+    assert r["error"] == "not_for_agents"
+    code, r = js(live, "POST", "/handback", {})
+    assert r["ok"] and r["pilot"] == "agent"
+    code, r = js(live, "POST", "/set", {"id": "toy.gain", "value": 1.02})
+    assert r["ok"]
+
+
+def test_cue_over_http(live):
+    code, r = js(live, "POST", "/cue", {"cues": [
+        {"at": 0, "set": {"toy.shape": "noise"}}]})
+    assert r["ok"] and r["result"] == "playing"
+    code, r = js(live, "POST", "/cue", {"cues": [{"at": 0, "look": "nope"}],
+                                        "action": "check"})
+    assert r["error"] == "bad_cues" and "no look nope" in r["problems"][0]
+    code, r = js(live, "POST", "/cue", {"action": "stop"})
+    assert r["ok"]
+
+
+def test_transport_errors_are_http_errors(live):
+    assert js(live, "GET", "/nope")[0] == 404
+    assert js(live, "POST", "/nope", {})[0] == 404
+    code, r = js(live, "POST", "/set", b"{not json")
+    assert code == 400 and r["error"] == "bad_json"
+    code, r = js(live, "POST", "/set", [1, 2])
+    assert code == 400
+    code, r = js(live, "POST", "/set", {"id": "toy.gain"})
+    assert code == 400 and "id and value" in r["reason"]
+
+
+def test_stop_ends_the_loop_and_later_requests_say_not_running(live):
+    code, r = js(live, "POST", "/stop", {})
+    assert code == 200 and r["ok"]
+    live.thread.join(10)
+    assert not live.thread.is_alive()
+    code, r = js(live, "GET", "/status")
+    assert code == 503 and r["error"] == "not_running"
+
+
+# -------------------------------------------------------------- the registry
+
+def test_a_dead_processs_session_file_is_pruned(tmp_path):
+    rt = str(tmp_path / "rt")
+    path = session_mod.write(1234, "t" * 40, runtime_dir=rt, pid=2 ** 22 + 12345)
+    assert os.path.exists(path)
+    assert session_mod.list_sessions(rt) == []
+    assert not os.path.exists(path)
+
+
+def test_garbage_in_the_folder_is_skipped(tmp_path):
+    rt = str(tmp_path / "rt")
+    session_mod.write(1234, "t" * 40, runtime_dir=rt)
+    d = session_mod.sessions_dir(rt)
+    open(os.path.join(d, "junk.json"), "w").write("{not json")
+    open(os.path.join(d, "note.txt"), "w").write("hello")
+    open(os.path.join(d, "half.json"), "w").write('{"pid": 1}')
+    assert [s["port"] for s in session_mod.list_sessions(rt)] == [1234]
+
+
+def test_find_picks_the_only_session_or_asks_which(tmp_path):
+    rt = str(tmp_path / "rt")
+    s, problem = session_mod.find(runtime_dir=rt)
+    assert s is None and "lighteater run" in problem
+    session_mod.write(1111, "a" * 40, runtime_dir=rt, pid=os.getpid())
+    s, problem = session_mod.find(runtime_dir=rt)
+    assert s["port"] == 1111 and problem is None
+    session_mod.write(2222, "b" * 40, runtime_dir=rt, pid=os.getppid())
+    s, problem = session_mod.find(runtime_dir=rt)
+    assert s is None and "--session PID" in problem
+    s, problem = session_mod.find(os.getppid(), runtime_dir=rt)
+    assert s["port"] == 2222
+    s, problem = session_mod.find(999999999, runtime_dir=rt)
+    assert s is None and "999999999" in problem
+
+
+def test_pid_alive_never_signals_and_knows_this_process():
+    assert session_mod.pid_alive(os.getpid())
+    assert not session_mod.pid_alive(0)
+    assert not session_mod.pid_alive("nope")
+    assert not session_mod.pid_alive(2 ** 22 + 54321)
