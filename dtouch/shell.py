@@ -28,6 +28,7 @@ from .audio import LiveMic
 from .camera import open_camera
 from .circuit_bent import CircuitBent
 from .commands import Command, CommandRegistry
+from .consent import NotAllowed
 from .flashguard import FlashLimiter
 from .hud import (AMBER, RED, Hud, OverlayState, cycle_overlay,
                   draw_corner_tick, draw_help, esc_overlay, put_outlined,
@@ -492,6 +493,10 @@ class CameraSource:
         try:
             self.cap, self.name = open_camera(self._device)
             self.error = None
+        except NotAllowed:
+            # not a camera that failed to open: nobody asked for one. That is
+            # a refusal to say plainly, not a card to wait on and retry.
+            raise
         except Exception as e:                       # noqa: BLE001 — §6.4
             self.cap, self.error = None, e
 

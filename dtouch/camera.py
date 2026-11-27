@@ -64,8 +64,12 @@ def find_builtin_index(default: int = 0) -> int:
 def open_camera(device="builtin") -> Tuple[cv2.VideoCapture, str]:
     """Open a capture. device: 'builtin' | int index | device-name substring.
 
-    Returns (capture, resolved_name). Raises if it can't open.
+    Returns (capture, resolved_name). Raises if it can't open, and raises
+    `dtouch.consent.NotAllowed` before touching any device when nobody at a
+    keyboard asked for the camera (see dtouch.consent).
     """
+    from .consent import require_camera
+    require_camera()
     cams = list_cameras()
     if device == "builtin":
         idx = find_builtin_index()
