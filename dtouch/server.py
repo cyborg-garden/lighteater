@@ -11,12 +11,26 @@
     POST /mode     {"name": ...}
     POST /look     {"name": ...}
     POST /cue      {"cues": [...]}  |  {"action": "stop" | "check", ...}
-    POST /handback {}
+    POST /handback {}              (the person's credential only)
     POST /stop     {}
 
 Every request needs ``Authorization: Bearer <token>``. The token and the
 port are written to a session file only this user can read
 (`dtouch.session`); `lighteater sessions` lists them.
+
+Who is asking
+-------------
+A session has two credentials. ``token`` is the session token: whoever
+sends it is the agent. ``person_token`` is the person's: a request that
+carries it acts as the person at the controls (never refused by the pilot
+lease, and the only way to hand the controls back). Identity is the
+credential and nothing else. A body that says ``"actor": "human"`` under
+the session token is refused (403 ``not_a_person``); it is never quietly
+taken as true or quietly ignored.
+
+Neither credential is consent to a device. Sound react opens the
+microphone, and that is refused for every remote caller unless the launch
+itself allowed it (`dtouch.consent`).
 
 What it will and will not do
 ----------------------------
@@ -83,6 +97,9 @@ class _Handler(BaseHTTPRequestHandler):
                           "reason": reason, "message": "refused: " + reason})
 
     def _authorised(self):
+        """Who the request's credential says is asking: ``"agent"`` for the
+        session token, ``"human"`` for the person's; None (and the refusal
+        is sent) for anything else."""
         srv = self.server
         # the Host header must be this loopback server: a page on another
         # origin cannot aim a browser here by a DNS trick
@@ -90,15 +107,21 @@ class _Handler(BaseHTTPRequestHandler):
         if host not in ("%s:%d" % (LOOPBACK, srv.server_port),
                         "localhost:%d" % srv.server_port):
             self._fail(403, "bad_host", "this server answers on 127.0.0.1 only")
-            return False
+            return None
         auth = self.headers.get("Authorization") or ""
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-        if not token or not hmac.compare_digest(token.encode("utf-8"),
-                                                srv.token.encode("utf-8")):
-            self._fail(401, "unauthorized",
-                       "send the session token: Authorization: Bearer <token>")
-            return False
-        return True
+        sent = token.encode("utf-8")
+        # both are always compared, so the time taken says nothing about
+        # which one a guess was closer to
+        agent = hmac.compare_digest(sent, srv.token.encode("utf-8"))
+        person = hmac.compare_digest(sent, srv.person_token.encode("utf-8"))
+        if token and person:
+            return "human"
+        if token and agent:
+            return "agent"
+        self._fail(401, "unauthorized",
+                   "send the session token: Authorization: Bearer <token>")
+        return None
 
     def _reply(self, reply):
         """An instrument reply as HTTP: 200 unless the instrument itself
@@ -109,7 +132,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     # ----- GET -----
     def do_GET(self):                                    # noqa: N802
-        if not self._authorised():
+        if self._authorised() is None:
             return
         url = urlsplit(self.path)
         q = {k: v[-1] for k, v in parse_qs(url.query).items()}
@@ -199,7 +222,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     # ----- POST -----
     def do_POST(self):                                   # noqa: N802
-        if not self._authorised():
+        actor = self._authorised()
+        if actor is None:
             return
         path = urlsplit(self.path).path.rstrip("/")
         op = POSTS.get(path)
@@ -225,7 +249,13 @@ class _Handler(BaseHTTPRequestHandler):
             return self._fail(400, "bad_json", "the body is not JSON")
         if not isinstance(body, dict):
             return self._fail(400, "bad_json", "the body is a JSON object")
-        actor = "human" if body.get("actor") == "human" else "agent"
+        # who is asking is the credential. A body may not claim otherwise.
+        if body.get("actor") == "human" and actor != "human":
+            return self._fail(
+                403, "not_a_person",
+                "this request carries the session token, which is the "
+                "agent's; acting as the person takes the person's credential "
+                "(`lighteater handback`, or --as human, from a terminal)")
         core = self.server.core
         if op == "set":
             if "id" not in body or "value" not in body:
@@ -245,9 +275,9 @@ class _Handler(BaseHTTPRequestHandler):
             reply = core.call("cue", cues=cues,
                               action=body.get("action", "play"), actor=actor)
         elif op == "handback":
-            # the person's verb: a caller says it is the agent only by saying so
-            reply = core.call("handback", actor="agent"
-                              if body.get("actor") == "agent" else "human")
+            # the person's verb: with the session token it is the agent
+            # asking, and the core refuses it
+            reply = core.call("handback", actor=actor)
         else:
             reply = core.call("stop")
         self._reply(reply)
@@ -262,12 +292,15 @@ class ControlServer:
 
     `start` binds an ephemeral port (or `port`), writes the session file and
     serves on a daemon thread. There is no host argument: it is loopback.
+    `token` is the session's (the agent's); `person_token` is the person's.
     """
 
-    def __init__(self, core, port=0, token=None, runtime_dir=None, info=None):
+    def __init__(self, core, port=0, token=None, runtime_dir=None, info=None,
+                 person_token=None):
         self.core = core
         self._port_wanted = int(port)
         self.token = token or _session.new_token()
+        self.person_token = person_token or _session.new_token()
         self._runtime_dir = runtime_dir
         self._info = dict(info or {})
         self._httpd = None
@@ -291,15 +324,16 @@ class ControlServer:
         httpd.daemon_threads = True
         httpd.core = self.core
         httpd.token = self.token
+        httpd.person_token = self.person_token
         httpd.closing = threading.Event()
         self._httpd = httpd
         self._thread = threading.Thread(target=httpd.serve_forever,
                                         name="lighteater-control", daemon=True)
         self._thread.start()
         try:
-            self.session_file = _session.write(self.port, self.token,
-                                               runtime_dir=self._runtime_dir,
-                                               info=self._info)
+            self.session_file = _session.write(
+                self.port, self.token, runtime_dir=self._runtime_dir,
+                info=self._info, person_token=self.person_token)
         except OSError:
             # no session file means no client can find the token: a server
             # nobody can reach is not left listening

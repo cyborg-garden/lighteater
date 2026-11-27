@@ -186,25 +186,60 @@ def test_cue_from_a_file_from_stdin_and_checked(live, capsys, tmp_path,
     assert code == 2
 
 
-def test_handback_is_the_persons_verb(live, capsys):
+def test_handback_is_the_persons_verb(live, capsys, monkeypatch):
     run(capsys, "set", "toy.gain", "1.01")
     live.host.human_touched("key")
     code, out, _ = run(capsys, "set", "toy.gain", "1.5")
     assert code == 1 and "a person is flying" in out
     code, body = run_json(capsys, "status")
     assert body["pilot"] == "human"
+    monkeypatch.setenv("LIGHTEATER_AS_PERSON", "1")     # a person, on purpose
     code, out, _ = run(capsys, "handback")
     assert code == 0 and "agent has the controls" in out
+    monkeypatch.delenv("LIGHTEATER_AS_PERSON")
     code, out, _ = run(capsys, "set", "toy.gain", "1.02")
     assert code == 0
 
 
-def test_a_person_at_the_terminal_can_say_so(live, capsys):
+def test_a_person_at_the_terminal_can_say_so(live, capsys, monkeypatch):
     live.host.human_touched("key")
+    monkeypatch.setenv("LIGHTEATER_AS_PERSON", "1")
     code, out, _ = run(capsys, "set", "toy.gain", "2", "--as", "human")
     assert code == 0 and out.strip() == "applied: toy.gain = 2"
 
 
+@pytest.mark.parametrize("flag", [None, "0"])
+def test_a_shell_with_no_terminal_cannot_ask_as_the_person(live, capsys,
+                                                            monkeypatch, flag):
+    """An agent's shell has no terminal. `handback` and `--as human` use the
+    person's credential, so from there they are not sent at all: the agent
+    never takes the controls itself."""
+    if flag is not None:
+        monkeypatch.setenv("LIGHTEATER_AS_PERSON", flag)
+    run(capsys, "set", "toy.gain", "1.01")
+    live.host.human_touched("key")
+    for argv in (("handback",),
+                 ("set", "toy.gain", "0.4", "--as", "human"),
+                 ("do", "toy.poke", "--as", "human"),
+                 ("mode", "toy2", "--as", "human"),
+                 ("look", "hot", "--as", "human")):
+        code, out, err = run(capsys, *argv)
+        assert code == 2, argv
+        assert "not asking as the person" in err, argv
+        assert "LIGHTEATER_AS_PERSON" in err, argv
+    code, body = run_json(capsys, "handback")
+    assert code == 2 and body["ok"] is False
+    assert live.host.pilot == "human"
+    assert live.host.ui.toy_gain == pytest.approx(1.01)
+    assert live.host.mode.poked == 0 and live.host.mode.id == "toy"
+
+
+def test_saying_human_does_not_get_the_microphone_from_the_command(
+        live, capsys, monkeypatch):
+    monkeypatch.setenv("LIGHTEATER_AS_PERSON", "1")
+    code, out, _ = run(capsys, "set", "global.audio", "on", "--as", "human")
+    assert code == 1 and out.startswith("refused:") and "microphone" in out
+    assert live.host.ui.audio is False and live.host.mic is None
 def test_session_can_be_named(live, capsys, monkeypatch):
     code, body = run_json(capsys, "status", "--session", str(os.getpid()))
     assert code == 0 and body["mode"] == "toy"

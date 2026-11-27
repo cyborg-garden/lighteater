@@ -26,6 +26,11 @@ a token in a session file only this user can read); ``--no-control`` leaves
 it off. The legacy launcher (experiments/05-live-webcam/run.py) is a shim
 over `run_instrument` with control off unless ``--control`` is given.
 
+Every verb asks as the agent, with the session token. Two things ask as the
+person, with the person's credential: `handback`, and ``--as human`` on a
+write. Both need a terminal or ``LIGHTEATER_AS_PERSON=1``
+(`dtouch.consent.person_allowed`).
+
 The client verbs talk to the server with the standard library only.
 """
 from __future__ import annotations
@@ -412,15 +417,18 @@ class ClientError(Exception):
     """Could not ask the instrument at all (exit status 2)."""
 
 
-def _request(sess, method, path, body=None, timeout=10.0, raw=False):
+def _request(sess, method, path, body=None, timeout=10.0, raw=False,
+             person=False):
     """One HTTP request to a session. Returns parsed JSON, or (bytes,
-    headers) with `raw`."""
+    headers) with `raw`. `person` sends the person's credential in place of
+    the session token (see `_as_person`)."""
     import urllib.error
     import urllib.request
     url = "http://127.0.0.1:%d%s" % (int(sess["port"]), path)
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method=method)
-    req.add_header("Authorization", "Bearer %s" % sess["token"])
+    req.add_header("Authorization", "Bearer %s"
+                   % sess["person_token" if person else "token"])
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
@@ -444,6 +452,25 @@ def _session_for(args):
     sess, problem = _session.find(pid)
     if sess is None:
         raise ClientError(problem)
+    return sess
+
+
+def _as_person(sess):
+    """Check that this command may ask as the person at the controls, and
+    that the session has a credential for it. Raises ClientError with the
+    reason otherwise.
+
+    The server tells a person from an agent by credential. This is the one
+    place the command reaches for the person's, and it does so only from a
+    terminal or with LIGHTEATER_AS_PERSON=1: a shell with no terminal has
+    to say on purpose that it stands in for the person."""
+    from .consent import person_allowed
+    ok, why = person_allowed()
+    if not ok:
+        raise ClientError("not asking as the person: %s" % why)
+    if not sess.get("person_token"):
+        raise ClientError("this session has no credential for the person; "
+                          "use the T key in its window")
     return sess
 
 
@@ -629,10 +656,12 @@ def cmd_get(args):
 
 
 def _post(args, path, body):
-    body = dict(body)
-    if getattr(args, "actor", None):
-        body["actor"] = args.actor
-    return _finish(_request(_session_for(args), "POST", path, body), args)
+    sess = _session_for(args)
+    person = getattr(args, "actor", None) == "human"
+    if person:
+        _as_person(sess)
+    return _finish(_request(sess, "POST", path, dict(body), person=person),
+                   args)
 
 
 def cmd_set(args):
@@ -653,8 +682,8 @@ def cmd_look(args):
 
 
 def cmd_handback(args):
-    r = _request(_session_for(args), "POST", "/handback", {"actor": "human"})
-    return _finish(r, args)
+    sess = _as_person(_session_for(args))
+    return _finish(_request(sess, "POST", "/handback", {}, person=True), args)
 
 
 def cmd_stop(args):
@@ -732,7 +761,11 @@ def cmd_cue(args):
     except ValueError as e:
         raise ClientError("the cue file is not JSON (%s)" % e)
     body = {"cues": cues, "action": "check" if args.check else "play"}
-    r = _request(_session_for(args), "POST", "/cue", body)
+    sess = _session_for(args)
+    person = getattr(args, "actor", None) == "human" and not args.check
+    if person:
+        _as_person(sess)
+    r = _request(sess, "POST", "/cue", body, person=person)
     if not args.json and not r.get("ok") and r.get("problems"):
         print("refused: the cue list has problems")
         for p in r["problems"]:
@@ -824,8 +857,10 @@ def build_parser():
     actor.add_argument("--as", dest="actor", choices=["agent", "human"],
                        default=None,
                        help="who is asking (default agent). A person at this "
-                            "terminal may say human: it is never refused and "
-                            "it takes the controls.")
+                            "terminal may say human: it is never refused by "
+                            "the pilot rule and it takes the controls. It "
+                            "uses the person's credential, so it needs a "
+                            "terminal or LIGHTEATER_AS_PERSON=1.")
     ap = argparse.ArgumentParser(
         prog="lighteater",
         description="LightEater: a live video instrument. With no verb it "
@@ -887,7 +922,8 @@ def build_parser():
     p.add_argument("--stop", action="store_true", help="stop the cues playing")
     p.set_defaults(fn=cmd_cue)
     sub.add_parser("handback", parents=[common],
-                   help="the person hands the controls to the agent"
+                   help="the person hands the controls to the agent (needs "
+                        "a terminal or LIGHTEATER_AS_PERSON=1)"
                    ).set_defaults(fn=cmd_handback)
     sub.add_parser("stop", parents=[common],
                    help="end a running instrument").set_defaults(fn=cmd_stop)

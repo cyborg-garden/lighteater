@@ -236,4 +236,5 @@ class Live:
     @property
     def session(self):
         return {"port": self.server.port, "token": self.server.token,
+                "person_token": self.server.person_token,
                 "pid": __import__("os").getpid()}

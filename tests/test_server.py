@@ -25,6 +25,8 @@ def http(live, method, path, body=None, token="right", host=None, timeout=10):
     req = urllib.request.Request(url, data=data, method=method)
     if token == "right":
         req.add_header("Authorization", "Bearer " + live.server.token)
+    elif token == "person":
+        req.add_header("Authorization", "Bearer " + live.server.person_token)
     elif token:
         req.add_header("Authorization", "Bearer " + token)
     if host:
@@ -183,10 +185,110 @@ def test_the_lease_and_hand_back_over_http(live):
     assert r["handback"]["command"] == "lighteater handback"
     code, r = js(live, "POST", "/handback", {"actor": "agent"})
     assert r["error"] == "not_for_agents"
-    code, r = js(live, "POST", "/handback", {})
+    # the hand-back is the person's: it takes the person's credential
+    code, r = js(live, "POST", "/handback", {}, token="person")
     assert r["ok"] and r["pilot"] == "agent"
     code, r = js(live, "POST", "/set", {"id": "toy.gain", "value": 1.02})
     assert r["ok"]
+
+
+# ------------------------------------------ who is asking is the credential
+
+def test_the_session_carries_a_separate_credential_for_the_person(live):
+    data = json.load(open(live.server.session_file))
+    assert data["person_token"] == live.server.person_token
+    assert len(data["person_token"]) >= 32
+    assert data["person_token"] != data["token"]
+    # either credential may read
+    assert js(live, "GET", "/status", token="person")[0] == 200
+
+
+def test_a_body_field_cannot_make_a_request_the_persons(live):
+    """`"actor": "human"` in the body is a claim, not a credential. With the
+    session token it is refused outright, whatever the verb."""
+    live.core.post("set", id="toy.gain", value=1.01).wait(5)
+    live.host.human_touched("key")
+    for path, body in (
+            ("/set", {"id": "toy.gain", "value": 0.4, "actor": "human"}),
+            ("/set", {"id": "global.res", "value": "720p", "actor": "human"}),
+            ("/do", {"command": "param.next", "actor": "human"}),
+            ("/do", {"command": "app.quit", "actor": "human"}),
+            ("/mode", {"name": "toy2", "actor": "human"}),
+            ("/look", {"name": "hot", "actor": "human"}),
+            ("/cue", {"cues": [{"at": 0, "set": {"toy.shape": "dots"}}],
+                      "actor": "human"}),
+            ("/handback", {"actor": "human"})):
+        code, r = js(live, "POST", path, body)
+        assert code == 403 and r["ok"] is False, path
+        assert r["error"] == "not_a_person", path
+    assert live.host.pilot == "human"
+    assert live.host.ui.toy_gain == pytest.approx(1.01)
+    assert live.host.mode.id == "toy" and live.host.ps.quit is False
+
+
+def test_the_session_token_alone_cannot_hand_the_controls_back(live):
+    """An empty hand-back used to count as the person's. The agent never
+    takes the controls itself."""
+    live.core.post("set", id="toy.gain", value=1.01).wait(5)
+    live.host.human_touched("key")
+    code, r = js(live, "POST", "/handback", {})
+    assert code == 200 and r["ok"] is False
+    assert r["error"] == "not_for_agents"
+    assert live.host.pilot == "human"
+    code, r = js(live, "POST", "/set", {"id": "toy.gain", "value": 0.4})
+    assert r["error"] == "paused"
+
+
+def test_the_persons_credential_is_never_refused_by_the_lease(live):
+    live.host.human_touched("key")
+    code, r = js(live, "POST", "/set", {"id": "toy.gain", "value": 2},
+                 token="person")
+    assert r["result"] == "applied" and live.host.ui.toy_gain == 2.0
+    # and it cannot be talked down to an agent, or up from one, by the body
+    code, r = js(live, "POST", "/set", {"id": "toy.gain", "value": 1.5,
+                                        "actor": "agent"}, token="person")
+    assert r["result"] == "applied"
+
+
+class _FakeMic:
+    opened = 0
+
+    def __init__(self):
+        self.available = False
+
+    def start(self):
+        type(self).opened += 1
+
+    def stop(self):
+        pass
+
+    def levels(self):
+        return None
+
+
+@pytest.mark.parametrize("flag", [None, "0"])
+def test_no_credential_opens_the_microphone_from_outside(
+        tmp_path, monkeypatch, flag):
+    """The person's credential lifts the pilot lease, never device consent.
+    Without the launch's own yes, sound react is refused for every remote
+    caller, and LIGHTEATER_ALLOW_MIC=0 is a no for everyone."""
+    import time
+    from dtouch import shell as shell_mod
+    _FakeMic.opened = 0
+    monkeypatch.setattr(shell_mod, "LiveMic", _FakeMic)
+    if flag is not None:
+        monkeypatch.setenv("LIGHTEATER_ALLOW_MIC", flag)
+    with Live(tmp_path, monkeypatch) as lv:
+        for token in ("right", "person"):
+            code, r = js(lv, "POST", "/set", {"id": "global.audio",
+                                              "value": True}, token=token)
+            assert r["ok"] is False and r["error"] == "needs_a_person", token
+            code, r = js(lv, "POST", "/do", {"command": "audio.toggle"},
+                         token=token)
+            assert r["ok"] is False, token
+        time.sleep(0.2)                       # a few frames for the loop
+        assert lv.host.ui.audio is False and lv.host.mic is None
+    assert _FakeMic.opened == 0
 
 
 def test_cue_over_http(live):

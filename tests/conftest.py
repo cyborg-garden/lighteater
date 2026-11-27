@@ -148,8 +148,9 @@ def _private_user_folders(tmp_path_factory, monkeypatch):
     The entry point resolves looks, state, recordings and session files to
     per-user folders (dtouch.paths). A test must never read or write the
     real ones, so both are pointed at a fresh temporary folder for every
-    test, and the consent switches for the camera and the microphone are
-    cleared: no test opens either.
+    test, and the consent switches for the camera, the microphone and
+    acting as the person are cleared: no test opens a device or stands in
+    for the person unless it says so.
     """
     base = tmp_path_factory.mktemp("lighteater")
     monkeypatch.setenv("LIGHTEATER_HOME", str(base / "home"))
@@ -157,4 +158,5 @@ def _private_user_folders(tmp_path_factory, monkeypatch):
     monkeypatch.delenv("LIGHTEATER_RECORDINGS", raising=False)
     monkeypatch.delenv("LIGHTEATER_ALLOW_CAMERA", raising=False)
     monkeypatch.delenv("LIGHTEATER_ALLOW_MIC", raising=False)
+    monkeypatch.delenv("LIGHTEATER_AS_PERSON", raising=False)
     yield

@@ -37,6 +37,16 @@ What a write goes through
 
 Every reply says plainly what happened: ``result`` is ``applied``,
 ``gliding``, ``deferred`` or ``refused``, with a ``message`` in words.
+
+Who is asking
+-------------
+Every write takes an ``actor``: ``"agent"`` (the default) or ``"human"``.
+This object trusts the caller to say which; it has no network in it. The
+server sets it from the credential a request carries, never from the
+request itself (`dtouch.server`). ``"human"`` lifts the pilot lease, the
+slew limit and the agent-only refusals. It does not lift consent to the
+microphone: that is checked for every caller, and again where the device
+is opened (`Host._open_mic`).
 """
 from __future__ import annotations
 
@@ -705,7 +715,8 @@ class ControlCore:
                 "states": ["human", "auto", "agent"],
                 "rule": "A person's touch on a scene control pauses the "
                         "agent until they hand back. The agent never takes "
-                        "the controls itself.",
+                        "the controls itself: the hand-back needs the "
+                        "person's credential, not the session token.",
                 "handback": dict(HANDBACK),
             },
             "ops": list(self.OPS),
