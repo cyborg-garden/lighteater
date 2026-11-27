@@ -39,7 +39,10 @@ def payload():
             "lost_s": hands.LOST_S,
             "appear_s": hands.APPEAR_S,
             "stale_s": hands.STALE_S,
+            "stale_results": hands.STALE_RESULTS,
+            "stale_max_s": hands.STALE_MAX_S,
             "extrap_max_s": hands.EXTRAP_MAX_S,
+            "extrap_slow_max_s": hands.EXTRAP_SLOW_MAX_S,
         },
         "smoothing": {
             "min_cutoff_hz": hands.MIN_CUTOFF_HZ,

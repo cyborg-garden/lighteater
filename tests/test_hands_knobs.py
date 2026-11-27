@@ -36,7 +36,7 @@ def _ui(**kw):
     return SimpleNamespace(**base)
 
 
-def play(stream, knobs, ui, until=None, on_frame=None):
+def play(stream, knobs, ui, until=None, on_frame=None, late=LATE):
     """Run a landmark stream through smoother + knobs. Returns
     (events, trace): events as (t, kind, side, attr, value); trace as
     (t, hands) per rendered frame."""
@@ -45,7 +45,7 @@ def play(stream, knobs, ui, until=None, on_frame=None):
     i, events, trace = 0, [], []
     for f in range(int(end * FPS) + 1):
         now = f / FPS
-        while i < len(stream) and stream[i][0] <= now - LATE:
+        while i < len(stream) and stream[i][0] <= now - late:
             sm.observe(stream[i][1], stream[i][0])
             i += 1
         hands = sm.sample(now)
@@ -279,6 +279,20 @@ def test_a_new_panel_lets_go():
     assert knobs.held("R") is not None
     knobs.bind([Slider("Other", "plain", 0.0, 1.0, hand="R")])
     assert knobs.held("R") is None
+
+
+@pytest.mark.parametrize("every", [0.15, 0.2, 0.26])
+def test_a_slow_detector_can_still_grab_and_move_a_slider(every):
+    """One result every `every` seconds, each that old when it arrives.
+    The hand stays tracked between results, so the hold completes and the
+    lift moves the slider."""
+    stream, at = pinch_hold_stream(cx=0.7, cy0=0.6, cy1=0.4, hz=1.0 / every,
+                                   close_s=0.6, hold_s=1.6, lift_s=1.5,
+                                   open_s=0.8, tail_s=1.0)
+    ui = _ui()
+    events, _ = play(stream, _bound(), ui, late=every)
+    assert _kinds(events) == ["grab", "release"]
+    assert ui.right == pytest.approx(10.0, abs=0.6)
 
 
 def test_arming_reports_its_progress():

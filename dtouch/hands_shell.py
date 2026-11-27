@@ -40,7 +40,7 @@ from . import hands as _hands
 from . import hands_track
 from .commands import Command
 from .hands import NO_HANDS, SIDES, Smoother
-from .hands_knobs import PINCH_ON, PinchKnobs
+from .hands_knobs import GRAB_HOLD_S, PINCH_ON, PinchKnobs
 from .hud import AMBER, INK, OverlayState, put_outlined, u as _u
 from .panelspec import Toggle, display_fmt
 
@@ -49,6 +49,11 @@ KNOBS_ATTR = "hand_knobs"       # UI attr: the Pinch knobs switch
 TOGGLE = "hands.toggle"         # named commands (unbound: no free key)
 KNOBS_TOGGLE = "hands.knobs"
 TOAST_S = 4.0
+# Tracker results further apart than this leave fewer than two inside a
+# pinch's hold: the knobs still work, on old news.
+SLOW_RESULT_S = GRAB_HOLD_S / 2.0
+SLOW_FOR_S = 2.0                # ...for this long before saying so
+SLOW_HINT = "hand tracking is slow here - pinch knobs will lag"
 STOP_WAIT_S = 1.0               # teardown gives a detection in flight this long
 
 
@@ -86,6 +91,8 @@ class HandsRig:
         self.knobs = PinchKnobs()
         self._bound = None                  # the panel spec the knobs hold
         self._shown = {}                    # side -> last value put on the OSD
+        self._slow_since = None             # when results were first too far apart
+        self._slow_said = False             # the slow hint, once per tracker
         self._publish(NO_HANDS)
 
     # ----- panel and commands ---------------------------------------------
@@ -149,6 +156,7 @@ class HandsRig:
                 self._refuse(why)
             else:
                 self.smoother.reset()
+                self._slow_since, self._slow_said = None, False
                 self.tracker = self.make_tracker()
                 self.tracker.start()
         elif not want and self.tracker is not None:
@@ -170,9 +178,22 @@ class HandsRig:
         hands = self.smoother.sample(now)
         self._publish(hands)
         if getattr(ui, KNOBS_ATTR):
+            self._say_if_slow(now)
             self._run_knobs(ui, hands)
         else:
             self._let_go(ui)
+
+    def _say_if_slow(self, now):
+        """One amber hint per tracker when its results stay too far apart
+        for the pinch knobs to feel direct."""
+        every = self.smoother.result_interval
+        if every is None or every <= SLOW_RESULT_S:
+            self._slow_since = None
+        elif self._slow_since is None:
+            self._slow_since = now
+        elif not self._slow_said and now - self._slow_since >= SLOW_FOR_S:
+            self._slow_said = True
+            self.host.hud.toasts.hint(SLOW_HINT, AMBER, ttl=TOAST_S)
 
     def _publish(self, hands):
         self.host.hands = hands

@@ -121,7 +121,10 @@
   "lost_s": 0.5,
   "appear_s": 0.1,
   "stale_s": 0.25,
-  "extrap_max_s": 0.1
+  "stale_results": 3.0,
+  "stale_max_s": 1.0,
+  "extrap_max_s": 0.1,
+  "extrap_slow_max_s": 0.2
  },
  "smoothing": {
   "min_cutoff_hz": 1.0,

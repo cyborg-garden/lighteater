@@ -53,6 +53,12 @@ synthetic motion (tests/test_hands.py), 15 Hz results 35 ms old, drawn at
   worse: a velocity carried forward cannot help once the hand has turned
   round inside the tracker's delay.
 
+The timings follow the tracker. `Smoother` measures how far apart results
+come and how old they are when shown; behind a slow tracker a hand is
+carried further along its velocity (up to `EXTRAP_SLOW_MAX_S`) and is given
+longer before it counts as lost (`STALE_RESULTS` intervals, up to
+`STALE_MAX_S`).
+
 Left and right are the screen sides of the mirrored frame, and ids are
 sticky: a hand keeps its slot while it is tracked, wherever it goes.
 
@@ -105,8 +111,13 @@ SIDES = ("L", "R")
 
 LOST_S = 0.5          # a lost hand's span eases to zero over this long
 APPEAR_S = 0.1        # a new hand's span eases in over this long
-STALE_S = 0.25        # no tracker result for this long counts as lost
-EXTRAP_MAX_S = 0.1    # never move a hand further than this along its velocity
+STALE_S = 0.25        # no tracker result for this long counts as lost...
+STALE_RESULTS = 3.0   # ...or for this many of the tracker's own result
+                      # intervals, when that is longer...
+STALE_MAX_S = 1.0     # ...and never for longer than this
+EXTRAP_MAX_S = 0.1    # a hand is moved this far along its velocity at most...
+EXTRAP_SLOW_MAX_S = 0.2   # ...or, behind a slower tracker, as far as its
+                          # results are apart and old, up to this
 
 MIN_CUTOFF_HZ = 1.0   # One-Euro: smoothing of a resting hand
 BETA = 8.0            # One-Euro: how fast the cutoff opens with speed
@@ -132,6 +143,7 @@ MATCH_MIN = 0.3       # a detection this near a slot (frame heights) is that han
 MATCH_SPANS = 2.0     # ...or within this many of the hand's own spans
 
 _OFF_XY = -1.0
+_PACE_ALPHA = 0.25    # how fast the measured tracker pace follows a change
 
 
 # ----- one pose ----------------------------------------------------------------
@@ -414,9 +426,10 @@ class _Slot:
     def _turn(self, rising, t):
         self._p0, self._pt, self._rising = self.presence(t), t, rising
 
-    def centre_at(self, t):
-        """Palm centre predicted at time t (frame heights)."""
-        lead = min(max(t - self.t_obs, 0.0), EXTRAP_MAX_S)
+    def centre_at(self, t, limit=EXTRAP_MAX_S):
+        """Palm centre predicted at time t (frame heights), carried along
+        its velocity for `limit` seconds at most."""
+        lead = min(max(t - self.t_obs, 0.0), limit)
         return self.feat.centre + self.lead * lead
 
     def see(self, pts, centre, t, fresh):
@@ -489,15 +502,71 @@ class Smoother:
     """Detector results in, hands at a frame time out.
 
     `observe(detections, t)` is called once per tracker result with the
-    time the frame was TAKEN; `sample(now)` once per rendered frame."""
+    time the frame was TAKEN; `sample(now)` once per rendered frame.
+
+    The smoother measures the tracker's pace as it goes: how far apart the
+    results are (`result_interval`) and how old one is when it is first
+    shown. Behind a slow tracker it waits longer before calling a hand lost
+    (`stale_s`) and carries a hand further along its velocity
+    (`extrap_s`), each up to a ceiling; behind a fast one both stay at
+    their defaults."""
 
     def __init__(self, aspect=16.0 / 9.0):
         self.aspect = float(aspect)
         self._slots = (_Slot("L"), _Slot("R"))
+        self._clear_pace()
 
     def reset(self):
         for s in self._slots:
             s.clear()
+        self._clear_pace()
+
+    # -- the tracker's pace --
+    def _clear_pace(self):
+        self._t_result = None      # time of the latest result
+        self._interval = None      # seconds between results, smoothed
+        self._age = 0.0            # a result's age when first shown
+        self._unshown = False      # the latest result has not been sampled
+
+    @property
+    def result_interval(self):
+        """Seconds between tracker results, smoothed; None until two have
+        come. A gap longer than STALE_MAX_S (a pause) is not counted."""
+        return self._interval
+
+    @property
+    def stale_s(self):
+        """How long without a result before a tracked hand counts as lost."""
+        if self._interval is None:
+            return STALE_S
+        return min(max(STALE_S, STALE_RESULTS * self._interval), STALE_MAX_S)
+
+    @property
+    def extrap_s(self):
+        """The longest a hand is carried along its velocity: long enough to
+        reach the next result at the measured pace, within the limits."""
+        if self._interval is None:
+            return EXTRAP_MAX_S
+        return min(max(EXTRAP_MAX_S, self._interval + self._age),
+                   EXTRAP_SLOW_MAX_S)
+
+    def _note_result(self, t):
+        if self._t_result is not None:
+            dt = t - self._t_result
+            if 0.0 < dt <= STALE_MAX_S:
+                self._interval = dt if self._interval is None else (
+                    self._interval + _PACE_ALPHA * (dt - self._interval))
+        self._t_result = t
+        self._unshown = True
+
+    def _note_shown(self, now):
+        if not self._unshown:
+            return
+        self._unshown = False
+        age = now - self._t_result
+        if 0.0 <= age <= STALE_MAX_S:
+            # up at once, down slowly: the limit must cover an old result
+            self._age = max(age, self._age + _PACE_ALPHA * (age - self._age))
 
     # -- in --
     def observe(self, detections, t, aspect=None):
@@ -521,6 +590,7 @@ class Smoother:
             dets.append((p, features(p)))
         dets.sort(key=lambda pf: -pf[1].box)
         dets = dets[:2]
+        self._note_result(t)
         self._expire(t)
         taken = self._match(dets, t)
         for j, (p, f) in enumerate(dets):
@@ -536,10 +606,11 @@ class Smoother:
         ids sticky; a detection no slot claims is a new hand and goes by
         screen side."""
         taken, pairs = {}, []
+        limit = self.extrap_s
         for i, s in enumerate(self._slots):
             if not s.active(t):
                 continue
-            c = s.centre_at(t)
+            c = s.centre_at(t, limit)
             gate = max(MATCH_MIN, MATCH_SPANS * s.feat.box)
             for j, (_p, f) in enumerate(dets):
                 d = float(np.linalg.norm(f.centre - c))
@@ -562,27 +633,30 @@ class Smoother:
         return taken
 
     def _expire(self, t):
+        stale = self.stale_s
         for s in self._slots:
-            if s.seen and t - s.t_obs > STALE_S:
-                s.lose(s.t_obs + STALE_S)
+            if s.seen and t - s.t_obs > stale:
+                s.lose(s.t_obs + stale)
             if s.pts is not None and not s.active(t):
                 s.clear()
 
     # -- out --
     def sample(self, now):
         """The hands at frame time `now`."""
+        self._note_shown(now)
         self._expire(now)
-        return Hands(self._hand(self._slots[0], now),
-                     self._hand(self._slots[1], now),
+        limit = self.extrap_s
+        return Hands(self._hand(self._slots[0], now, limit),
+                     self._hand(self._slots[1], now, limit),
                      t=now, enabled=True, aspect=self.aspect)
 
-    def _hand(self, s, now):
+    def _hand(self, s, now, limit):
         h = Hand(s.side)
         if not s.active(now):
             return h
         p = s.presence(now)
         if s.seen:
-            s.shown = min(max(now - s.t_obs, 0.0), EXTRAP_MAX_S)
+            s.shown = min(max(now - s.t_obs, 0.0), limit)
         # a lost hand stays where it was last shown: the empty result that
         # lost it is stamped earlier than frames already drawn
         shift = s.lead * s.shown

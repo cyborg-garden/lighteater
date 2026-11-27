@@ -379,13 +379,101 @@ def test_a_hand_that_stops_is_not_carried_on():
 
 
 def test_extrapolation_is_capped_when_the_tracker_falls_behind():
+    """Results stop coming while the hand is moving. It is carried on for
+    the limit and no further. At 15 Hz with results 35 ms old the limit is
+    what it takes to reach the next result, a little over the default."""
     sm = _smoother()
-    for i in range(12):
-        sm.observe([hand_points(0.1 + 0.03 * i, 0.5)], i / HZ)
+    stream = [(i / HZ, [hand_points(0.1 + 0.03 * i, 0.5)]) for i in range(12)]
+    _replay(stream, sm=sm)
     t = 11 / HZ
-    x_at = sm.sample(t + H.EXTRAP_MAX_S).L.x
-    x_late = sm.sample(t + H.EXTRAP_MAX_S + 0.1).L.x
+    assert H.EXTRAP_MAX_S <= sm.extrap_s < 0.125
+    x_at = sm.sample(t + sm.extrap_s).L.x
+    x_late = sm.sample(t + sm.extrap_s + 0.1).L.x
+    assert x_at > sm.sample(t + 0.05).L.x + 0.01          # it was moving
     assert x_late == pytest.approx(x_at, abs=1e-6)
+
+
+# ----- a slower tracker ----------------------------------------------------------
+
+def _steady(v=1.0, seconds=4.0, hz=HZ, x0=0.1):
+    """One hand sweeping right at v frame heights a second."""
+    return [(i / hz, [hand_points(x0 + (v / ASPECT) * i / hz, 0.5)])
+            for i in range(int(seconds * hz))]
+
+
+@pytest.mark.parametrize("hz,late", [(15.0, 0.035), (15.0, 0.060),
+                                     (12.0, 0.050), (10.0, 0.080)])
+def test_a_steady_hand_moves_on_every_frame_with_a_slower_tracker(hz, late):
+    """Results that come less often, or older, are still carried to every
+    frame: the limit on how far a hand is moved along its velocity follows
+    the tracker's measured pace. At 60 fps no frame shows the hand
+    standing still, and none makes up for one with a double step."""
+    v = 1.0
+    stream = _steady(v, seconds=3.0, hz=hz)
+    xs = [h.L.x * ASPECT for now, h in _replay(stream, late=late)
+          if 1.5 < now < stream[-1][0]]
+    steps = np.diff(xs)
+    assert steps.min() > 0.5 * v / FPS, "a frame stood still: %.4f" % steps.min()
+    assert steps.max() < 2.0 * v / FPS, "a frame jumped: %.4f" % steps.max()
+
+
+def test_a_fast_tracker_keeps_the_default_limits():
+    sm = _smoother()
+    _replay(_steady(hz=20.0), sm=sm, late=0.03)
+    assert sm.result_interval == pytest.approx(0.05, abs=0.002)
+    assert sm.stale_s == H.STALE_S and sm.extrap_s == H.EXTRAP_MAX_S
+    assert _smoother().stale_s == H.STALE_S          # before any result, too
+    assert _smoother().extrap_s == H.EXTRAP_MAX_S
+    assert _smoother().result_interval is None
+
+
+@pytest.mark.parametrize("every", [0.15, 0.20, 0.26, 0.40])
+def test_a_slow_detector_does_not_make_the_hand_flicker(every):
+    """One result every `every` seconds, each as old as the detection took.
+    A still hand stays tracked on every frame and its span holds."""
+    stream = [(i * every, [hand_points(0.7, 0.5)])
+              for i in range(int(6.0 / every))]
+    sm = _smoother()
+    after = [h.R for now, h in _replay(stream, sm=sm, late=every)
+             if 2.5 < now < stream[-1][0]]
+    full = H.features(H.to_heights(hand_points(0.7, 0.5), ASPECT)).box
+    assert len(after) > 100
+    assert all(h.tracked for h in after)
+    assert min(h.span for h in after) == pytest.approx(full, rel=0.01)
+    assert sm.result_interval == pytest.approx(every, rel=0.05)
+
+
+def test_a_slow_tracker_that_stops_is_still_noticed():
+    """The longer patience has a ceiling. With a result every 0.5 s, a hand
+    whose results stop is lost within STALE_MAX_S and then fades."""
+    stream = [(i * 0.5, [hand_points(0.7, 0.5)]) for i in range(8)]
+    sm = _smoother()
+    _replay(stream, sm=sm, late=0.5)
+    assert sm.stale_s == H.STALE_MAX_S
+    last = stream[-1][0]
+    assert sm.sample(last + H.STALE_MAX_S - 0.02).R.tracked
+    assert not sm.sample(last + H.STALE_MAX_S + 0.02).R.tracked
+    assert not sm.sample(last + H.STALE_MAX_S + H.LOST_S + 0.02).R.on
+
+
+def test_the_carry_limit_has_a_ceiling_however_slow_the_tracker():
+    sm = _smoother()
+    _replay(_steady(v=0.5, seconds=6.0, hz=3.0), sm=sm, late=0.3)
+    assert sm.extrap_s == H.EXTRAP_SLOW_MAX_S
+    t = sm._slots[0].t_obs
+    x_at = sm.sample(t + H.EXTRAP_SLOW_MAX_S).L.x
+    assert sm.sample(t + H.EXTRAP_SLOW_MAX_S + 0.1).L.x == pytest.approx(
+        x_at, abs=1e-6)
+
+
+def test_one_long_gap_does_not_change_the_pace():
+    """A pause in the results (the window was dragged, the tracker
+    restarted) is not the tracker's pace."""
+    sm = _smoother()
+    stream = _steady(hz=20.0, seconds=2.0)
+    late_part = [(t + 5.0, d) for t, d in _steady(hz=20.0, seconds=1.0)]
+    _replay(stream + late_part, sm=sm, late=0.03)
+    assert sm.result_interval == pytest.approx(0.05, abs=0.005)
 
 
 # ----- dropout ---------------------------------------------------------------

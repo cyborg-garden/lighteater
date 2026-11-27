@@ -745,6 +745,55 @@ def test_a_grab_releases_the_autopilot(tmp_path):
     assert host.auto.last_reason == "you took over"
 
 
+def _hints(host):
+    said = []
+    hint = host.hud.toasts.hint
+    host.hud.toasts.hint = lambda text, *a, **k: (said.append((text, a, k)),
+                                                  hint(text, *a, **k))[1]
+    return said
+
+
+def _slow_run(tmp_path, every, knobs_on=True, frames=150):
+    stream = [(i * every, [hand_points(0.7, 0.5)])
+              for i in range(1, int(frames / FPS / every) + 2)]
+    host = _host(tmp_path, frames, tracker=StreamTracker(stream),
+                 knobs_on=knobs_on)
+    said = _hints(host)
+    host.run()
+    return host, [s for s in said if s[0] == S.SLOW_HINT]
+
+
+def test_a_slow_tracker_is_said_once_when_pinch_knobs_are_on(tmp_path):
+    """One result every 0.2 s for five seconds: fewer than two fall inside
+    a pinch's hold. One amber hint says so, once."""
+    host, slow = _slow_run(tmp_path, 0.2)
+    assert len(slow) == 1
+    assert slow[0][1][0] == S.AMBER
+    assert host.ui.hands is True and host.ui.hand_knobs is True   # still on
+    assert host.hand_rig.smoother.result_interval > S.SLOW_RESULT_S
+
+
+def test_a_tracker_at_its_normal_pace_gets_no_slow_hint(tmp_path):
+    _host_, slow = _slow_run(tmp_path, 1 / 15.0)
+    assert slow == []
+
+
+def test_without_pinch_knobs_a_slow_tracker_is_not_mentioned(tmp_path):
+    _host_, slow = _slow_run(tmp_path, 0.2, knobs_on=False)
+    assert slow == []
+
+
+def test_a_slow_start_alone_is_not_a_slow_tracker(tmp_path):
+    """The first results come slowly (the model is warming up), then the
+    tracker settles at 15 Hz. No hint."""
+    stream = [(0.4, [hand_points(0.7, 0.5)]), (0.8, [hand_points(0.7, 0.5)])]
+    stream += [(0.8 + i / 15.0, [hand_points(0.7, 0.5)]) for i in range(1, 70)]
+    host = _host(tmp_path, 150, tracker=StreamTracker(stream), knobs_on=True)
+    said = _hints(host)
+    host.run()
+    assert [s for s in said if s[0] == S.SLOW_HINT] == []
+
+
 def test_in_hidden_a_grab_still_works_but_shows_nothing(tmp_path):
     host, seen = _knob_run(tmp_path, knobs_on=True,
                            overlay=OverlayState.HIDDEN)
