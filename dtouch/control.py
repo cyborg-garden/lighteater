@@ -122,6 +122,30 @@ class Ticket:
         self.op, self.params = op, params
         self.reply = None
         self._done = threading.Event()
+        self._lock = threading.Lock()
+        self._state = "queued"           # queued -> taken | withdrawn
+
+    def take(self):
+        """The loop is about to handle this. False when the caller withdrew
+        it first: a withdrawn request is never run."""
+        with self._lock:
+            if self._state != "queued":
+                return False
+            self._state = "taken"
+            return True
+
+    def withdraw(self):
+        """The caller stops waiting. True when the request was still queued
+        and now never runs; False when the loop already has it."""
+        with self._lock:
+            if self._state != "queued":
+                return False
+            self._state = "withdrawn"
+            return True
+
+    @property
+    def withdrawn(self):
+        return self._state == "withdrawn"
 
     def resolve(self, reply):
         self.reply = reply
@@ -191,12 +215,27 @@ class ControlCore:
         if threading.get_ident() == self._loop_thread:
             return self._execute(op, params)
         t = self.post(op, **params)
-        if not t.wait(timeout):
+        if t.wait(timeout):
+            return t.reply
+        if t.withdraw():
+            # still in the inbox: it is taken back, so "refused" is true
+            # and a caller that asks again does not act twice
             return {"ok": False, "result": "refused", "error": "timeout",
-                    "reason": "the instrument did not answer in %g s"
+                    "reason": "the instrument did not answer in %g s; the "
+                              "request was withdrawn and will not land"
                               % timeout,
-                    "message": "no answer: is the instrument running?"}
-        return t.reply
+                    "withdrawn": True,
+                    "message": "no answer: is the instrument running? "
+                               "(nothing was changed)"}
+        # the loop picked it up as the wait ran out: its answer is the truth
+        if t.wait(CALL_TIMEOUT_S):
+            return t.reply
+        return {"ok": False, "result": "unknown", "error": "timeout",
+                "reason": "the instrument took the request and has not "
+                          "answered; it may still land",
+                "withdrawn": False,
+                "message": "no answer yet: the request may still land, "
+                           "check status before asking again"}
 
     @staticmethod
     def _not_running():
@@ -218,6 +257,8 @@ class ControlCore:
                 t = self._inbox.get_nowait()
             except queue.Empty:
                 break
+            if not t.take():
+                continue                 # its caller gave up and withdrew it
             t.resolve(self._execute(t.op, t.params))
         self._tick_cues(dt)
         self._land_scene()

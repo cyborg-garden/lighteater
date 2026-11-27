@@ -918,3 +918,49 @@ def test_describe_after_the_loop_has_ended_says_not_running(rig):
     d = rig.core.describe()
     assert d["running"] is False and d["active"]["mode"] is None
     assert "value" not in d["modes"]["toy"]["params"]["toy.gain"]
+
+
+# ----------------------------------------------------- a call that times out
+
+def test_a_call_that_times_out_is_withdrawn_and_never_lands(rig):
+    """A timeout used to be reported as refused while the request stayed in
+    the inbox and landed when the loop came round: a client that retried
+    acted twice."""
+    c = rig.core
+    r = c.call("set", timeout=0.05, id="toy.invert", value=True)
+    assert r["ok"] is False and r["error"] == "timeout"
+    assert r["withdrawn"] is True
+    r2 = c.call("do", timeout=0.05, command="toy.poke")
+    assert r2["error"] == "timeout"
+    rig.at(5, lambda: c.watch(), "w")
+    rig.run()
+    assert rig.host.ui.toy_invert is False
+    assert rig.host.mode.poked == 0
+    assert not any(e["event"] in ("set", "do") for e in rig.out["w"]["events"])
+
+
+def test_a_call_the_loop_has_already_picked_up_is_waited_for(rig, monkeypatch):
+    """Withdrawing loses to the loop: once a request is being handled its
+    real answer is the reply, however long the caller meant to wait."""
+    import time
+    c = rig.core
+    release = threading.Event()
+    real = c._op_do
+
+    def slow_do(command, actor="agent"):
+        release.wait(5)
+        return real(command, actor=actor)
+    monkeypatch.setattr(c, "_op_do", slow_do)
+    got = {}
+
+    def caller():
+        got["r"] = c.call("do", timeout=0.2, command="toy.poke")
+    t = threading.Thread(target=caller)
+    t.start()
+    while c._inbox.qsize() == 0:
+        time.sleep(0.005)
+    threading.Timer(0.6, release.set).start()
+    rig.run()
+    t.join(5)
+    assert got["r"]["ok"] and got["r"]["result"] == "applied"
+    assert rig.host.mode.poked == 1
