@@ -551,7 +551,7 @@ class Host:
                  mirror=True, seed=1, preset="abstract", audio=False,
                  panel=True, show=True, max_frames=None, still=None,
                  presets_path="presets.json", state_path="state.json",
-                 rec_dir=None, now=time.monotonic):
+                 rec_dir=None, fps_cap=None, now=time.monotonic):
         self.mode = None
         # injectable clock, same pattern as PerformState: the error rate limit
         # is a TIME window, and a window nothing can advance is untestable
@@ -581,6 +581,12 @@ class Host:
         # where takes are written; None keeps REC_DIR beside the launch dir.
         # The entry point passes the per-user folder (dtouch.paths).
         self.rec_dir = rec_dir
+        # With no window there is no waitKey to pace the loop, and it spins
+        # as fast as the mode can draw. `fps_cap` holds a headless run to a
+        # frame rate (a live session an agent drives); None leaves it flat
+        # out (a render, a test).
+        self.fps_cap = fps_cap
+        self._pace_at = None
 
         self.ui = None
         self.hud = Hud()
@@ -739,6 +745,17 @@ class Host:
         else:
             self.hud.toasts.hint("no agent control running")
         return was
+
+    def _pace(self):
+        """Sleep out the rest of this frame's slot (headless `fps_cap`)."""
+        period = 1.0 / float(self.fps_cap)
+        now = time.monotonic()
+        due = (self._pace_at or now) + period
+        if due > now:
+            time.sleep(due - now)
+            self._pace_at = due
+        else:
+            self._pace_at = now          # running behind: do not try to catch up
 
     def request_stop(self):
         """End the loop at the end of this frame, window or not."""
@@ -2125,6 +2142,8 @@ class Host:
                     break
                 if self.max_frames is not None and count >= self.max_frames:
                     break
+                if self.fps_cap and not self.show:
+                    self._pace()
         finally:
             if self.control is not None:
                 self.control.shutdown()
