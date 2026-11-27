@@ -1,0 +1,441 @@
+"""Hands: where the performer's hands are, and how tightly each one pinches.
+
+This module is the maths and the published shape. It has no camera, no
+thread and no model in it: `Smoother.observe()` takes hand landmarks the way
+a detector returns them, and `Smoother.sample(now)` answers "where are the
+hands at this frame time". The tracker thread lives in `dtouch.hands_track`,
+the shell wiring in `dtouch.hands_shell`.
+
+What a mode reads
+-----------------
+`hands.of(host)` is a `Hands`: two slots, `L` and `R`, by screen side of the
+mirrored picture. Each is a `Hand`:
+
+    on        the hand is present (tracked, or gliding out after a loss)
+    tracked   the detector saw it in its latest result
+    x, y      palm centre in uv: x right, y DOWN, 0..1 (the frame's rows)
+    span      size of the landmark box, in frame heights; eases to 0 when lost
+    pinch     0 (open) .. 1 (thumb and index tips touching)
+    gap       thumb-to-index tip distance, in palm lengths (what pinch is from)
+    facing    1 flat to the camera .. 0 edge-on
+    speed     palm speed, frame heights per second (vx, vy are its parts)
+    tips      (5, 2) fingertip uv: thumb, index, middle, ring, pinky
+    points    (21, 2) all landmarks in uv, MediaPipe's order
+
+An absent hand has span 0 and sits at (-1, -1), off the frame.
+
+Shaders get the same thing as `uniform vec4 uHand[2]` (x, y, span, pinch)
+and `uniform vec2 uTip[10]`; see `dtouch/shaders/hands/` and `set_uniforms`.
+
+How the numbers are made
+------------------------
+Landmarks arrive at the tracker's rate (15-20 Hz) with a little jitter. Each
+slot smooths its 21 points with a One-Euro filter (Casiez, Roussel and Vogel,
+CHI 2012: a low-pass whose cutoff rises with speed, so a resting hand is calm
+and a fast one is not late), then `sample` moves the hand along its measured
+velocity to the frame time, so a 60 fps picture does not see 15 Hz steps.
+
+Left and right are the screen sides of the mirrored frame, and ids are
+sticky: a hand keeps its slot while it is tracked, wherever it goes.
+
+Pinch is the thumb-index tip distance over the PALM size, not over the
+landmark box, because the box changes with every finger that curls.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+# ----- landmark layout (MediaPipe hand landmarks) ------------------------------
+
+N_POINTS = 21
+WRIST, THUMB_TIP, INDEX_MCP, INDEX_TIP = 0, 4, 5, 8
+MIDDLE_MCP, PINKY_MCP = 9, 17
+TIPS = (4, 8, 12, 16, 20)            # thumb, index, middle, ring, pinky
+PALM = (0, 5, 9, 13, 17)             # wrist and the four finger knuckles
+BONES = ((0, 1), (1, 2), (2, 3), (3, 4),
+         (0, 5), (5, 6), (6, 7), (7, 8),
+         (5, 9), (9, 10), (10, 11), (11, 12),
+         (9, 13), (13, 14), (14, 15), (15, 16),
+         (13, 17), (17, 18), (18, 19), (19, 20), (0, 17))
+SIDES = ("L", "R")
+
+# ----- tuning (exported to shaders/hands/hands.json by dtouch.hands_looks) ----
+
+LOST_S = 0.5          # a lost hand's span eases to zero over this long
+APPEAR_S = 0.1        # a new hand's span eases in over this long
+STALE_S = 0.25        # no tracker result for this long counts as lost
+EXTRAP_MAX_S = 0.1    # never move a hand further than this along its velocity
+
+MIN_CUTOFF_HZ = 1.0   # One-Euro: smoothing of a resting hand
+BETA = 8.0            # One-Euro: how fast the cutoff opens with speed
+D_CUTOFF_HZ = 1.0     # One-Euro: smoothing of the speed estimate itself
+VEL_CUTOFF_HZ = 4.0   # smoothing of the velocity used to extrapolate
+
+PINCH_CLOSED = 0.2    # gap (in palm lengths) at and under which pinch is 1
+PINCH_OPEN = 0.7      # gap at and over which pinch is 0
+PALM_WIDTH_GAIN = 1.45   # knuckle width times this is one palm length
+
+MATCH_MIN = 0.3       # a detection this near a slot (frame heights) is that hand
+MATCH_SPANS = 2.0     # ...or within this many of the hand's own spans
+
+_OFF_XY = -1.0
+
+
+# ----- one pose ----------------------------------------------------------------
+
+class Features:
+    """What one set of landmarks says. Lengths are in frame heights."""
+    __slots__ = ("centre", "box", "gap", "pinch", "facing")
+
+    def __init__(self, centre, box, gap, pinch, facing):
+        self.centre, self.box, self.gap = centre, box, gap
+        self.pinch, self.facing = pinch, facing
+
+
+def to_heights(uv, aspect):
+    """uv landmarks -> the same points in frame heights (x times aspect), so
+    a distance means the same thing in every direction."""
+    p = np.array(uv, np.float64)[:, :2]
+    p[:, 0] *= aspect
+    return p
+
+
+def pinch_from_gap(gap):
+    """0 (open) .. 1 (closed) from the thumb-index gap in palm lengths."""
+    return min(max((PINCH_OPEN - gap) / (PINCH_OPEN - PINCH_CLOSED), 0.0), 1.0)
+
+
+def features(pts):
+    """Palm centre, box size, pinch and facing of (21, 2) points given in
+    frame heights (`to_heights`)."""
+    centre = pts[list(PALM)].mean(axis=0)
+    box = float((pts.max(axis=0) - pts.min(axis=0)).max())
+    length = float(np.linalg.norm(pts[MIDDLE_MCP] - pts[WRIST]))
+    width = PALM_WIDTH_GAIN * float(np.linalg.norm(pts[PINKY_MCP]
+                                                   - pts[INDEX_MCP]))
+    palm = max(length, width, 1e-6)
+    gap = float(np.linalg.norm(pts[THUMB_TIP] - pts[INDEX_TIP])) / palm
+    facing = min(length, width) / palm
+    return Features(centre, box, gap, pinch_from_gap(gap), facing)
+
+
+# ----- smoothing -----------------------------------------------------------------
+
+def _alpha(cutoff_hz, dt):
+    tau = 1.0 / (2.0 * math.pi * cutoff_hz)
+    return 1.0 / (1.0 + tau / dt)
+
+
+class OneEuro:
+    """One-Euro filter over an (N, 2) array of points. The cutoff of each
+    point rises with that point's own speed."""
+
+    def __init__(self, min_cutoff=MIN_CUTOFF_HZ, beta=BETA,
+                 d_cutoff=D_CUTOFF_HZ):
+        self.min_cutoff, self.beta, self.d_cutoff = min_cutoff, beta, d_cutoff
+        self.reset()
+
+    def reset(self):
+        self._x = self._dx = self._t = None
+
+    def __call__(self, x, t):
+        x = np.asarray(x, np.float64)
+        if self._x is None:
+            self._x, self._dx, self._t = x.copy(), np.zeros_like(x), t
+            return self._x
+        dt = t - self._t
+        if dt <= 0.0:
+            return self._x                 # a repeated or late sample
+        dx = (x - self._x) / dt
+        self._dx += _alpha(self.d_cutoff, dt) * (dx - self._dx)
+        speed = np.linalg.norm(self._dx, axis=-1, keepdims=True)
+        tau = 1.0 / (2.0 * math.pi * (self.min_cutoff + self.beta * speed))
+        self._x += (x - self._x) / (1.0 + tau / dt)
+        self._t = t
+        return self._x
+
+
+# ----- the published shape ---------------------------------------------------------
+
+class Hand:
+    """One hand at one frame time. See the module docstring for the fields."""
+    __slots__ = ("side", "on", "tracked", "x", "y", "span", "pinch", "gap",
+                 "facing", "speed", "vx", "vy", "presence", "age", "tips",
+                 "points")
+
+    def __init__(self, side):
+        self.side = side
+        self.on = self.tracked = False
+        self.x = self.y = _OFF_XY
+        self.span = self.pinch = self.facing = 0.0
+        self.gap = PINCH_OPEN
+        self.speed = self.vx = self.vy = 0.0
+        self.presence = self.age = 0.0
+        self.tips = np.full((len(TIPS), 2), _OFF_XY, np.float32)
+        self.points = np.full((N_POINTS, 2), _OFF_XY, np.float32)
+
+    def as_dict(self):
+        return {"on": self.on, "tracked": self.tracked, "x": self.x,
+                "y": self.y, "span": self.span, "pinch": self.pinch,
+                "gap": self.gap, "facing": self.facing, "speed": self.speed,
+                "vx": self.vx, "vy": self.vy,
+                "tips": self.tips.tolist()}
+
+
+class Hands:
+    """Both hands at one frame time: `.L`, `.R`, or index 0 / 1 / "L" / "R".
+
+    `enabled` says the Hands switch is on and a tracker is running; with it
+    off both hands are simply absent."""
+    __slots__ = ("L", "R", "t", "enabled", "aspect")
+
+    def __init__(self, left=None, right=None, t=0.0, enabled=False,
+                 aspect=16.0 / 9.0):
+        self.L = left if left is not None else Hand("L")
+        self.R = right if right is not None else Hand("R")
+        self.t, self.enabled, self.aspect = t, enabled, aspect
+
+    def __iter__(self):
+        return iter((self.L, self.R))
+
+    def __getitem__(self, key):
+        if key in (0, "L"):
+            return self.L
+        if key in (1, "R"):
+            return self.R
+        raise KeyError(key)
+
+    @property
+    def count(self):
+        return int(self.L.on) + int(self.R.on)
+
+    def as_dict(self):
+        return {"L": self.L.as_dict(), "R": self.R.as_dict()}
+
+    def uniforms(self):
+        """(uHand, uTip) as float32 arrays shaped (2, 4) and (10, 2): the
+        layout `dtouch/shaders/hands/hands.glsl` declares."""
+        u_hand = np.zeros((2, 4), np.float32)
+        u_tip = np.empty((2 * len(TIPS), 2), np.float32)
+        for i, h in enumerate((self.L, self.R)):
+            u_hand[i] = (h.x, h.y, h.span, h.pinch)
+            u_tip[i * len(TIPS):(i + 1) * len(TIPS)] = h.tips
+        return u_hand, u_tip
+
+
+NO_HANDS = Hands()
+
+
+def of(host):
+    """The hands a mode should read this frame: `host.hands`, or no hands
+    when the host has none (a test stub, a host without the rig)."""
+    return getattr(host, "hands", None) or NO_HANDS
+
+
+def set_uniforms(prog, hands):
+    """Write `uHand` and `uTip` into a moderngl program that includes
+    hands.glsl. A uniform the shader does not use (the GLSL compiler drops
+    it) is skipped."""
+    for name, arr in zip(("uHand", "uTip"), hands.uniforms()):
+        try:
+            uniform = prog[name]
+        except KeyError:
+            continue
+        uniform.write(arr.tobytes())
+
+
+# The last published hands, for consumers built with no host to ask (a matte
+# is constructed by name). The shell publishes once per frame.
+_latest = NO_HANDS
+
+
+def publish(hands):
+    global _latest
+    _latest = hands if hands is not None else NO_HANDS
+
+
+def latest():
+    return _latest
+
+
+# ----- slots -----------------------------------------------------------------------
+
+class _Slot:
+    def __init__(self, side):
+        self.side = side
+        self.filt = OneEuro()
+        self.clear()
+
+    def clear(self):
+        self.filt.reset()
+        self.pts = None            # (21, 2) smoothed, frame heights
+        self.vel = np.zeros(2)     # palm velocity, frame heights per second
+        self.t_obs = 0.0           # time of the last observation
+        self.t_lost = 0.0
+        self.t_first = 0.0
+        self.seen = False          # in the tracker's latest result
+        self.feat = None
+        self._p0, self._pt, self._rising = 0.0, 0.0, False
+
+    def presence(self, t):
+        """0..1, a pure function of time: rises over APPEAR_S while seen,
+        falls over LOST_S once lost."""
+        if self.pts is None:
+            return 0.0
+        age = max(t - self._pt, 0.0)
+        if self._rising:
+            return min(1.0, self._p0 + age / APPEAR_S)
+        return max(0.0, self._p0 - age / LOST_S)
+
+    def active(self, t):
+        """Holding a hand: seen, or still gliding out."""
+        return self.pts is not None and (self.seen or self.presence(t) > 0.0)
+
+    def _turn(self, rising, t):
+        self._p0, self._pt, self._rising = self.presence(t), t, rising
+
+    def centre_at(self, t):
+        """Palm centre predicted at time t (frame heights)."""
+        lead = min(max(t - self.t_obs, 0.0), EXTRAP_MAX_S)
+        return self.feat.centre + self.vel * lead
+
+    def see(self, pts, t, fresh):
+        """One observation of this slot's hand. `fresh` restarts the
+        smoothing at the new position (a different hand took the slot)."""
+        if self.pts is None:
+            fresh = True
+        if fresh:
+            self.filt.reset()
+            self.vel[:] = 0.0
+            self.t_first = t
+            prev = None
+        else:
+            prev = self.feat.centre
+        dt = t - self.t_obs
+        self.pts = self.filt(pts, t)
+        self.feat = features(self.pts)
+        if prev is not None and dt > 0.0:
+            raw = (self.feat.centre - prev) / dt
+            self.vel += _alpha(VEL_CUTOFF_HZ, dt) * (raw - self.vel)
+        self.t_obs = t
+        if not self.seen:
+            self._turn(True, t)
+            self.seen = True
+
+    def lose(self, t):
+        if self.seen:
+            self._turn(False, t)
+            self.seen, self.t_lost = False, t
+
+
+class Smoother:
+    """Detector results in, hands at a frame time out.
+
+    `observe(detections, t)` is called once per tracker result with the
+    time the frame was TAKEN; `sample(now)` once per rendered frame."""
+
+    def __init__(self, aspect=16.0 / 9.0):
+        self.aspect = float(aspect)
+        self._slots = (_Slot("L"), _Slot("R"))
+
+    def reset(self):
+        for s in self._slots:
+            s.clear()
+
+    # -- in --
+    def observe(self, detections, t, aspect=None):
+        """`detections`: a list of (21, 2+) landmark arrays in uv (x right,
+        y down, 0..1) of the mirrored frame. Anything that is not a hand is
+        dropped; more than two hands keeps the two largest."""
+        if aspect:
+            self.aspect = float(aspect)
+        dets = []
+        for d in detections:
+            try:
+                p = to_heights(d, self.aspect)
+            except (TypeError, ValueError, IndexError):
+                continue
+            if p.shape != (N_POINTS, 2) or not np.isfinite(p).all():
+                continue
+            dets.append((p, features(p)))
+        dets.sort(key=lambda pf: -pf[1].box)
+        dets = dets[:2]
+        self._expire(t)
+        taken = self._match(dets, t)
+        for j, (p, _f) in enumerate(dets):
+            slot, fresh = taken[j]
+            self._slots[slot].see(p, t, fresh)
+        used = {slot for slot, _fresh in taken.values()}
+        for i, s in enumerate(self._slots):
+            if i not in used:
+                s.lose(t)
+
+    def _match(self, dets, t):
+        """{detection index: (slot index, fresh)}. Nearest hand first keeps
+        ids sticky; a detection no slot claims is a new hand and goes by
+        screen side."""
+        taken, pairs = {}, []
+        for i, s in enumerate(self._slots):
+            if not s.active(t):
+                continue
+            c = s.centre_at(t)
+            gate = max(MATCH_MIN, MATCH_SPANS * s.feat.box)
+            for j, (_p, f) in enumerate(dets):
+                d = float(np.linalg.norm(f.centre - c))
+                if d <= gate:
+                    pairs.append((d, j, i))
+        used = set()
+        for _d, j, i in sorted(pairs):
+            if j in taken or i in used:
+                continue
+            taken[j] = (i, False)
+            used.add(i)
+        new = sorted((j for j in range(len(dets)) if j not in taken),
+                     key=lambda j: dets[j][1].centre[0])
+        if len(new) == 2:
+            taken[new[0]], taken[new[1]] = (0, True), (1, True)
+        elif len(new) == 1:
+            j = new[0]
+            side = 0 if dets[j][1].centre[0] < 0.5 * self.aspect else 1
+            taken[j] = ((1 - side) if side in used else side, True)
+        return taken
+
+    def _expire(self, t):
+        for s in self._slots:
+            if s.seen and t - s.t_obs > STALE_S:
+                s.lose(s.t_obs + STALE_S)
+            if s.pts is not None and not s.active(t):
+                s.clear()
+
+    # -- out --
+    def sample(self, now):
+        """The hands at frame time `now`."""
+        self._expire(now)
+        return Hands(self._hand(self._slots[0], now),
+                     self._hand(self._slots[1], now),
+                     t=now, enabled=True, aspect=self.aspect)
+
+    def _hand(self, s, now):
+        h = Hand(s.side)
+        if not s.active(now):
+            return h
+        p = s.presence(now)
+        t_ref = now if s.seen else s.t_lost
+        lead = min(max(t_ref - s.t_obs, 0.0), EXTRAP_MAX_S)
+        shift = s.vel * lead
+        f = s.feat
+        pts = (s.pts + shift).astype(np.float32)
+        pts[:, 0] /= self.aspect
+        h.on, h.tracked, h.presence = True, s.seen, p
+        h.points = pts
+        h.tips = pts[list(TIPS)]
+        h.x = float((f.centre[0] + shift[0]) / self.aspect)
+        h.y = float(f.centre[1] + shift[1])
+        h.span = f.box * p
+        h.gap, h.pinch, h.facing = f.gap, f.pinch, f.facing
+        h.vx, h.vy = float(s.vel[0]), float(s.vel[1])
+        h.speed = float(math.hypot(h.vx, h.vy))
+        h.age = max(now - s.t_first, 0.0)
+        return h

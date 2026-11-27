@@ -1,0 +1,316 @@
+"""dtouch.hands: landmark maths, smoothing, left/right slots, the glide.
+
+Everything here runs on synthetic landmarks (tests/hand_fixture.py). No
+camera, no model, no thread: `Smoother.observe` takes what a detector would
+return and `Smoother.sample` is asked for the hands at a frame time.
+"""
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from dtouch import hands as H
+from hand_fixture import ASPECT, hand_points
+
+HZ = 15.0          # tracker rate in these tests
+FPS = 60.0         # render rate
+
+
+def _smoother():
+    return H.Smoother(aspect=ASPECT)
+
+
+def _feed(sm, stream):
+    for t, dets in stream:
+        sm.observe(dets, t)
+
+
+def _settled(cx, cy, n=12, **kw):
+    """A smoother that has watched one still hand for n observations."""
+    sm = _smoother()
+    for i in range(n):
+        sm.observe([hand_points(cx, cy, **kw)], i / HZ)
+    return sm, (n - 1) / HZ
+
+
+# ----- one pose ------------------------------------------------------------
+
+def test_an_open_hand_reads_open_and_a_pinched_one_closed():
+    f_open = H.features(H.to_heights(hand_points(0.5, 0.5, pinch=0.0), ASPECT))
+    f_shut = H.features(H.to_heights(hand_points(0.5, 0.5, pinch=1.0), ASPECT))
+    assert f_open.pinch == 0.0
+    assert f_shut.pinch == 1.0
+    assert f_open.gap > 3.0 * f_shut.gap
+
+
+def test_the_palm_centre_and_span_land_where_the_hand_is():
+    sm, t = _settled(0.3, 0.6, size=0.25)
+    h = sm.sample(t).L
+    assert h.on and h.tracked
+    assert abs(h.x - 0.3) < 0.01 and abs(h.y - 0.6) < 0.01
+    # the landmark box of an open hand 0.25 frame heights long
+    assert 0.20 < h.span < 0.27
+
+
+def test_a_pinch_reads_the_same_near_and_far():
+    near = H.features(H.to_heights(hand_points(0.5, 0.5, size=0.36, pinch=0.6),
+                                   ASPECT))
+    far = H.features(H.to_heights(hand_points(0.5, 0.5, size=0.12, pinch=0.6),
+                                  ASPECT))
+    assert abs(near.gap - far.gap) < 1e-3
+    assert abs(near.pinch - far.pinch) < 1e-3
+
+
+def test_a_hand_turned_edge_on_is_not_facing_the_camera():
+    flat = H.features(H.to_heights(hand_points(0.5, 0.5), ASPECT))
+    edge = H.features(H.to_heights(hand_points(0.5, 0.5, yaw=1.4), ASPECT))
+    assert flat.facing > 0.9
+    assert edge.facing < 0.5
+
+
+def test_landmarks_that_are_not_a_hand_are_ignored():
+    sm = _smoother()
+    bad = [np.full((21, 2), np.nan, np.float32),
+           np.zeros((5, 2), np.float32),
+           "not an array"]
+    sm.observe(bad, 0.0)
+    hands = sm.sample(0.0)
+    assert hands.count == 0
+
+
+# ----- which hand is which ---------------------------------------------------
+
+def test_left_and_right_go_by_screen_side():
+    sm = _smoother()
+    # handed over right-first: the order a detector returns them in is not
+    # the order they are published in
+    sm.observe([hand_points(0.75, 0.5), hand_points(0.2, 0.5)], 0.0)
+    hands = sm.sample(0.0)
+    assert hands.L.x < 0.5 < hands.R.x
+    assert hands["L"] is hands.L and hands[1] is hands.R
+
+
+def test_two_hands_on_one_half_are_still_left_and_right():
+    sm = _smoother()
+    sm.observe([hand_points(0.9, 0.5), hand_points(0.62, 0.5)], 0.0)
+    hands = sm.sample(0.0)
+    assert hands.count == 2
+    assert abs(hands.L.x - 0.62) < 0.02 and abs(hands.R.x - 0.9) < 0.02
+
+
+def test_one_hand_alone_takes_the_side_of_the_screen_it_is_on():
+    sm = _smoother()
+    sm.observe([hand_points(0.8, 0.4)], 0.0)
+    hands = sm.sample(0.0)
+    assert hands.R.on and not hands.L.on
+
+
+def test_ids_stay_with_the_hand_when_hands_cross():
+    """The left hand sweeps to the right of the right hand. It is still L."""
+    sm = _smoother()
+    n = 45
+    for i in range(n):
+        k = i / (n - 1)
+        a = hand_points(0.25 + 0.5 * k, 0.35)      # starts left, ends right
+        b = hand_points(0.75 - 0.5 * k, 0.65)      # starts right, ends left
+        sm.observe([b, a], i / HZ)
+    hands = sm.sample((n - 1) / HZ)
+    assert abs(hands.L.x - 0.75) < 0.03 and abs(hands.L.y - 0.35) < 0.03
+    assert abs(hands.R.x - 0.25) < 0.03 and abs(hands.R.y - 0.65) < 0.03
+
+
+def test_a_hand_keeps_its_id_while_the_other_comes_and_goes():
+    sm = _smoother()
+    for i in range(10):
+        sm.observe([hand_points(0.3, 0.5)], i / HZ)
+    # a second hand appears further LEFT: the first one is still L
+    for i in range(10, 20):
+        sm.observe([hand_points(0.3, 0.5), hand_points(0.1, 0.5)], i / HZ)
+    hands = sm.sample(19 / HZ)
+    assert abs(hands.L.x - 0.3) < 0.02
+    assert abs(hands.R.x - 0.1) < 0.02
+
+
+# ----- smoothing and frame-time extrapolation ---------------------------------
+
+def test_smoothing_calms_a_resting_hand():
+    rng = np.random.default_rng(3)
+    sm = _smoother()
+    raw, out = [], []
+    for i in range(90):
+        t = i / HZ
+        pts = hand_points(0.5, 0.5, jitter=0.004, rng=rng)
+        sm.observe([pts], t)
+        raw.append(H.features(H.to_heights(pts, ASPECT)).centre[1])
+        out.append(sm.sample(t).R.y if sm.sample(t).R.on else sm.sample(t).L.y)
+    assert np.std(out[20:]) < 0.6 * np.std(raw[20:])
+
+
+def test_a_moving_hand_is_extrapolated_to_the_frame_time():
+    """Tracking at 15 Hz with the detector two frames late, drawing at 60:
+    the published hand moves on every frame, and sits nearer the truth than
+    the last observation does."""
+    v = 0.45                                   # uv per second, rightward
+    sm = _smoother()
+
+    def truth(t):
+        return 0.1 + v * t
+
+    xs, err, err_held = [], [], []
+    last_obs_x = None
+    late = 2                                   # frames the detector takes
+    for f in range(int(1.6 * FPS)):
+        now = f / FPS
+        if f >= late and (f - late) % int(FPS / HZ) == 0:
+            taken = (f - late) / FPS           # stamped when the frame was taken
+            sm.observe([hand_points(truth(taken), 0.5)], taken)
+            last_obs_x = truth(taken)
+        h = sm.sample(now).L
+        if now > 0.6:                          # filter has caught the motion
+            xs.append(h.x)
+            err.append(abs(h.x - truth(now)))
+            err_held.append(abs(last_obs_x - truth(now)))
+    assert all(b > a for a, b in zip(xs, xs[1:])), "stair-stepped, not glided"
+    assert np.mean(err) < 0.5 * np.mean(err_held)
+    assert max(err) < 0.015
+
+
+def test_extrapolation_is_capped_when_the_tracker_falls_behind():
+    sm = _smoother()
+    for i in range(12):
+        sm.observe([hand_points(0.1 + 0.03 * i, 0.5)], i / HZ)
+    t = 11 / HZ
+    x_at = sm.sample(t + H.EXTRAP_MAX_S).L.x
+    x_late = sm.sample(t + H.EXTRAP_MAX_S + 0.1).L.x
+    assert x_late == pytest.approx(x_at, abs=1e-6)
+
+
+# ----- dropout ---------------------------------------------------------------
+
+def _glide(sm, t_lost, frames=40):
+    out = []
+    for f in range(frames + 1):
+        now = t_lost + f / FPS
+        out.append((now - t_lost, sm.sample(now)))
+    return out
+
+
+def test_dropout_glides_to_zero_over_half_a_second():
+    """Brief acceptance 3. The hand vanishes from the detector: its span
+    eases to zero over LOST_S, in small steps, and it stays where it was."""
+    sm, t = _settled(0.6, 0.5)
+    before = sm.sample(t).R
+    t_lost = t + 1 / HZ
+    sm.observe([], t_lost)
+    spans = []
+    for age, hands in _glide(sm, t_lost):
+        h = hands.R
+        spans.append(h.span)
+        if age < H.LOST_S - 1e-6:
+            assert h.on and not h.tracked
+            assert h.span > 0.0
+            assert abs(h.x - before.x) < 0.01 and abs(h.y - before.y) < 0.01
+    step = before.span / (H.LOST_S * FPS)
+    drops = [a - b for a, b in zip(spans, spans[1:])]
+    assert all(d >= -1e-9 for d in drops), "span grew while lost"
+    assert max(drops) <= step * 1.05, "span dropped in a jump"
+    assert spans[int(0.25 * FPS)] == pytest.approx(before.span * 0.5, rel=0.1)
+    gone = sm.sample(t_lost + H.LOST_S + 0.05).R
+    assert not gone.on and gone.span == 0.0
+
+
+def test_a_tracker_that_stops_answering_also_glides():
+    sm, t = _settled(0.6, 0.5)
+    full = sm.sample(t).R.span
+    assert sm.sample(t + H.STALE_S - 0.01).R.span == pytest.approx(full)
+    mid = sm.sample(t + H.STALE_S + H.LOST_S / 2).R
+    assert mid.on and mid.span == pytest.approx(full / 2, rel=0.05)
+    assert not sm.sample(t + H.STALE_S + H.LOST_S + 0.01).R.on
+
+
+def test_a_hand_that_comes_straight_back_never_blinks():
+    sm, t = _settled(0.6, 0.5)
+    full = sm.sample(t).R.span
+    t1 = t + 1 / HZ
+    sm.observe([], t1)                                   # one missed frame
+    low = sm.sample(t1 + 1 / HZ - 1e-3).R.span
+    assert 0.5 * full < low < full
+    t2 = t1 + 1 / HZ
+    sm.observe([hand_points(0.6, 0.5)], t2)              # and back
+    assert sm.sample(t2).R.span == pytest.approx(low, rel=0.01)
+    assert sm.sample(t2 + 1 / FPS).R.span > sm.sample(t2).R.span
+    assert sm.sample(t2 + H.APPEAR_S + 0.01).R.span == pytest.approx(full,
+                                                                     rel=0.02)
+
+
+def test_a_new_hand_fades_in_instead_of_popping():
+    sm = _smoother()
+    sm.observe([hand_points(0.6, 0.5)], 0.0)
+    at_once = sm.sample(0.0).R
+    assert at_once.on and at_once.span == 0.0 and abs(at_once.x - 0.6) < 0.01
+    first = sm.sample(1 / FPS).R
+    assert first.on and 0.0 < first.span
+    full = sm.sample(H.APPEAR_S + 0.01).R.span
+    assert first.span < 0.5 * full
+
+
+# ----- what consumers read -----------------------------------------------------
+
+def test_uniform_packing_matches_the_glsl_layout():
+    sm, t = _settled(0.3, 0.6, pinch=1.0)
+    hands = sm.sample(t)
+    u_hand, u_tip = hands.uniforms()
+    assert u_hand.shape == (2, 4) and u_hand.dtype == np.float32
+    assert u_tip.shape == (10, 2) and u_tip.dtype == np.float32
+    L = hands.L
+    assert u_hand[0] == pytest.approx([L.x, L.y, L.span, L.pinch])
+    assert u_hand[0, 3] == 1.0
+    # tips: hand * 5 + finger, thumb first; pinched means thumb meets index
+    assert np.allclose(u_tip[0:5], L.tips)
+    assert np.abs(u_tip[0] - u_tip[1]).max() < 0.02
+    # the absent right hand: span 0 gates it, and it sits off the frame
+    assert u_hand[1, 2] == 0.0
+    assert (u_hand[1, :2] == -1.0).all() and (u_tip[5:] == -1.0).all()
+
+
+def test_no_hands_is_all_zero_span():
+    u_hand, u_tip = H.NO_HANDS.uniforms()
+    assert (u_hand[:, 2] == 0.0).all()
+    assert H.NO_HANDS.count == 0 and not H.NO_HANDS.enabled
+
+
+def test_hands_as_a_dict_beside_the_audio_levels():
+    sm, t = _settled(0.3, 0.6)
+    d = sm.sample(t).as_dict()
+    assert set(d) == {"L", "R"}
+    assert set(d["L"]) >= {"on", "x", "y", "span", "pinch", "speed"}
+    assert d["L"]["on"] is True and d["R"]["on"] is False
+
+
+def test_of_reads_a_host_and_tolerates_one_without_hands():
+    sm, t = _settled(0.3, 0.6)
+    hands = sm.sample(t)
+    assert H.of(SimpleNamespace(hands=hands)) is hands
+    assert H.of(SimpleNamespace()) is H.NO_HANDS
+    assert H.of(None) is H.NO_HANDS
+
+
+def test_the_bus_holds_the_last_published_hands():
+    sm, t = _settled(0.3, 0.6)
+    hands = sm.sample(t)
+    try:
+        H.publish(hands)
+        assert H.latest() is hands
+    finally:
+        H.publish(H.NO_HANDS)
+    assert H.latest() is H.NO_HANDS
+
+
+def test_speed_is_in_frame_heights_per_second():
+    v = 0.45                                             # uv per second in x
+    sm = _smoother()
+    for i in range(30):
+        sm.observe([hand_points(0.1 + v * i / HZ, 0.5)], i / HZ)
+    h = sm.sample(29 / HZ).L if sm.sample(29 / HZ).L.on else sm.sample(29 / HZ).R
+    assert h.speed == pytest.approx(v * ASPECT, rel=0.15)
+    assert h.vx > 0 and abs(h.vy) < 0.05
