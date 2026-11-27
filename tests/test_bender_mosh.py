@@ -390,3 +390,27 @@ def test_the_timer_counts_one_tick_a_frame_at_30_fps_and_half_at_60():
             assert seen == want, dt
     finally:
         BP.mosh = real
+
+
+def test_mosh_waits_for_the_first_bend():
+    """Before the first bend lands the mode shows the unbent camera; MOSH
+    must not tear that, or the first frame's natural colours would stay
+    stuck in the bend's torn blocks."""
+    from types import SimpleNamespace
+    ui = SimpleNamespace()
+    host = SimpleNamespace(ui=ui, res=(W, H), hud=SimpleNamespace(
+        toasts=SimpleNamespace(flash=lambda *a, **k: None, hint=lambda *a, **k: None)))
+    m = BenderMode()
+    m.configure_ui(ui)
+    m.start(host)
+    m._worker.kill()
+    m._worker = None                       # no bend ever arrives
+    m.respawn_at = None
+    ui.bd_mosh_idx = 1
+    scene = DotScene(cam=CAM, r=12.0)
+    try:
+        for x in np.linspace(30, 180, 20):
+            m.step(scene.frame(x, 58), None, DT)
+            assert m.mosh_state.prev is None
+    finally:
+        m.stop()

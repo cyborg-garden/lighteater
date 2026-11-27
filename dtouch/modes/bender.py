@@ -672,10 +672,10 @@ class BenderMode:
                 wipe = ((hand.x * fw - x0) / cw, (hand.y * fh - y0) / ch, r)
         return freeze, wipe
 
-    def _mosh(self, pic, frame_bgr, dt):
-        """MOSH on the working picture (dtouch.bender_post.Mosh); off, it
-        forgets everything, so turning it on starts clean."""
-        if not self.moshing():
+    def _mosh(self, pic, frame_bgr, dt, wait=False):
+        """MOSH on the working picture (dtouch.bender_post.Mosh); off, or
+        told to `wait`, it forgets everything, so it starts clean."""
+        if wait or not self.moshing():
             if self.mosh_state.prev is not None:
                 self.mosh_state.reset()
             return pic
@@ -731,7 +731,9 @@ class BenderMode:
             pic = cv2.cvtColor(cv2.resize(cover_crop(frame_bgr, w / h), (w, h),
                                           interpolation=cv2.INTER_AREA),
                                cv2.COLOR_BGR2RGB)
-        pic = self._mosh(pic, frame_bgr, dt)
+        # MOSH tears bends only: while the unbent camera stands in for a bend
+        # that has not come yet, it waits (and starts clean on the first one)
+        pic = self._mosh(pic, frame_bgr, dt, wait=camera and not self.gave_up)
         pic = post(pic, self.split(), self.copy(),
                    seed=(self.cut.seed % 9973) + 0.5, block=B.BLOCK)
         alpha = B.settle_alpha(self.effect(), self.long(), dt,
