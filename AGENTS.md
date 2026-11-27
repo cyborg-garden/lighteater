@@ -23,7 +23,7 @@ small, composable operator — the "node graph as code":
 | Module             | Role                                                                |
 |--------------------|---------------------------------------------------------------------|
 | `sources.py`       | video/webcam/image/synthetic → luminance grids (TOP)                |
-| `matte.py`         | subject-agnostic interest field: motion / saliency / edges / luma / person |
+| `matte.py`         | subject-agnostic interest field: motion / saliency / edges / luma / person / hands |
 | `field.py`         | grid, luminance Z-displacement, seeded randoms, packing (TOP→POP)   |
 | `particles.py`     | `ParticleFlow` — particles fill a matte, advect by optical flow + curl |
 | `render.py`        | `Renderer` — headless instanced-cube GPU renderer (lights + depth)  |
@@ -36,6 +36,9 @@ small, composable operator — the "node graph as code":
 | `dither.py`        | Bayer / blue-noise / Floyd-Steinberg / Riemersma, gamma-correct     |
 | `circuit_bent.py`  | `CircuitBent` — the SIGNAL post-FX rack (glitch chain + dither)     |
 | `pipeline.py`      | `Op`/`Graph` — wire operators by threading a context dict           |
+| `hands.py`         | hands as a shared input: landmark maths, smoothing, the published `Hands`, the GLSL uniforms |
+| `hands_track.py`   | `Tracker` — hand detection on a worker thread (MediaPipe, optional) |
+| `hands_knobs.py`   | `PinchKnobs` — a held pinch grabs one slider per hand               |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
@@ -56,6 +59,7 @@ modes rack into it):
 | `imgui.py`         | the cv2 widget toolkit the panel and menu draw with                 |
 | `overlay_ui.py`    | `OverlayUI` — a generic walker over a panel spec (the sidebar)      |
 | `presets.py`       | per-mode looks, banks, setlists (v2 JSON) + `state.json` autosave   |
+| `hands_shell.py`   | `HandsRig` — the shell's side of hands: switches, per-frame tick, HUD marks |
 | `live.py`          | thin shim: `live_flow` (shell + ParticlesMode) and `live` (legacy grid) |
 
 Rendering is **headless moderngl** (`create_standalone_context`) → renders to an offscreen FBO,
@@ -74,7 +78,8 @@ deterministic NumPy cores (`field`, `audio`, `fluid`, `particles`, `matte`); smo
 python -m venv .venv && source .venv/bin/activate
 python -m pip install --upgrade pip   # stock macOS pip 21.2 predates PEP 660 (no -e)
 pip install -e .                 # engine only
-pip install -e ".[person,dev]"   # + mediapipe for the person matte, + pytest
+pip install -e ".[person,dev]"   # + mediapipe for the person matte and Hands, + pytest
+python -m dtouch.hands_model     # once, by hand: fetch the hand model Hands needs
 pytest tests/ -q                 # the full suite, a few seconds, no camera needed
 python experiments/05-live-webcam/run.py     # the live instrument (or double-click start.command)
 python experiments/05-live-webcam/run.py --mode dithergirl --still photo.jpg
@@ -125,6 +130,62 @@ and the goldens must run rather than skip.
 - **New experiment:** `experiments/NN-name/` with a `run.py` that composes `dtouch` operators and
   writes `out/*.mp4` + a `_frame0.png`; commit a sample frame under `docs/`.
 
+## Hands: how a mode uses them
+
+Hands is a shared input, like the audio levels: where the performer's two
+hands are and how tightly each pinches. It is switched on from the panel
+(**Hands**, off at boot) and tracked on a worker thread, so `step()` never
+waits for it. Full field list in `dtouch/hands.py`; the shader side in
+`dtouch/shaders/hands/README.md`.
+
+**Read them in `step()`.**
+
+```python
+from dtouch import hands
+
+h = hands.of(self.host)          # a Hands, every frame, never None
+if h.R.on:                       # R / L: right / left of the mirrored picture
+    x, y = h.R.x, h.R.y          # palm centre, uv: x right, y DOWN, 0..1
+    size = h.R.span              # landmark box, frame heights; eases to 0 when lost
+    closed = h.R.pinch           # 0 open .. 1 thumb and index touching
+    tip = h.R.tips[1]            # index fingertip, uv
+```
+
+With Hands off, with mediapipe or the model missing, or with no hands in
+view, both hands are simply absent (`on` False, `span` 0, position (-1, -1)).
+Write the mode so that state is exactly its look without hands, and it needs
+no other branch.
+
+**Give them to a shader.** Build the fragment program with
+`hands.fragment_source(body)` (it prepends the shared include, which declares
+`uniform vec4 uHand[2]` and `uniform vec2 uTip[10]` plus helpers such as
+`handDisc`), and call `hands.set_uniforms(prog, hands.of(self.host))` each
+frame before the draw.
+
+**Follow them with a matte.** Nothing to write: `hands` is a matte kind in
+every matte cycle. It is refused with a toast while Hands is off.
+
+**Offer a pinch knob.** Mark at most one `Slider` per hand in the mode's
+`panel_spec()`: `Slider("Tempo", "ph_gain", 0.4, 2.5, hand="R")`. With
+**Pinch knobs** on, a pinch held 0.3 s grabs it, hand height moves it, opening
+lets go. Only sliders can be hand knobs; pick ones that are safe to sweep
+(no full-frame brightness jump).
+
+Rules for anything that touches hands:
+
+- A mode never starts tracking, loads the model or draws hand marks. The
+  shell's `HandsRig` (`dtouch/hands_shell.py`) owns all three; marks go on
+  the window image only, never into the output or a recording.
+- Nothing downloads the model at runtime. With it absent, Hands toasts
+  `hand model missing - run: python -m dtouch.hands_model` and stays off.
+  That command is the one place hands touch the network.
+- Tests never open the camera. Feed `hands.Smoother.observe()` the synthetic
+  landmarks in `tests/hand_fixture.py`, or hand the rig a scripted tracker
+  (`tests/test_hands_shell.py` shows both).
+- A tuning constant changed in `hands.py`, `hands_track.py` or
+  `hands_knobs.py` comes with `python -m dtouch.hands_looks` (it rewrites
+  `dtouch/shaders/hands/hands.json`).
+
 ## Gotchas (hard-won)
 
 - **macOS camera:** an iPhone Continuity Camera forces the built-in camera to return **all-black**
@@ -146,5 +207,5 @@ and the goldens must run rather than skip.
   recordings never contain the panel, HUD or menu (the mode-switch boot card is the one
   deliberate recorded UI frame). Both are contracts, not habits (DESIGN.md principle 2); a
   change that leaks UI into either is a release blocker.
-- **`presets.json`, `state.json`, their `.bak.json` backups, and `dtouch/assets/*.tflite`** are
-  gitignored (user data / downloaded model).
+- **`presets.json`, `state.json`, their `.bak.json` backups, and `dtouch/assets/*.tflite` /
+  `*.task`** are gitignored (user data / downloaded models).
