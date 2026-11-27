@@ -419,11 +419,6 @@ def _request(sess, method, path, body=None, timeout=10.0, raw=False):
             payload, headers = r.read(), r.headers
     except urllib.error.HTTPError as e:
         payload, headers = e.read(), e.headers
-        if raw:
-            try:
-                return json.loads(payload.decode("utf-8")), headers
-            except ValueError:
-                raise ClientError("the instrument answered HTTP %d" % e.code)
     except (urllib.error.URLError, OSError) as e:
         raise ClientError("could not reach the instrument on port %s (%s)"
                           % (sess["port"], getattr(e, "reason", e)))
@@ -564,8 +559,10 @@ def cmd_describe(args):
             raise
         # nothing running: the static description still answers "what can
         # this instrument do"
+        from . import paths
         from .control import ControlCore
-        host = Host(None, show=False)
+        host = Host(None, show=False, presets_path=paths.presets_file(),
+                    state_path=paths.state_file())
         d = ControlCore(host).describe()
     else:
         d = _request(sess, "GET", "/describe")
@@ -668,8 +665,13 @@ def cmd_snap(args):
     payload, headers = _request(sess, "GET", "/snapshot.%s%s"
                                 % ("jpg" if fmt == "jpg" else "png", q),
                                 raw=True)
-    if isinstance(payload, dict):                    # a refusal, not a picture
-        return _finish(payload, args)
+    if not str(headers.get("Content-Type", "")).startswith("image/"):
+        # the instrument's answer in words (no frame yet, not running): a
+        # refusal is printed, never saved as if it were a picture
+        try:
+            return _finish(json.loads(payload.decode("utf-8")), args)
+        except ValueError:
+            raise ClientError("the instrument did not send a picture")
     path = os.path.abspath(os.path.expanduser(path))
     with open(path, "wb") as f:
         f.write(payload)

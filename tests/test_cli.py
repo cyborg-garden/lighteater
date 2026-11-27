@@ -433,3 +433,28 @@ def test_the_sixty_second_loop_against_a_real_headless_instrument(capsys,
         if proc.poll() is None:
             proc.terminate()
             proc.wait(10)
+
+
+def test_snap_never_saves_a_refusal_as_a_picture(live, capsys, tmp_path,
+                                                 monkeypatch):
+    monkeypatch.setattr(live.core, "_op_snapshot", lambda: {
+        "ok": False, "result": "refused", "error": "no_frame",
+        "reason": "no frame has been drawn yet",
+        "message": "refused: no frame has been drawn yet"})
+    target = tmp_path / "x.png"
+    code, out, _ = run(capsys, "snap", str(target))
+    assert code == 1 and "no frame has been drawn yet" in out
+    assert not target.exists()
+
+
+def test_describe_with_nothing_running_reads_looks_from_the_user_folder(
+        capsys, tmp_path, monkeypatch):
+    from dtouch import paths, presets
+    os.makedirs(paths.data_dir(), exist_ok=True)
+    presets.save("mine", {"fade": 0.9}, path=paths.presets_file(),
+                 mode="particles")
+    monkeypatch.chdir(tmp_path)                       # not the launch folder's
+    code, body = run_json(capsys, "describe")
+    names = [l["name"] for l in body["modes"]["particles"]["looks"]]
+    assert "mine" in names and "abstract" in names
+    assert not (tmp_path / "presets.json").exists()
