@@ -213,6 +213,12 @@ class OneEuro:
     def reset(self):
         self._x = self._dx = self._t = None
 
+    def scale_x(self, k):
+        """The x unit changed by a factor k: carry the state over."""
+        if self._x is not None:
+            self._x[:, 0] *= k
+            self._dx[:, 0] *= k
+
     def __call__(self, x, t):
         x = np.asarray(x, np.float64)
         if self._x is None:
@@ -444,6 +450,18 @@ class _Slot:
             self._turn(False, t)
             self.seen, self.t_lost = False, t
 
+    def scale_x(self, k):
+        """A frame height is now 1/k of the old one along x (the camera's
+        aspect changed): the hand keeps its place in the picture."""
+        if self.pts is None:
+            return
+        self.filt.scale_x(k)               # self.pts is the filter's state
+        self.feat = features(self.pts)
+        for v in (self.vel, self.lead, self._step):
+            v[0] *= k
+        if self._seen_at is not None:
+            self._seen_at = self._seen_at * (k, 1.0)
+
 
 class Smoother:
     """Detector results in, hands at a frame time out.
@@ -464,7 +482,11 @@ class Smoother:
         """`detections`: a list of (21, 2+) landmark arrays in uv (x right,
         y down, 0..1) of the mirrored frame. Anything that is not a hand is
         dropped; more than two hands keeps the two largest."""
-        if aspect:
+        if aspect and float(aspect) != self.aspect:
+            # stored points are in frame heights: x is uv times the aspect
+            k = float(aspect) / self.aspect
+            for s in self._slots:
+                s.scale_x(k)
             self.aspect = float(aspect)
         dets = []
         for d in detections:

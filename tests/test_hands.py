@@ -405,6 +405,31 @@ def test_a_moving_hand_that_is_lost_stops_where_it_was_last_shown(v):
     assert all(a >= b for a, b in zip(spans, spans[1:])) and spans[-1] < 0.02
 
 
+@pytest.mark.parametrize("old,new", [(16 / 9, 4 / 3), (4 / 3, 16 / 9),
+                                     (16 / 9, 9 / 16)])
+def test_a_camera_that_changes_shape_does_not_move_a_still_hand(old, new):
+    """The frame goes from one aspect to another mid-run (a camera swap)
+    while a hand is held still at the same place in the picture. The hand
+    stays put and does not read as moving."""
+    sm = H.Smoother(aspect=old)
+    t_swap = 1.0
+    stream = [(i / HZ, [hand_points(0.7, 0.5, size=0.2,
+                                    aspect=old if i / HZ < t_swap else new)])
+              for i in range(int(2.0 * HZ))]
+    trace = _replay(stream, sm=sm,
+                    aspect=lambda t: old if t < t_swap else new)
+    after = [h.R for now, h in trace if now > t_swap - 0.1]
+    assert len(after) > 50 and all(h.on for h in after)
+    assert max(abs(h.x - 0.7) for h in after) < 0.002
+    assert max(abs(h.y - 0.5) for h in after) < 0.002
+    assert max(h.speed for h in after) < 0.02
+    assert all(h.tracked for h in after)
+    assert trace[-1][1].aspect == pytest.approx(new)
+    assert trace[-1][1].R.span == pytest.approx(
+        H.features(H.to_heights(hand_points(0.7, 0.5, size=0.2, aspect=new),
+                                new)).box, rel=0.02)
+
+
 def test_a_tracker_that_stops_answering_also_glides():
     sm, t = _settled(0.6, 0.5)
     full = sm.sample(t).R.span
