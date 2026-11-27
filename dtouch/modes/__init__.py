@@ -28,10 +28,11 @@ mode to the menu, key table, and preset store.
 """
 from .bender import BenderMode
 from .dithergirl import DitherGirlMode
+from .lag import LagMode
 from .particles import ParticlesMode
 from .physarum import PhysarumMode
 
-REGISTRY = [ParticlesMode, DitherGirlMode, PhysarumMode, BenderMode]
+REGISTRY = [ParticlesMode, DitherGirlMode, PhysarumMode, BenderMode, LagMode]
 
 
 def mode_by_id(mode_id):

@@ -1,0 +1,67 @@
+# lag shaders: shared with the browser
+
+Lag: every pixel looks a different distance into the past. A still body is
+live; whatever moves arrives late and fans into red, green and blue ghosts.
+The single source of truth for the Python host (`dtouch/lag_gl.py`,
+moderngl, GL 3.3 core) and for a WebGL2 page, which would vendor this
+directory verbatim. No page runs it yet.
+
+The rules are the physarum unit's (see `../physarum/README.md`): no
+`#version` and no `precision` lines (each host prepends its own), the GLSL
+3.30 and ES 3.00 intersection only, no integer `%`, `layout(location = 0)`
+on every fragment output. `tests/test_lag.py` lints every file, compiles the
+programs under `#version 330 core`, and holds `lag.json` to its exporter.
+
+It reads two other shared units, on the same context: the flow unit's
+`energy` and `charge` (`../flow/`) and the frame history (`../history/`). It
+reads hands (`../hands/`) when the host has them.
+
+| file | what |
+|------|------|
+| `quad.vert` | every pass's full-screen triangle, attribute-less; `v_uv` 0..1 on texel centres |
+| `fresh.frag` | fresh motion: energy times one minus charge, at the flow grid |
+| `reduce.frag` | the most fresh motion per block: the cell grid (16 x 9) and the bands (1 x 18) |
+| `blur.frag` | one axis of a Gaussian blur; across then down gives the smooth shape's trail |
+| `delay.frag` | the delay map D one frame on (240 x 135, slices). Needs `../hands/hands.glsl` in front |
+| `out.frag` | the picture at the output size. Needs `../history/history.glsl` in front |
+| `lag.json` | `dtouch.lag.LAG`, the shapes and the looks, by `python -m dtouch.lag_looks` |
+
+## Per frame
+
+1. Push the camera into the history; step the flow unit on it.
+2. `fresh.frag` into a flow-sized R16F target.
+3. `reduce.frag` into the cell grid and into the bands (`u_blocks` = the
+   target's size). `blur.frag` across, then down, into the trail.
+4. Read the cell grid back. `activity` is
+   `smoothstep(activityLo, activityHi, the busiest cell)`, smoothed over
+   `activityTau`; the centre of motion is the cells' energy-weighted mean,
+   smoothed over `centreTau`, and kept where it was when nothing moves.
+5. `delay.frag` from last frame's D into this frame's (ping-pong, LINEAR).
+6. `out.frag` at the output size, sampling D with its linear filter.
+
+## The rules a host keeps
+
+- **No motion, no delay.** Every shape's field is 0 on a still scene: the
+  smooth, tiles and rows fields are gain times fresh motion; rings and Flip
+  are multiplied by `activity`. D falls to 0 and the picture is the live
+  camera plus the grain.
+- **Time never cuts.** `u_slew` is `(rise, fall) / (1 + 2a)` slices a frame
+  (`dtouch.lag.slew`), and the host moves `a` by at most `prismMax *
+  prismSlew` a frame (`dtouch.lag.step_prism`). Red's age `D * (1 + 2a)`
+  then moves under one slice a frame, which is the history unit's rule.
+- **Camera uv.** The flow fields, the history and hands are in the camera
+  picture's uv (x right, y down the rows). D and the output are in output
+  uv; `u_crop` maps one to the other, cover-fit (`dtouch.lag.cover_crop`).
+
+## Uniforms
+
+`delay.frag`: `u_prev`, `u_trail`, `u_cells`, `u_rows` (samplers), `u_crop`
+(vec4), `u_shape` (0 smooth, 1 tiles, 2 rows, 3 rings), `u_flip` (0 or 1),
+`u_activity`, `u_centre` (camera uv), `u_aspect` (camera w / h), `u_gain`
+(smoothGain, cellGain, rowGain), `u_ring` (ringReach, ringBands), `u_depth`
+(slices), `u_slew` (rise, fall), `u_handRadius`, and the hands include's
+`uHand`, `uTip`.
+
+`out.frag`: `u_cam`, `u_delay` (samplers), `u_crop`, `u_prism` (a),
+`u_liveBelow`, `u_grain`, `u_seed`, and the history include's `u_hist`,
+`u_histGrid`, `u_histTile`, `u_histHead`.
