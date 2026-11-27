@@ -86,7 +86,7 @@ SCENE_HINT = "one change every half second - yours lands next"
 SCENE_HINT_DROP = "one change every half second"
 
 AUTO_RELEASE_KEYS = frozenset(
-    [ord(c) for c in "0123456789[],.-=_+xpdoj"]
+    [ord(c) for c in "0123456789[],.-=_+xpdoju"]
 )
 
 REC_DIR = "out"        # recordings land beside the launch dir; created on first take

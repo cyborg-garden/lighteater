@@ -1,0 +1,510 @@
+"""Chrome: the performer poured as liquid metal (dtouch/modes/chrome.py).
+
+The brief's acceptance checks, each against the real GLSL unit stepped by
+the mode (GPU tests skip where no GL context can be made):
+
+1. legibility: the lit picture follows the performer (correlation with the
+   body above 0.6 at the default look);
+2. motion is perceptible at Melt 0.3, and moving input differs clearly from
+   still input;
+3. the picture never settles on a still performer (the light drifts), but it
+   stays calm (tiny frame-to-frame change), and an empty room is black;
+4. the pre-blur holds on a noisy webcam (no foil crumble, no flicker);
+5. flash: a performer stepping in, a camera exposure jump, a Fold change, a
+   look change and a fast dance never change mean luminance by 10% in a
+   frame, and a held Y takes the shared budget.
+
+Plus the CPU maths (dtouch.chrome), the tables, the shared-unit lint and the
+mode's wiring.
+"""
+import json
+import math
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from dtouch import chrome as C
+from dtouch import chrome_looks
+from dtouch.chrome_gl import CHROME_DIR, ChromeGLUnavailable
+from dtouch.menu import registry_cards
+from dtouch.modes import REGISTRY, mode_by_id
+from dtouch.modes.chrome import ChromeMode
+from dtouch.shell import AUTO_RELEASE_KEYS, Host
+
+from test_physarum_gl import _lint_es300
+from test_shell import SyntheticSource
+
+RES = (192, 108)
+FLOOR = 0.75          # tests/test_perceptibility.py's floor, uint8 mean-abs-diff
+FPS = 30
+DT = 1.0 / FPS
+SHADERS = ("quad.vert", "height.frag", "fold.frag", "shade.frag")
+
+
+# ----- the synthetic performer ----------------------------------------------
+
+def body(w=320, h=180, cx=0.5, arm=0.0, lift=0.0, bright=200, bg=18):
+    """A bright figure on a dark room: head, torso, two arms and two legs.
+    `arm` swings the right arm (radians), `cx` moves the whole body, `lift`
+    raises it. Returns (frame_bgr, mask float 0..1)."""
+    m = np.zeros((h, w), np.uint8)
+    x0, y0 = int(cx * w), int((0.5 - lift) * h)
+    s = h / 180.0
+    cv2.circle(m, (x0, y0 - int(52 * s)), int(13 * s), 255, -1)
+    cv2.ellipse(m, (x0, y0), (int(20 * s), int(36 * s)), 0, 0, 360, 255, -1)
+    sh_l, sh_r = (x0 - int(18 * s), y0 - int(28 * s)), (x0 + int(18 * s), y0 - int(28 * s))
+    cv2.line(m, sh_l, (sh_l[0] - int(30 * s), sh_l[1] + int(30 * s)), 255, int(9 * s))
+    a = -0.8 + arm
+    end = (int(sh_r[0] + 40 * s * math.cos(a)), int(sh_r[1] + 40 * s * math.sin(a)))
+    cv2.line(m, sh_r, end, 255, int(9 * s))
+    for dx in (-10, 10):
+        cv2.line(m, (x0 + int(dx * s), y0 + int(30 * s)),
+                 (x0 + int(dx * 2 * s), y0 + int(80 * s)), 255, int(11 * s))
+    mask = m.astype(np.float32) / 255.0
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    shade = 0.8 + 0.2 * np.sin(xx / 9.0) * np.cos(yy / 11.0)
+    img = bg + (bright * shade - bg) * mask
+    frame = cv2.cvtColor(np.clip(img, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+    return frame, mask
+
+
+def _host(res=RES):
+    toasts = SimpleNamespace(flash=lambda *a, **k: None, hint=lambda *a, **k: None)
+    return SimpleNamespace(ui=SimpleNamespace(), res=res, hud=SimpleNamespace(toasts=toasts))
+
+
+def _mode(look=C.SAFE_LOOK, res=RES, **ui):
+    """A started chrome mode on the luma matte (deterministic: the
+    synthetic room is dark and the body bright), its UI on `look`."""
+    host = _host(res)
+    m = ChromeMode(matte="luma")
+    try:
+        m.start(host)
+    except RuntimeError as e:
+        pytest.skip("no GL context available (CI): %s" % e)
+    m.configure_ui(host.ui)
+    cfg = C.LOOKS[look]
+    host.ui.cr_melt, host.ui.cr_sheen, host.ui.cr_void = cfg["melt"], cfg["sheen"], cfg["void"]
+    host.ui.cr_fold_idx = C.FOLD_LABELS.index(cfg["fold"])
+    host.ui.cr_metal_idx = C.METAL_NAMES.index(cfg["metal"])
+    for k, v in ui.items():
+        setattr(host.ui, k, v)
+    return m
+
+
+def _run(m, frames):
+    """Step the mode over an iterable of BGR frames; float32 outputs."""
+    try:
+        return [m.step(f, None, DT).astype(np.float32) for f in frames]
+    finally:
+        pass
+
+
+def _lum(rgb):
+    return (rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722) / 255.0
+
+
+def _mad(a, b):
+    return float(np.abs(a - b).mean())
+
+
+def _still(n, **kw):
+    f, _ = body(**kw)
+    return [f] * n
+
+
+def _waving(n, speed=6.0, **kw):
+    return [body(arm=0.9 * math.sin(speed * i * DT), **kw)[0] for i in range(n)]
+
+
+# ----- the CPU maths ---------------------------------------------------------
+
+def test_melt_curve_is_perceptual_and_bass_loosens():
+    tight, low, runny = C.melt_params(0.0), C.melt_params(0.3), C.melt_params(1.0)
+    # the bottom third of the slider already does more than half the work
+    assert (low["keep"] - tight["keep"]) > 0.5 * (runny["keep"] - tight["keep"])
+    assert tight["slide"] == 0.0 < low["slide"] < runny["slide"]
+    assert C.melt_params(0.3, bass=1.0)["keep"] > low["keep"]
+    assert C.melt_params(5.0) == C.melt_params(1.0)
+
+
+def test_fold_change_is_a_fade_never_a_cut():
+    w = (0.0, 1.0, 0.0)
+    seen = [w]
+    for _ in range(40):
+        w = C.fold_weights_step(w, 4, DT)
+        seen.append(w)
+        assert abs(sum(w) - 1.0) < 1e-9
+    steps = [abs(b[2] - a[2]) for a, b in zip(seen, seen[1:])]
+    # at least a third of a second from one fold to the next
+    assert max(steps) <= DT / 0.3 + 1e-9
+    assert seen[-1] == (0.0, 0.0, 1.0)
+
+
+def test_seam_follows_the_performer_slowly_and_holds_on_an_empty_room():
+    seam = (0.5, 0.5)
+    seam = C.seam_step(seam, (0.9, 0.5, 0.2), DT)
+    assert 0.5 < seam[0] < 0.55
+    for _ in range(int(3 / DT)):
+        seam = C.seam_step(seam, (0.9, 0.5, 0.2), DT)
+    assert abs(seam[0] - 0.9) < 0.01
+    assert C.seam_step(seam, None, DT) == seam
+
+
+def test_centroid_of_a_matte():
+    m = np.zeros((20, 40), np.float32)
+    m[:, 30:] = 1.0
+    cx, cy, mass = C.matte_centroid(m)
+    assert abs(cx - 35 / 40) < 1e-6 and abs(cy - 0.5) < 1e-6 and mass == 0.25
+    assert C.matte_centroid(np.zeros((8, 8), np.float32)) is None
+
+
+def test_exposure_is_slow_and_bounded():
+    e = 1.0
+    e1 = C.expo_step(e, 0.05, DT)
+    assert 1.0 < e1 < 1.05
+    for _ in range(600):
+        e = C.expo_step(e, 0.01, DT)
+    assert e <= C.CHROME["expo_hi"] + 1e-9
+    assert C.expo_step(1.2, None, DT) == 1.2
+
+
+def test_body_source_is_zero_off_the_body_and_follows_the_matte():
+    f, mask = body()
+    luma = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+    src = C.body_source(luma, mask, 2.0)
+    assert src.shape == (C.SIM_H, C.SIM_W)
+    small = cv2.resize(mask, (C.SIM_W, C.SIM_H))
+    assert src[small > 0.9].mean() > 0.5
+    assert src[cv2.dilate(small, np.ones((15, 15))) < 0.01].max() < 1e-3
+
+
+# ----- tables, the shared unit, wiring --------------------------------------
+
+def test_looks_sit_inside_the_knobs_and_land_on_the_safe_look():
+    assert ChromeMode().safe_look() == C.SAFE_LOOK in ChromeMode.BUILTIN
+    assert 2 <= len(C.LOOKS) <= 4
+    for name, look in C.LOOKS.items():
+        for k in ("melt", "sheen", "void"):
+            assert 0.0 <= look[k] <= 1.0, (name, k)
+        assert look["fold"] in C.FOLD_LABELS and look["metal"] in C.METALS
+    # the default is the brief's: 2-fold dark chrome, orange/blue fringes
+    assert C.LOOKS[C.SAFE_LOOK] == dict(melt=0.4, sheen=0.35, fold="2", void=0.25,
+                                        metal="ember")
+
+
+def test_chrome_json_matches_the_tables():
+    with open(chrome_looks.CHROME_JSON_PATH, encoding="utf-8") as fh:
+        assert fh.read() == chrome_looks.dumps(), \
+            "run: python -m dtouch.chrome_looks"
+    assert json.loads(chrome_looks.dumps())["chrome"]["safeLook"] == C.SAFE_LOOK
+
+
+@pytest.mark.parametrize("name", SHADERS)
+def test_shaders_stay_inside_the_shared_subset(name):
+    with open("%s/%s" % (CHROME_DIR, name), encoding="utf-8") as fh:
+        body_src = fh.read()
+    assert "browser-shared: dtouch/shaders/chrome" in body_src
+    assert "#version" not in body_src and "precision " not in body_src
+    assert "—" not in body_src
+    _lint_es300(name, body_src)
+
+
+def test_registered_on_a_free_key():
+    assert ChromeMode in REGISTRY and mode_by_id("chrome") is ChromeMode
+    assert ChromeMode.key == "u"
+    keys = [getattr(m, "key", m.id[:1]) for m in REGISTRY]
+    assert len(keys) == len(set(keys))
+    assert "u" not in set("sgariqm")
+    assert ord("u") in AUTO_RELEASE_KEYS
+    assert any(c.id == "chrome" and c.key == "u" for c in registry_cards())
+
+
+def test_start_stop_idempotent_and_headless():
+    m = _mode()
+    out = m.step(body()[0], None, DT)
+    assert out.shape == (RES[1], RES[0], 3) and out.dtype == np.uint8
+    m.stop()
+    m.stop()
+    m.start(m.host)
+    m.step(body()[0], None, DT)
+    m.stop()
+
+
+def test_boots_through_the_shell_and_y_steps_the_fold(tmp_path):
+    host = Host(ChromeMode(matte="luma"), source=SyntheticSource(), res=RES,
+                show=False, preset=None, max_frames=3,
+                presets_path=str(tmp_path / "p.json"), state_path=str(tmp_path / "s.json"))
+    host.run()
+    try:
+        if host.mode.gl is None and host.mode.host is None:
+            pytest.skip("no GL context available (CI)")
+        host._wire_keys()
+        cmd = host.reg.get("chrome.fold")
+        assert cmd is not None and cmd.key == "y"
+        assert getattr(cmd.run, "_scene_gated", False)
+    finally:
+        host.mode.stop()
+
+
+# ----- the acceptance checks (GPU) ------------------------------------------
+
+def test_legibility_the_metal_is_the_performer():
+    """Acceptance 1: at the default look the lit picture correlates with the
+    body above 0.6. The body stands at the frame's centre (a 2-fold mirror of
+    a centred body is the body)."""
+    m = _mode()
+    try:
+        frames = _run(m, _still(45))
+    finally:
+        m.stop()
+    _, mask = body()
+    mask = cv2.resize(mask, RES)
+    lit = (_lum(frames[-1]) > 3.0 / 255).astype(np.float32)
+    r = np.corrcoef(lit.ravel(), mask.ravel())[0, 1]
+    assert r > 0.6, r
+
+
+def test_legibility_with_the_fold_off_off_centre():
+    m = _mode(cr_fold_idx=0)
+    try:
+        frames = _run(m, _still(45, cx=0.3, arm=0.6))
+    finally:
+        m.stop()
+    _, mask = body(cx=0.3, arm=0.6)
+    lit = (_lum(frames[-1]) > 3.0 / 255).astype(np.float32)
+    r = np.corrcoef(lit.ravel(), cv2.resize(mask, RES).ravel())[0, 1]
+    assert r > 0.6, r
+
+
+def test_an_empty_room_is_black():
+    """No performer, nothing moves: the owner's 'moves by itself in an empty
+    room' rejection."""
+    rng = np.random.default_rng(3)
+    room = [np.clip(18 + rng.normal(0, 3, (180, 320, 3)), 0, 255).astype(np.uint8)
+            for _ in range(60)]
+    m = _mode()
+    try:
+        frames = _run(m, room)
+    finally:
+        m.stop()
+    assert max(float(f.max()) for f in frames[-30:]) <= 2.0
+    assert max(_mad(a, b) for a, b in zip(frames[-30:], frames[-29:])) < 0.05
+
+
+def test_a_still_performer_is_calm_but_never_frozen():
+    """Acceptance 3 and the calm rule: a held pose settles into a cast whose
+    frame-to-frame change is tiny, while the light keeps drifting over it."""
+    m = _mode()
+    try:
+        frames = _run(m, _still(int(6 / DT)))
+    finally:
+        m.stop()
+    tail = frames[int(2 / DT):]
+    calm = max(_mad(a, b) for a, b in zip(tail, tail[1:]))
+    assert calm < 0.3, calm
+    assert _mad(tail[0], tail[-1]) > FLOOR, "the cast froze"
+
+
+def test_moving_differs_clearly_from_still():
+    """The perceptibility check the task asks for: the same performer moving
+    and holding still give clearly different pictures, and the moving one
+    changes much more frame to frame."""
+    n = int(2 / DT)
+    m = _mode()
+    try:
+        still = _run(m, _still(n))
+    finally:
+        m.stop()
+    m = _mode()
+    try:
+        moving = _run(m, _waving(n))
+    finally:
+        m.stop()
+    between = np.mean([_mad(a, b) for a, b in zip(still[-20:], moving[-20:])])
+    assert between > 4 * FLOOR, between
+    d_still = np.mean([_mad(a, b) for a, b in zip(still[-20:], still[-19:])])
+    d_moving = np.mean([_mad(a, b) for a, b in zip(moving[-20:], moving[-19:])])
+    assert d_moving > 10 * max(d_still, 0.02), (d_moving, d_still)
+
+
+def _dot_frames(n, moving):
+    out = []
+    for i in range(n):
+        t = i / (n - 1) if moving else 0.0
+        f = np.full((180, 320, 3), 18, np.uint8)
+        cv2.circle(f, (int(60 + 200 * t), int(40 + 100 * t)), 16, (220, 220, 220), -1)
+        out.append(f)
+    return out
+
+
+def test_a_moving_dot_carves_at_melt_0_3():
+    """Acceptance 2: a bright dot sweeping a diagonal at Melt 0.3 is above
+    the perceptibility floor against the dot held still, and Melt 0.3 is
+    already distinct from Melt 0 (the metal it leaves runs)."""
+    n = int(3 / DT)
+    runs = {}
+    for key, melt, moving in (("still", 0.3, False), ("move", 0.3, True),
+                              ("tight", 0.0, True)):
+        m = _mode(cr_melt=melt, cr_fold_idx=0)
+        try:
+            runs[key] = _run(m, _dot_frames(n, moving))
+        finally:
+            m.stop()
+    tail = slice(-8, None)
+
+    def d(a, b):
+        return np.mean([_mad(x, y) for x, y in zip(runs[a][tail], runs[b][tail])])
+
+    assert d("still", "move") > FLOOR
+    assert d("tight", "move") > FLOOR
+
+
+def test_motion_makes_ripples_and_stillness_makes_none():
+    m = _mode()
+    try:
+        _run(m, _still(40))
+        quiet = np.abs(m.gl.fields()["wave"]).max()
+        _run(m, _waving(20, speed=10.0))
+        loud = np.abs(m.gl.fields()["wave"]).max()
+    finally:
+        m.stop()
+    assert quiet < 1e-3
+    assert loud > 0.02
+
+
+def test_pre_blur_holds_on_a_noisy_webcam():
+    """Acceptance 4: sensor noise (sigma 10 of 255, fresh each frame) on a
+    still body adds no crumbled foil detail and no flicker."""
+    rng = np.random.default_rng(7)
+    clean_f, _ = body()
+    noisy = [np.clip(clean_f + rng.normal(0, 10, clean_f.shape), 0, 255).astype(np.uint8)
+             for _ in range(60)]
+    m = _mode()
+    try:
+        clean = _run(m, [clean_f] * 60)
+    finally:
+        m.stop()
+    m = _mode()
+    try:
+        noise = _run(m, noisy)
+    finally:
+        m.stop()
+
+    def detail(f):
+        return float(np.abs(cv2.Laplacian(_lum(f).astype(np.float32), cv2.CV_32F)).mean())
+
+    assert detail(noise[-1]) < 1.5 * detail(clean[-1]) + 1e-4
+    flicker = np.mean([_mad(a, b) for a, b in zip(noise[-20:], noise[-19:])])
+    assert flicker < 1.5, flicker
+
+
+# ----- flash -----------------------------------------------------------------
+
+def _jumps(frames):
+    lums = [float(_lum(f).mean()) for f in frames]
+    return [abs(b - a) for a, b in zip(lums, lums[1:])]
+
+
+def _flashes(frames, thresh=0.1):
+    """WCAG pairs: opposing luminance changes over `thresh`."""
+    lums = [float(_lum(f).mean()) for f in frames]
+    signs, last = [], lums[0]
+    for v in lums[1:]:
+        if abs(v - last) > thresh:
+            signs.append(np.sign(v - last))
+            last = v
+    return sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+
+
+def _big_body(**kw):
+    """A performer filling most of the frame: the worst case for a cut."""
+    return body(w=320, h=180, bright=245, **kw)
+
+
+def test_a_performer_stepping_in_pours_rather_than_cuts():
+    """A body that appears from one frame to the next pours in: its metal
+    rises no faster than half a second from nothing to full, and the
+    picture never jumps."""
+    empty = np.full((180, 320, 3), 18, np.uint8)
+    big = cv2.resize(_big_body()[0], (160, 90))
+    big = cv2.resize(cv2.dilate(big, np.ones((25, 25), np.uint8)), (320, 180))
+    m = _mode(look="mercury", cr_void=0.0)
+    frames, rises, last = [], [], None
+    try:
+        for f in [empty] * 10 + [big] * 50 + [empty] * 40:
+            frames.append(m.step(f, None, DT).astype(np.float32))
+            h = m.gl.fields()["height"]
+            if last is not None:
+                rises.append(float((h - last).max()))
+            last = h
+    finally:
+        m.stop()
+    assert max(rises) <= 2.0 * DT + 0.01, max(rises)
+    assert max(_jumps(frames)) < 0.1, max(_jumps(frames))
+    assert float(_lum(frames[59]).mean()) > 0.02, "the performer did appear"
+
+
+def test_a_camera_exposure_jump_is_not_a_flash():
+    f, _ = body()
+    bright = np.clip(f.astype(np.float32) * 1.8, 0, 255).astype(np.uint8)
+    m = _mode()
+    try:
+        frames = _run(m, [f] * 40 + [bright, f] * 30)
+    finally:
+        m.stop()
+    assert max(_jumps(frames)) < 0.1
+    assert _flashes(frames) == 0
+
+
+@pytest.mark.parametrize("look", sorted(C.LOOKS))
+def test_a_fast_dance_never_flashes(look):
+    n = int(4 / DT)
+    m = _mode(look=look)
+    try:
+        frames = _run(m, [body(arm=1.2 * math.sin(14 * i * DT),
+                               cx=0.5 + 0.15 * math.sin(5 * i * DT),
+                               lift=0.08 * math.sin(9 * i * DT))[0] for i in range(n)])
+    finally:
+        m.stop()
+    assert max(_jumps(frames)) < 0.1
+    assert _flashes(frames) == 0
+
+
+def test_a_fold_change_is_spread_over_frames():
+    """The picture moves from one fold to the next over several frames: no
+    single frame carries more than a third of the change."""
+    f, _ = body(cx=0.35, arm=0.8)
+    m = _mode(cr_fold_idx=0)
+    try:
+        before = _run(m, [f] * 40)
+        m.host.ui.cr_fold_idx = 2
+        during = _run(m, [f] * 30)
+    finally:
+        m.stop()
+    total = _mad(before[-1], during[-1])
+    steps = [_mad(a, b) for a, b in zip([before[-1]] + during, during)]
+    assert total > 2 * FLOOR
+    assert max(steps) < total / 3.0, (max(steps), total)
+
+
+def test_fold_and_look_changes_fade():
+    m = _mode()
+    f, _ = body(cx=0.4, arm=0.8)
+    try:
+        frames = _run(m, [f] * 30)
+        ui = m.host.ui
+        for fold_idx in (2, 0, 1):
+            ui.cr_fold_idx = fold_idx
+            frames += _run(m, [f] * 20)
+        for look in ("slick", "gilt", "mercury", "moth"):
+            cfg = C.LOOKS[look]
+            ui.cr_melt, ui.cr_sheen, ui.cr_void = cfg["melt"], cfg["sheen"], cfg["void"]
+            ui.cr_fold_idx = C.FOLD_LABELS.index(cfg["fold"])
+            ui.cr_metal_idx = C.METAL_NAMES.index(cfg["metal"])
+            frames += _run(m, [f] * 20)
+    finally:
+        m.stop()
+    assert max(_jumps(frames)) < 0.1, max(_jumps(frames))
