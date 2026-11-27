@@ -44,8 +44,12 @@ landmark box, because the box changes with every finger that curls.
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
+
+GLSL_PATH = os.path.join(os.path.dirname(__file__), "shaders", "hands",
+                         "hands.glsl")
 
 # ----- landmark layout (MediaPipe hand landmarks) ------------------------------
 
@@ -232,6 +236,20 @@ def of(host):
     """The hands a mode should read this frame: `host.hands`, or no hands
     when the host has none (a test stub, a host without the rig)."""
     return getattr(host, "hands", None) or NO_HANDS
+
+
+def glsl():
+    """The text of the shared include, `dtouch/shaders/hands/hands.glsl`:
+    the two uniform declarations and the helper functions."""
+    with open(GLSL_PATH, "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+def fragment_source(body, version_line="#version 330 core\n"):
+    """A fragment shader that can read hands: the version line, the include,
+    then `body`, each part under its own `#line 1` so a compile error keeps
+    a file-true line number. `body` carries no #version line."""
+    return version_line + "#line 1\n" + glsl() + "#line 1\n" + body
 
 
 def set_uniforms(prog, hands):
