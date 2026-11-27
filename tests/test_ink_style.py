@@ -17,7 +17,7 @@ import pytest
 
 from dtouch.alive import (ALIVE, FOLD_START, MIRRORS, fold_side, fold_snap,
                           paper_step, style_ready)
-from dtouch.modes.physarum import INK_LOOKS, LOOK_FRACTAL, PALETTES_PH, PhysarumMode
+from dtouch.modes.physarum import AIR_LOOKS, INK_LOOKS, LOOK_FRACTAL, PALETTES_PH, PhysarumMode
 from dtouch.physarum_alive import GLSL_VERSION_LINE, alive_source
 from dtouch.shell import AUTO_RELEASE_KEYS
 
@@ -500,7 +500,7 @@ def test_inkblot_is_a_look_on_the_fractal_step_with_paper_fold_and_veil(tmp_path
     host, _ = _booted(tmp_path)
     ui, m = host.ui, host.mode
     try:
-        assert INK_LOOKS == ("inkblot",)
+        assert INK_LOOKS == ("inkblot",) + AIR_LOOKS     # the air sigil looks are ink looks too
         names = list(PhysarumMode.BUILTIN)
         assert names.index("inkblot") == 5 and names[0] == "veinwork"   # key 6, never the landing
         cfg = PhysarumMode.BUILTIN["inkblot"]

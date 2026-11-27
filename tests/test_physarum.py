@@ -103,7 +103,7 @@ def test_status_line_is_spec_derived_and_ascii(tmp_path):
 
 def test_panel_sections():
     spec = PhysarumMode().panel_spec()
-    assert [sec.title for sec in spec] == ["TEMPLATES", "SOURCE", "MOLD", "LOOK"]
+    assert [sec.title for sec in spec] == ["TEMPLATES", "SOURCE", "MOLD", "LOOK", "PEN"]
 
 
 def test_swap_command_flips_the_points(tmp_path):
