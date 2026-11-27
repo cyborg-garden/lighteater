@@ -3,7 +3,8 @@
 //
 // flow (location 0, r g: uv per second). Per texel: pick.frag's estimate;
 // inside the matte, as far as that estimate is unsure, the fill (below); a
-// temporal mix with last frame's flow; exactly zero under the speed floor.
+// temporal mix with last frame's flow, as distances (texels a frame) so one
+// odd frame time scales one frame only; exactly zero under the speed floor.
 //
 // The fill, only with a matte (u_fill 1): the least-squares motion of the
 // edges that moved around this texel, taken by the share of the edges
@@ -30,6 +31,7 @@ uniform int u_fill;             // 1: there is a matte. 0: none, everywhere coun
 uniform float u_mix;            // how much of the new estimate each frame
 uniform float u_floor;          // the speed floor, fine texels a frame
 uniform float u_dt;             // seconds
+uniform float u_lastDt;         // the last frame's, seconds
 uniform float u_energyFull;     // fine texels per reference frame that read as 1
 uniform float u_energyDecay;    // kept per reference frame
 uniform float u_refFps;         // the reference frame rate
@@ -63,7 +65,8 @@ void main() {
     sel = mix(sel, fill.rg, (1.0 - pk.b) * fill.b);
     evidence = max(evidence, fill.b);
   }
-  vec2 mixed = mix(texelFetch(u_prevFlow, p, 0).rg, sel / (size * u_dt), u_mix);
+  vec2 mixed = mix(texelFetch(u_prevFlow, p, 0).rg * (u_lastDt / u_dt),
+                   sel / (size * u_dt), u_mix);
   float gate = smoothstep(u_floor, 2.0 * u_floor,
                           max(length(mixed * size) * u_dt, length(sel)));
   vec2 flow = mixed * gate;

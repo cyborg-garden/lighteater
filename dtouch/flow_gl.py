@@ -213,6 +213,7 @@ class FlowGL:
             fbo.clear(0.0, 0.0, 0.0, 0.0)
         self._last = None          # the last luma plane, when the host has it
         self._matte = False        # this frame came with a matte
+        self._dt = F.DT_MAX        # the last frame time (its flow is zero now)
         self._primed = False       # a last frame exists to difference against
 
     # ----- one pass -----
@@ -249,7 +250,8 @@ class FlowGL:
     def _run(self, dt):
         """One frame from the luma planes in self.src (this frame in slot
         self._i) and the fit in t_fit."""
-        dt = min(max(float(dt), F.DT_MIN), F.DT_MAX)
+        dt = F.clamp_dt(dt)
+        last_dt, self._dt = self._dt, dt
         i, j = self._i, 1 - self._i
         P = self.prog
         self._primed = True
@@ -279,6 +281,7 @@ class FlowGL:
             self._draw("spread", self.f_fill, *self.t_rowsum)
         P["merge"]["u_fill"].value = int(self._matte)
         P["merge"]["u_dt"].value = dt
+        P["merge"]["u_lastDt"].value = last_dt
         self._draw("merge", self.out[i][1], self.t_pick, self.t_fill,
                    *self.out[j][0], self.t_mask)
         self._i = j

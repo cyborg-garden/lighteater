@@ -27,8 +27,8 @@ form over a 5x5 window, written from the textbook equations):
 4. the wide scale (by its own evidence there) where it reads more than
    about one fine texel or where the fine scale has no evidence, else the
    fine scale; a 5-tap blur;
-5. inside the matte, the fill (below); a temporal mix; exactly zero under
-   the speed floor;
+5. inside the matte, the fill (below); a temporal mix of this frame's
+   distance with the last frame's; exactly zero under the speed floor;
 6. energy and charge from the result.
 
 A still scene gives exactly zero flow: sensor noise stays under the
@@ -225,6 +225,15 @@ def predict_luma(last, gain, lift):
     return pred
 
 
+def clamp_dt(dt):
+    """A frame time held to DT_MIN..DT_MAX, in seconds. Not a number reads
+    as the longest gap, the way an endless one does."""
+    dt = float(dt)
+    if math.isnan(dt):
+        return DT_MAX
+    return min(max(dt, DT_MIN), DT_MAX)
+
+
 def flow_plane(luma):
     """A luma plane as the unit reads it: contiguous float32, held inside
     0..1 (the brightness fit clips its prediction there)."""
@@ -415,6 +424,7 @@ class FlowField:
         self.energy = np.zeros((FLOW_H, FLOW_W), np.float32)
         self.charge = np.zeros((FLOW_H, FLOW_W), np.float32)
         self._prev = None
+        self._dt = DT_MAX          # the last frame time (its flow is zero now)
 
     def release(self):
         """Nothing to free; here so both hosts close the same way."""
@@ -435,7 +445,8 @@ class FlowField:
     def step_luma(self, luma, mask, dt):
         """Advance one frame from a luma plane and an on/off mask already at
         the flow grid (flow_luma / flow_mask; the mask may be None)."""
-        dt = min(max(float(dt), DT_MIN), DT_MAX)
+        dt = clamp_dt(dt)
+        last_dt, self._dt = self._dt, dt
         src = flow_plane(luma)
 
         # 1. the last frame fitted to this frame's brightness, and the two
@@ -482,7 +493,10 @@ class FlowField:
             sx += (wx - sx) * share
             sy += (wy - sy) * share
         fresh = cv2.magnitude(sx, sy)                     # fine texels, this frame
-        keep, take = np.float32(1.0 - MIX), np.float32(MIX)
+        # mixed as distances (texels a frame), then turned back into a rate,
+        # so one odd frame time scales one frame and nothing carried over
+        keep = np.float32((1.0 - MIX) * last_dt / dt)
+        take = np.float32(MIX)
         mx = self._fx * keep + sx * np.float32(take / (FLOW_W * dt))
         my = self._fy * keep + sy * np.float32(take / (FLOW_H * dt))
         moved = cv2.magnitude(mx * np.float32(FLOW_W * dt),

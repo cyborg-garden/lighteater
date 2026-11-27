@@ -140,12 +140,15 @@ no tuning numbers of their own.
 | tensor | `u_grad`, `u_pick`, `u_mask`, `u_structure` | `structure`; its target is `fill` in size |
 | spread | `u_src`, `u_more`, `u_stage` | |
 | spread | `u_sigma`, `u_radius`, `u_fillShare`, `u_fillReg` | `fillBlur`, `fillShare`, `fillReg` |
-| merge | `u_pick`, `u_fillFlow`, `u_prevFlow`, `u_prevEnergy`, `u_prevCharge`, `u_mask`, `u_fill`, `u_dt` | |
+| merge | `u_pick`, `u_fillFlow`, `u_prevFlow`, `u_prevEnergy`, `u_prevCharge`, `u_mask`, `u_fill`, `u_dt`, `u_lastDt` | |
 | merge | `u_mix`, `u_floor` | `mix`, `speedFloor` |
 | merge | `u_energyFull`, `u_energyDecay`, `u_refFps`, `u_energyFloor` | `energyFull`, `energyDecay`, `energyRefFps`, `energyFloor` |
 | merge | `u_tau`, `u_collapse`, `u_evidenceStep` | `tau`, `collapse`, `evidenceStep` |
 
-`u_dt` is the frame time in seconds, clamped to `dt` in `flow.json`.
+`u_dt` is this frame's time in seconds and `u_lastDt` the last frame's, both
+held to `dt` in `flow.json` by the host (a frame time that is not a number
+counts as the longest; `dtouch.flow.clamp_dt`). On the first frame after a
+reset `u_lastDt` can be anything, since the last flow is zero.
 
 ## Rules
 

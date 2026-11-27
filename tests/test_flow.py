@@ -498,6 +498,69 @@ def test_an_arm_crossing_a_flat_still_torso_moves_only_the_part_near_it(unit):
     assert 0.15 < _nonzero(tp)[body].mean() < 0.5, "the part near the arm goes with it"
 
 
+# ---------- uneven frame times ----------
+
+def _moved_per_frame(unit, dts, speed=2.0, warm=20):
+    """A dot moving a steady `speed` fine texels per camera frame, with the
+    frame times `dts` after `warm` even frames. Returns what a consumer
+    moves on each of those frames (flow * dt, fine texels, x) at the dot."""
+    scene = DotScene()
+    x, out = 40.0, []
+    for i in range(warm + len(dts)):
+        x += speed
+        dt = DT if i < warm else dts[i - warm]
+        f = unit.step(scene.frame(x, 58.0), None, dt).fields()
+        if i >= warm:
+            tp = f["flow"][..., 0] * FLOW_W * dt
+            out.append(float(tp[scene.footprint(x, 58.0)].mean()))
+    return out
+
+
+def test_a_stall_and_two_buffered_frames_move_a_consumer_the_true_distance(unit):
+    """A 120 ms stall, then two frames 8 ms apart, then even frames: the dot
+    still moved 2 texels every camera frame, and that is what flow * dt
+    says on every one of them."""
+    moved = _moved_per_frame(unit, [0.12, 0.008, 0.008] + [DT] * 4)
+    assert all(abs(m - 2.0) < 0.3 for m in moved), [round(m, 2) for m in moved]
+
+
+def test_one_frame_at_the_shortest_dt_does_not_carry_into_the_next(unit):
+    moved = _moved_per_frame(unit, [F.DT_MIN] + [DT] * 4)
+    assert all(abs(m - 2.0) < 0.3 for m in moved), [round(m, 2) for m in moved]
+
+
+def test_jittered_frame_times_move_a_consumer_the_true_distance(unit):
+    rng = np.random.default_rng(5)
+    moved = _moved_per_frame(unit, list(DT * rng.uniform(0.7, 1.3, 20)))
+    assert all(abs(m - 2.0) < 0.3 for m in moved), [round(m, 2) for m in moved]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -1.0, 0.0])
+def test_a_bad_frame_time_never_poisons_the_unit(unit, bad):
+    """A frame time that is not a number, endless, zero or negative is held
+    to the table's range; nothing turns NaN and a still scene that follows
+    settles to zero flow."""
+    scene = DotScene()
+    for i in range(5):
+        unit.step(scene.frame(40.0 + 2 * i, 58.0), None, DT)
+    f = unit.step(scene.frame(50.0, 58.0), None, bad).fields()
+    for name, a in f.items():
+        assert np.isfinite(a).all(), name
+    for _ in range(30):
+        f = unit.step(scene.frame(50.0, 58.0), None, DT).fields()
+    for name, a in f.items():
+        assert np.isfinite(a).all(), name
+    assert not _nonzero(f["flow"]).any()
+
+
+def test_clamp_dt_holds_any_frame_time_to_the_table():
+    assert F.clamp_dt(float("nan")) == F.DT_MAX
+    assert F.clamp_dt(float("inf")) == F.DT_MAX
+    assert F.clamp_dt(float("-inf")) == F.DT_MIN
+    assert F.clamp_dt(0.0) == F.DT_MIN
+    assert F.clamp_dt(DT) == pytest.approx(DT)
+
+
 # ---------- energy: the decaying motion map ----------
 
 def test_energy_marks_where_motion_was_then_returns_to_exactly_zero(unit):
