@@ -531,6 +531,10 @@ class Host:
     like live_flow did."""
 
     WIN = "lighteater - flow"
+    # The UI-state class the loop builds. OverlayUI is UIState plus the cv2
+    # sidebar; a host that draws no panel of its own (another view, a test)
+    # can run on the plain state object instead.
+    UI = OverlayUI
 
     def __init__(self, mode, source=None, device="builtin", res=(1920, 1080),
                  mirror=True, seed=1, preset="abstract", audio=False,
@@ -1692,11 +1696,11 @@ class Host:
         mattes = list(getattr(mode, "mattes", [])) or [""]
         boot_palette = (getattr(getattr(mode, "pf", None), "palette", None)
                         or palettes[0])
-        ui = self.ui = OverlayUI(rw, rh, list(self.all_presets.keys()),
-                                 palettes, mattes,
-                                 preset=preset,
-                                 matte=getattr(mode, "matte_kind", mattes[0]),
-                                 palette=boot_palette)
+        ui = self.ui = self.UI(rw, rh, list(self.all_presets.keys()),
+                               palettes, mattes,
+                               preset=preset,
+                               matte=getattr(mode, "matte_kind", mattes[0]),
+                               palette=boot_palette)
         ui.accent = mode.accent
         # panel clicks that switch the whole picture take the shared flash
         # budget too (overlay_ui._activate)
