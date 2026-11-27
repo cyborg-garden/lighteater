@@ -279,7 +279,7 @@ class SandMode:
                     self.mat = mat
 
         small = cv2.resize(frame_bgr, (MATTE_W, MATTE_H),
-                           interpolation=cv2.INTER_AREA)
+                           interpolation=cv2.INTER_LINEAR)
         m = np.asarray(self.mat.compute(small), np.float32)
         if m.ndim == 3:               # the person matte is (h, w, 1)
             m = m[..., 0]

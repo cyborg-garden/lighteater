@@ -114,6 +114,9 @@ SAND = {
 # each reads as a distinct figure at 16:9 and none is a plain grid.
 PAIRS = ((2, 3), (1, 4), (3, 4), (2, 5), (3, 5), (4, 5), (2, 7), (4, 7), (5, 6))
 
+# The brightest a lit grain gets, as a multiple of its ink colour.
+SHADE_MAX = 1.6
+
 # The grain canvas is never taller than this: Grain sets the canvas height
 # (CANVAS_H / grain), so a grain is the same share of the frame at any
 # output size and the cost is bounded.
@@ -132,13 +135,39 @@ def blue_noise():
     return _NOISE
 
 
+_PLANES = {}
+
+
 def noise_plane(w, h):
     """The blue-noise tile repeated over a w x h canvas. Static: the same
-    canvas always gets the same plane."""
-    t = blue_noise()
-    th, tw = t.shape
-    reps = (h // th + 1, w // tw + 1)
-    return np.ascontiguousarray(np.tile(t, reps)[:h, :w])
+    canvas always gets the same plane (kept, so it is built once)."""
+    key = (int(w), int(h))
+    plane = _PLANES.get(key)
+    if plane is None:
+        t = blue_noise()
+        th, tw = t.shape
+        reps = (h // th + 1, w // tw + 1)
+        plane = np.ascontiguousarray(np.tile(t, reps)[:h, :w])
+        plane.setflags(write=False)
+        if len(_PLANES) > 8:
+            _PLANES.clear()
+        _PLANES[key] = plane
+    return plane
+
+
+def wide_blur(a, sigma):
+    """A Gaussian blur of float32 `a`; a wide one runs on a smaller copy
+    (a quarter of sigma's worth of shrink, at most 8x) and is scaled back,
+    which looks the same for a blur this wide and costs far less."""
+    sigma = float(sigma)
+    k = int(min(8, max(1, sigma // 4)))
+    if k <= 1:
+        return cv2.GaussianBlur(a, (0, 0), max(sigma, 0.3))
+    h, w = a.shape[:2]
+    sw, sh = max(1, w // k), max(1, h // k)
+    small = cv2.resize(a, (sw, sh), interpolation=cv2.INTER_AREA)
+    small = cv2.GaussianBlur(small, (0, 0), sigma * sw / float(w))
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
 # ----- the plate ----------------------------------------------------------
@@ -254,8 +283,8 @@ def level_step(d, body, rate, reach):
     if tot <= 0.0:
         return d
     sigma = max(1.0, float(reach))
-    num = cv2.GaussianBlur(d * body, (0, 0), sigma)
-    den = cv2.GaussianBlur(body, (0, 0), sigma)
+    num = wide_blur(d * body, sigma)
+    den = wide_blur(body, sigma)
     local = num / np.maximum(den, np.float32(1e-4))
     given = a * local
     gsum = float(given.sum(dtype=np.float64))
@@ -276,8 +305,8 @@ def body_field(body, w, h, skirt=SAND["skirt"], core=SAND["core"]):
     small speck of body makes a small, shallow skirt."""
     inside = cv2.resize(np.clip(body, 0.0, 1.0).astype(np.float32), (w, h),
                         interpolation=cv2.INTER_LINEAR)
-    soft = cv2.GaussianBlur(inside, (0, 0), max(0.5, core * h))
-    wide = cv2.GaussianBlur(inside, (0, 0), max(1.0, skirt * h))
+    soft = wide_blur(inside, max(0.5, core * h))
+    wide = wide_blur(inside, max(1.0, skirt * h))
     reach = np.maximum(soft, wide * np.float32(0.9))
     return inside, reach
 
@@ -286,7 +315,7 @@ def edge_field(luma, w, h):
     """The picture's edges at the grid, 0..1: the luma's slope, scaled so a
     typical edge reads about 1 whatever the exposure. float32 (h, w)."""
     g = cv2.resize(np.asarray(luma, np.float32), (w, h),
-                   interpolation=cv2.INTER_AREA)
+                   interpolation=cv2.INTER_LINEAR)
     g = cv2.GaussianBlur(g, (0, 0), 0.8)
     gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
@@ -346,7 +375,7 @@ def motion_drive(energy, matte=None, near=SAND["near"],
         return 0.0, np.zeros((fh, fw), np.float32)
     level = float((e * m).sum()) / area
     lv = math.sqrt(min(1.0, level / full))
-    wide = cv2.GaussianBlur(m, (0, 0), max(1.0, near * fh))
+    wide = wide_blur(m, max(1.0, near * fh))
     peak = float(wide.max())
     reach = np.clip(wide / (0.5 * peak), 0.0, 1.0) if peak > 1e-6 else wide
     return lv, (reach * np.float32(lv)).astype(np.float32)
@@ -534,21 +563,26 @@ def render(d, res, grain=1.5, ink=(236, 232, 222), ground=(6, 6, 8),
     lx, ly = SAND["light"]
     lit = 1.0 - np.float32(rake) * (gx * np.float32(lx) + gy * np.float32(ly))
     np.clip(lit, 0.35, 1.5, out=lit)
+    # (at the paper end, 2 - lit: 0.5..1.65; SHADE_MAX clips the top)
     dd = cv2.resize(d, (cw, ch), interpolation=cv2.INTER_LINEAR)
     ll = cv2.resize(lit, (cw, ch), interpolation=cv2.INTER_LINEAR)
     grains = (noise_plane(cw, ch) < dd * np.float32(fill)).astype(np.float32)
 
     p = float(np.clip(paper, 0.0, 1.0))
-    ink_c = np.float32(1.0 - p) * np.asarray(ink, np.float32) \
-        + np.float32(p) * np.asarray(paper_ink, np.float32)
-    gnd_c = np.float32(1.0 - p) * np.asarray(ground, np.float32) \
-        + np.float32(p) * np.asarray(paper_ground, np.float32)
+    ink_c = (1.0 - p) * np.asarray(ink, np.float64) \
+        + p * np.asarray(paper_ink, np.float64)
+    gnd_c = (1.0 - p) * np.asarray(ground, np.float64) \
+        + p * np.asarray(paper_ground, np.float64)
     # on black the light brightens a grain; on paper it darkens the ink
-    # where the light falls away (so relief reads both ways)
-    shade = ll if p < 0.5 else (2.0 - ll)
-    g3 = (grains * shade)[..., None]
-    pic = gnd_c[None, None, :] + (ink_c - gnd_c)[None, None, :] * np.clip(g3, 0.0, 1.6)
-    pic = np.clip(pic, 0.0, 255.0).astype(np.uint8)
+    # where the light falls away (so relief reads both ways), blended
+    # through the paper's fade so nothing switches mid-fade
+    shade = ll * np.float32(1.0 - 2.0 * p) + np.float32(2.0 * p)
+    # each grain's ink amount (0..SHADE_MAX) as one byte, then a colour
+    # table: one lookup per pixel instead of float maths on three channels
+    q = cv2.convertScaleAbs(grains * shade, alpha=255.0 / SHADE_MAX)
+    k = np.arange(256, dtype=np.float64)[:, None] * (SHADE_MAX / 255.0)
+    lut = np.clip(gnd_c[None, :] + (ink_c - gnd_c)[None, :] * k, 0.0, 255.0)
+    pic = cv2.LUT(cv2.merge([q, q, q]), lut.astype(np.uint8)[:, None, :])
     if (cw, ch) == (w, h):
         return pic
     interp = cv2.INTER_NEAREST if ch < h else cv2.INTER_AREA
