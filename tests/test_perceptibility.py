@@ -40,6 +40,7 @@ import numpy as np
 import pytest
 
 import dtouch.shell as shell_mod
+from dtouch.modes.chrome import ChromeMode
 from dtouch.modes.dithergirl import DitherGirlMode
 from dtouch.modes.particles import ParticlesMode
 from dtouch.modes.physarum import PhysarumMode
@@ -129,6 +130,8 @@ _MODES = {
     "physarum": lambda: PhysarumMode(engine="cpu", grid=RES, n=16000,
                                      seed=7, matte="luma"),
     "dithergirl": lambda: DitherGirlMode(),
+    # the luma matte: deterministic, and the drifting blob is the performer
+    "chrome": lambda: ChromeMode(matte="luma"),
 }
 # Rigs for controls whose gate is the ENGINE rather than a panel state: the
 # sweep's physarum runs on the CPU fallback (deterministic, no GPU in CI),
@@ -261,6 +264,7 @@ CYCLE_CANDS = {
     "ph_matte_idx": [0, 1, 5],
     "dg_matte_idx": [0, 2, 6],       # off / motion / luma
     "dg_algo_idx": [0, 2, 4],        # Bayer / Floyd-Steinberg / ASCII
+    "cr_matte_idx": [0, 2, 3],       # auto / motion / luma (person needs a model)
 }
 
 
