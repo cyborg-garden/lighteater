@@ -675,7 +675,8 @@ def test_mode_protocol_attrs():
     assert m.id == "bender" and m.title == "Circuit Bender" and m.key == "j"
     assert m.accepts_still is False
     assert m.safe_look() == "bent cam" == next(iter(BenderMode.BUILTIN))
-    assert set(BenderMode.BUILTIN) == {B.EFFECT_TITLES[e] for e in B.EFFECTS}
+    assert set(BenderMode.BUILTIN) == ({B.EFFECT_TITLES[e] for e in B.EFFECTS}
+                                       | set(B.MOSH_LOOKS))
 
 
 def test_registered_with_a_free_key():
@@ -715,7 +716,7 @@ def test_commands_bind_free_keys_and_step_the_state(tmp_path):
     m = host.mode
     m.start(host)
     cmds = m.commands()
-    assert {c.key for c in cmds.values()} == {"e", "b", "x", "c", "k", "l"}
+    assert {c.key for c in cmds.values()} == {"e", "b", "x", "c", "k", "l", "w"}
     host._wire_keys()                          # no clash with the shell's keys
     before = m.effect()
     cmds["bender.effect"].run()

@@ -3,8 +3,9 @@
 cyborg-garden-site vendors `dtouch/shaders/bender/` verbatim, so this suite
 holds the contract the page relies on: both JSON files equal what the Python
 source generates, the shaders stay inside GLSL 3.30 ∩ ES 3.00 and compile
-under 330 core, post.frag draws what `dtouch.bender_post.post` computes, and
-the goldens are real (distinct, non-trivial outputs). The GL tests skip (not
+under 330 core, post.frag draws what `dtouch.bender_post.post` computes,
+mosh.frag draws exactly what `dtouch.bender_post.mosh` computes, and the
+goldens are real (distinct, non-trivial outputs). The GL tests skip (not
 fail) where no context can be created.
 """
 import json
@@ -17,14 +18,14 @@ from dtouch import bender as B
 from dtouch.bender_jpeg import mcu_offsets, validate_jpeg
 from dtouch.bender_looks import (FIXTURES, GOLDENS_PATH, LOOKS_PATH, UNIT_DIR,
                                  dumps_goldens, dumps_looks)
-from dtouch.bender_post import post
+from dtouch.bender_post import bleed_weight, mosh, mosh_blocks, post
 from dtouch.bender_sensor import SENSOR_EFFECTS
 from dtouch.modes.bender import BenderMode
 from dtouch.physarum_gl import load_shared_shader, load_shader
 
 from test_physarum_gl import _lint_es300
 
-SHADERS = ("post.frag", "stack.frag", "view.frag")
+SHADERS = ("post.frag", "stack.frag", "view.frag", "mosh.frag")
 
 
 def _load(path):
@@ -145,6 +146,90 @@ def test_post_frag_draws_what_post_computes(split, copy):
     assert agree >= 0.99, agree
     if copy > 0:
         assert not np.array_equal(cpu, rgb)          # the copy did something
+
+
+def _gpu_mosh(prev, timer, bent, flow, dt, ticks, melt, hold, block,
+              freeze=False, wipe=None, bleed=0):
+    """mosh.frag on the GPU, one pass; read back as (rgb, timer per block).
+    The flow is a float32 RG texture, as exact as the fixture."""
+    ctx = _ctx()
+    try:
+        h, w = bent.shape[:2]
+        fh, fw = flow.shape[:2]
+        prog = ctx.program(vertex_shader=load_shader("fullscreen.vert"),
+                           fragment_shader=load_shared_shader("bender", "mosh.frag"))
+        a = np.repeat(np.repeat(timer, block, 0), block, 1)[:h, :w]
+        t_prev = ctx.texture((w, h), 4, np.ascontiguousarray(np.dstack([prev, a])).tobytes())
+        t_bent = ctx.texture((w, h), 4, np.ascontiguousarray(
+            np.dstack([bent, np.full((h, w), 255, np.uint8)])).tobytes())
+        t_flow = ctx.texture((fw, fh), 2, np.ascontiguousarray(flow, np.float32).tobytes(),
+                             dtype="f4")
+        out = ctx.texture((w, h), 4)
+        fbo = ctx.framebuffer(color_attachments=[out])
+        t_bent.use(0)
+        t_prev.use(1)
+        t_flow.use(2)
+        wp = wipe if wipe is not None else (0.0, 0.0, 0.0)
+        for name, v in (("u_bent", 0), ("u_prev", 1), ("u_flow", 2),
+                        ("u_size", (w, h)), ("u_flowSize", (fw, fh)),
+                        ("u_block", block), ("u_dt", float(dt)), ("u_melt", float(melt)),
+                        ("u_ticks", int(ticks)), ("u_hold", float(hold)),
+                        ("u_spread", float(B.MOSH_SPREAD_S)),
+                        ("u_tickHz", float(B.MOSH_TICK_HZ)),
+                        ("u_freeze", int(bool(freeze))), ("u_wipe", tuple(map(float, wp))),
+                        ("u_bleed", int(bleed))):
+            assert name in prog, name                 # every uniform is live
+            prog[name].value = v
+        tri = ctx.buffer(np.array([-1, -1, 3, -1, -1, 3], np.float32).tobytes())
+        vao = ctx.vertex_array(prog, [(tri, "2f", "in_vert")])
+        fbo.use()
+        ctx.viewport = (0, 0, w, h)
+        vao.render(vertices=3)
+        px = np.frombuffer(fbo.read(components=4), np.uint8).reshape(h, w, 4)
+        bw, bh, _, _ = mosh_blocks(w, h, block)
+        alpha = px[..., 3]
+        per = alpha[::block, ::block][:bh, :bw]
+        # one timer per block: every pixel of a block carries it
+        assert np.array_equal(np.repeat(np.repeat(per, block, 0), block, 1)[:h, :w], alpha)
+        return px[..., :3].copy(), per.copy()
+    finally:
+        ctx.release()
+
+
+def _mosh_fixture(seed, w=150, h=86, block=16):
+    """A torn picture, its bend, mixed timers and a flow texture whose
+    drags sit well clear of a rounding tie, so the fixture is exact."""
+    rng = np.random.default_rng(seed)
+    prev = rng.integers(0, 256, (h, w, 3), np.uint8)
+    bent = rng.integers(0, 256, (h, w, 3), np.uint8)
+    bw, bh, _, _ = mosh_blocks(w, h, block)
+    timer = rng.integers(0, 256, (bh, bw)).astype(np.uint8)
+    flow = rng.normal(0, 0.4, (31, 53, 2)).astype(np.float32)
+    flow[rng.random((31, 53)) < 0.35] = 0.0                    # still blocks too
+    return prev, bent, timer, flow
+
+
+@pytest.mark.parametrize("block,melt,hold,ticks,freeze,wipe,bleed", [
+    (16, 1.2, 1.5, 1, False, None, 0),
+    (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30)),
+    (32, 0.2, 6.0, 0, True, None, 200),
+])
+def test_mosh_frag_draws_exactly_what_mosh_computes(block, melt, hold, ticks,
+                                                    freeze, wipe, bleed):
+    dt = 1 / 30
+    prev, bent, timer, flow = _mosh_fixture(block, block=block)
+    w, h = bent.shape[1], bent.shape[0]
+    drag = flow * np.array([w, h], np.float32) * np.float32(np.float32(dt) * np.float32(melt))
+    frac = drag - np.floor(drag)
+    flow[np.any(np.abs(frac - 0.5) < 0.02, axis=-1)] *= np.float32(0.9)
+    cpu, cpu_t = mosh(prev, timer, bent, flow, dt, ticks, melt, hold, block,
+                      freeze, wipe, bleed)
+    gpu, gpu_t = _gpu_mosh(prev, timer, bent, flow, dt, ticks, melt, hold, block,
+                           freeze, wipe, bleed)
+    assert np.array_equal(gpu_t, cpu_t)
+    assert np.array_equal(gpu, cpu)
+    # the fixture is not vacuous: blocks drag, heal and stay torn
+    assert not np.array_equal(cpu, prev) and not np.array_equal(cpu, bent)
 
 
 # ---------- the tables ----------

@@ -13,7 +13,8 @@ Per bend, in a one-worker process (`bend_frame`, pixels in, pixels out):
   5. Pillow decodes it; a failure or a dead frame is reported, never shown: the
      mode holds the last good frame and backs off (dtouch.bender.Backoff)
   6. an optional pixel sort (dtouch.bender_post.sort_runs)
-and on every display frame the main thread draws COPY and SPLIT, the long
+and on every display frame the main thread draws MOSH (the tear that follows
+the performer's motion, dtouch.bender_post.Mosh), COPY and SPLIT, the long
 exposure (or the bitstream bends' settle), and scales to the output with
 NEAREST, so JPEG blocks stay square.
 
@@ -48,11 +49,12 @@ import numpy as np
 from PIL import Image
 
 from .. import bender as B
+from .. import hands as H
 from ..bender_jpeg import EFFECTS as JPEG_EFFECTS
 from ..bender_jpeg import JpegError, bend, rng32
-from ..bender_post import fold, post, show, sort_runs
+from ..bender_post import Mosh, fold, post, show, sort_runs
 from ..bender_sensor import SENSOR_EFFECTS, STREAK_MEMORY, sensor_bend
-from ..bender_worker import ProcessWorker, ThreadWorker
+from ..bender_worker import InlineWorker, ProcessWorker, ThreadWorker
 from ..hud import AMBER
 from ..imgui import DIM
 from ..overlay_ui import RES_OPTIONS
@@ -70,15 +72,17 @@ RESPAWN_MAX_S = 16.0      # ...backing off by doubling to this...
 MAX_LOSSES = 6            # ...and given up after this many in a row
 STEP_TAU_S = 1.0          # smoothing for the step's own main-thread cost
 # Where bends run: "process" (the default, off the display's GIL;
-# dtouch.bender_worker) or "thread" (tests that monkeypatch bend_frame,
-# which a spawned process cannot see).
+# dtouch.bender_worker), "thread" (tests that monkeypatch bend_frame,
+# which a spawned process cannot see) or "inline" (headless renders that
+# need every frame bent in order; never a live show).
 POOL = "process"
 
 # The mode's perform keys, and the AUTO rule that goes with them: each one
 # changes the scene, so inside this mode each one hands control back from
 # AUTO (`release_keys`, read by the shell). Outside it they are not bound.
 COMMAND_KEYS = {"bender.effect": "e", "bender.amount": "b", "bender.split": "x",
-                "bender.copy": "c", "bender.sort": "k", "bender.long": "l"}
+                "bender.copy": "c", "bender.sort": "k", "bender.long": "l",
+                "bender.mosh": "w"}
 GOVERN_EVERY_S = 0.5      # how often the governor looks at the bend rate
 RATE_TAU_S = 1.0          # smoothing for the bend-rate readout
 THUMB = (16, 9)           # the dead-frame check's thumbnail
@@ -90,16 +94,37 @@ SPLIT_LABELS = ["off" if v == 0 else f"{v} px" for v in B.SPLIT_LADDER]
 COPY_LABELS = [B.COPY_NAMES[v] for v in B.COPY_LADDER]
 SORT_LABELS = list(B.SORT_LADDER)
 LONG_LABELS = ["off" if v == 0 else f"{v} s" for v in B.LONG_LADDER]
+MOSH_LABELS = list(B.MOSH_LADDER)
+BLOCK_LABELS = [f"{v} px" for v in B.MOSH_BLOCKS]
+
+# MOSH and hands: a closed pinch (over this) holds the tear; an open palm
+# (pinch and fist under these, facing the camera) wipes a clean patch the
+# size of the hand. Not while the pinch knobs are on: a pinch is a knob then.
+MOSH_PINCH = 0.8
+MOSH_OPEN = 0.25
+MOSH_FACING = 0.6
+MOSH_WIPE = (0.6, 0.08)       # radius: this much of the hand's span, at least this
 
 
 def _look_cfg(look):
-    """dtouch.bender.LOOKS entry -> a store-key look dict (panel labels)."""
+    """A dtouch.bender look (LOOKS or MOSH_LOOKS) -> a store-key look dict
+    (panel labels). A look without MOSH keys has MOSH off."""
+    look = {**B.MOSH_OFF, **look}
     return dict(effect=B.EFFECT_TITLES[look["effect"]],
                 amount=float(look["amount"]),
                 split=SPLIT_LABELS[B.SPLIT_LADDER.index(look["split"])],
                 copy=COPY_LABELS[B.COPY_LADDER.index(look["copy"])],
                 sort=look["sort"],
-                long=LONG_LABELS[B.LONG_LADDER.index(look["long"])])
+                long=LONG_LABELS[B.LONG_LADDER.index(look["long"])],
+                mosh=look["mosh"],
+                melt=float(look["melt"]),
+                hold=float(look["hold"]),
+                bleed=float(look["bleed"]),
+                blocks=BLOCK_LABELS[B.MOSH_BLOCKS.index(look["blocks"])])
+
+
+def _moshing(ui):
+    return int(getattr(ui, "bd_mosh_idx", 0)) % len(MOSH_LABELS) == 1
 
 
 def decode_jpeg(data):
@@ -173,6 +198,8 @@ def make_worker():
     shares this process's STREAK_MEMORY, so that is cleared here (on start
     and on every respawn alike)."""
     STREAK_MEMORY.clear()
+    if POOL == "inline":
+        return InlineWorker()
     return ThreadWorker() if POOL == "thread" else ProcessWorker()
 
 
@@ -200,14 +227,19 @@ class BenderMode:
     release_keys = "".join(COMMAND_KEYS.values())   # see COMMAND_KEYS
 
     # Built-in looks (DESIGN.md §7): one per effect, in E's order, from the
-    # shared table (dtouch.bender.LOOKS). The first, BENT CAM, is where the
-    # mode lands and the panic target.
-    BUILTIN = {B.EFFECT_TITLES[k]: _look_cfg(v) for k, v in B.LOOKS.items()}
+    # shared table (dtouch.bender.LOOKS), then the MOSH looks
+    # (dtouch.bender.MOSH_LOOKS). The first, BENT CAM, is where the mode
+    # lands and the panic target.
+    BUILTIN = {**{B.EFFECT_TITLES[k]: _look_cfg(v) for k, v in B.LOOKS.items()},
+               **{k: _look_cfg(v) for k, v in B.MOSH_LOOKS.items()}}
     DEFAULTS = _look_cfg(B.LOOKS[B.SAFE_LOOK])
 
     _UI_DEFAULTS = dict(bd_effect_idx=0, bd_amount=B.LOOKS[B.SAFE_LOOK]["amount"],
                         bd_split_idx=0, bd_copy_idx=0, bd_sort_idx=0,
-                        bd_long_idx=0)
+                        bd_long_idx=0, bd_mosh_idx=0,
+                        bd_melt=B.MOSH_OFF["melt"], bd_hold=B.MOSH_OFF["hold"],
+                        bd_bleed=B.MOSH_OFF["bleed"],
+                        bd_blocks_idx=B.MOSH_BLOCKS.index(B.MOSH_OFF["blocks"]))
 
     def __init__(self):
         self.host = None
@@ -242,6 +274,8 @@ class BenderMode:
         self.onset = B.Onset()
         self.kick = 0.0                # LINE STREAK's onset burst (B.kick_step)
         self._rng = np.random.default_rng()
+        self.mosh_state = Mosh()       # MOSH's last output, timers and flow
+        self.mosh_ms = 0.0             # its main-thread cost, smoothed
 
     # ----- lifecycle -----
     def start(self, host):
@@ -334,6 +368,24 @@ class BenderMode:
     def long(self):
         return self._pick("bd_long_idx", LONG_LABELS, B.LONG_LADDER)
 
+    def moshing(self):
+        return self._pick("bd_mosh_idx", MOSH_LABELS, B.MOSH_LADDER) == "on"
+
+    def melt(self):
+        lo, hi = B.MOSH_MELT
+        return min(hi, max(lo, float(self._ui("bd_melt", B.MOSH_OFF["melt"]))))
+
+    def hold(self):
+        lo, hi = B.MOSH_HOLD
+        return min(hi, max(lo, float(self._ui("bd_hold", B.MOSH_OFF["hold"]))))
+
+    def bleed(self):
+        lo, hi = B.MOSH_BLEED
+        return min(hi, max(lo, float(self._ui("bd_bleed", B.MOSH_OFF["bleed"]))))
+
+    def blocks(self):
+        return self._pick("bd_blocks_idx", BLOCK_LABELS, B.MOSH_BLOCKS)
+
     # ----- panel -----
     def panel_spec(self):
         return [
@@ -373,10 +425,33 @@ class BenderMode:
                       tip="Stack the last few seconds of bends: what holds "
                           "still stays sharp, what moves smears (L)."),
             ]),
+            Section("MOSH", [
+                Cycle("mosh", "bd_mosh_idx", list(MOSH_LABELS), save_key="mosh",
+                      tip="Moving tears the picture along your motion and "
+                          "keeps it torn; hold still and it rebuilds block "
+                          "by block. An empty room stays clean (W)."),
+                Slider("Melt", "bd_melt", B.MOSH_MELT[0], B.MOSH_MELT[1],
+                       fmt=".1f", save_key="melt", show_when=_moshing,
+                       tip="How far your motion drags the picture: low pulls "
+                           "syrup trails, high shatters it."),
+                Slider("Hold", "bd_hold", B.MOSH_HOLD[0], B.MOSH_HOLD[1],
+                       fmt=".1f", save_key="hold", show_when=_moshing,
+                       tip="Seconds of stillness before the torn blocks come "
+                           "back. Low heals fast, high keeps every smear."),
+                Slider("Bleed", "bd_bleed", B.MOSH_BLEED[0], B.MOSH_BLEED[1],
+                       fmt=".2f", save_key="bleed", show_when=_moshing,
+                       tip="How much of you shows through the tear while you "
+                           "move. Zero is pure smear."),
+                Cycle("blocks", "bd_blocks_idx", list(BLOCK_LABELS),
+                      save_key="blocks", show_when=_moshing,
+                      tip="The size of the torn blocks: 8 is fine grain, "
+                          "32 is big chunks."),
+            ]),
         ]
 
     def commands(self):
-        """E effect, B amount ladder, X split, C copy, K sort, L long."""
+        """E effect, B amount ladder, X split, C copy, K sort, L long,
+        W mosh."""
         from ..commands import Command
         ui, toasts = self.host.ui, self.host.hud.toasts
 
@@ -402,7 +477,9 @@ class BenderMode:
                 ("bender.copy", "Copy runs", _step("bd_copy_idx", COPY_LABELS, "copy")),
                 ("bender.sort", "Pixel sort", _step("bd_sort_idx", SORT_LABELS, "sort")),
                 ("bender.long", "Long exposure",
-                 _step("bd_long_idx", LONG_LABELS, "long")))
+                 _step("bd_long_idx", LONG_LABELS, "long")),
+                ("bender.mosh", "Mosh on/off",
+                 _step("bd_mosh_idx", MOSH_LABELS, "mosh")))
         }
 
     def safe_look(self):
@@ -437,7 +514,8 @@ class BenderMode:
 
     def status_tail(self, cam_name):
         w, h = self.size
-        return f"{w}x{h} jpeg  {self.rate:.0f}/s  src {cam_name[:16]}"
+        mosh = "  mosh" if self.moshing() else ""
+        return f"{w}x{h} jpeg{mosh}  {self.rate:.0f}/s  src {cam_name[:16]}"
 
     def _draw_rate(self, frame, g, x, y, cw):
         """Bend rate and working size: the honest perf note (§4.2)."""
@@ -571,6 +649,46 @@ class BenderMode:
                 and (self.inflight is not None
                      or now - self.last_result_at < 2 * GOVERN_EVERY_S))
 
+    def _hand_rules(self, frame_bgr, w, h):
+        """MOSH's hands: (freeze, wipe) from the shared hands
+        (dtouch.hands), with the palm moved into the cropped picture's uv."""
+        hs = H.of(self.host) if self.host is not None else None
+        if hs is None or not hs.count:
+            return False, None
+        knobs = bool(self._ui("hand_knobs", False))
+        fh, fw = frame_bgr.shape[:2]
+        crop = cover_crop(frame_bgr, w / h)
+        ch, cw = crop.shape[:2]
+        x0, y0 = (fw - cw) / 2.0, (fh - ch) / 2.0
+        freeze, wipe = False, None
+        for hand in hs:
+            if not hand.on:
+                continue
+            if not knobs and hand.pinch > MOSH_PINCH:
+                freeze = True
+            elif (hand.pinch < MOSH_OPEN and hand.fist < MOSH_OPEN
+                  and hand.facing > MOSH_FACING):
+                r = max(MOSH_WIPE[1], MOSH_WIPE[0] * hand.span) * fh / ch
+                wipe = ((hand.x * fw - x0) / cw, (hand.y * fh - y0) / ch, r)
+        return freeze, wipe
+
+    def _mosh(self, pic, frame_bgr, dt):
+        """MOSH on the working picture (dtouch.bender_post.Mosh); off, it
+        forgets everything, so turning it on starts clean."""
+        if not self.moshing():
+            if self.mosh_state.prev is not None:
+                self.mosh_state.reset()
+            return pic
+        t0 = time.perf_counter()
+        h, w = pic.shape[:2]
+        freeze, wipe = self._hand_rules(frame_bgr, w, h)
+        out = self.mosh_state.step(pic, cover_crop(frame_bgr, w / h), dt,
+                                   self.melt(), self.hold(), self.blocks(),
+                                   freeze, wipe, self.bleed())
+        ms = (time.perf_counter() - t0) * 1000
+        self.mosh_ms = ms if self.mosh_ms == 0 else self.mosh_ms + (ms - self.mosh_ms) * 0.1
+        return out
+
     def _step(self, frame_bgr, audio_levels, dt, now):
         rw, rh = self.host.res
         dt = max(0.0, float(dt or 0.0))
@@ -613,6 +731,7 @@ class BenderMode:
             pic = cv2.cvtColor(cv2.resize(cover_crop(frame_bgr, w / h), (w, h),
                                           interpolation=cv2.INTER_AREA),
                                cv2.COLOR_BGR2RGB)
+        pic = self._mosh(pic, frame_bgr, dt)
         pic = post(pic, self.split(), self.copy(),
                    seed=(self.cut.seed % 9973) + 0.5, block=B.BLOCK)
         alpha = B.settle_alpha(self.effect(), self.long(), dt,

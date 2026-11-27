@@ -1,0 +1,303 @@
+"""MOSH, Circuit Bender's tear that follows the performer (dtouch.bender_post
+mosh / Mosh, dtouch/shaders/bender/mosh.frag, the MOSH rows of the mode).
+
+The brief's acceptance checks, in order:
+  1. a still scene equals the bent frame once Hold has passed;
+  2. zero flow moves no pixel, over 600 frames (the rejected "slip" test);
+  3. a moving dot leaves a trail in its direction;
+  4. the shader and numpy agree exactly (tests/test_bender_shared.py, GPU);
+  5. the flash counter passes under a strobing subject;
+  6. Bender is in the perceptibility sweep (tests/test_perceptibility.py);
+  7. the post step is cheap at 720p (a ratio budget, tests/conftest.py).
+Plus: the mode answers motion (moving and still input differ clearly) and
+stays calm on a still scene, and its looks and keys hold the mode's rules.
+"""
+import math
+
+import cv2
+import numpy as np
+import pytest
+
+from dtouch import bender as B
+from dtouch.bender_post import (Mosh, mosh, mosh_blocks, mosh_thresholds,
+                                mosh_vectors)
+from dtouch.flow import FLOW_H, FLOW_W
+from dtouch.modes import bender as M
+from dtouch.modes.bender import BenderMode
+
+from conftest import assert_within, best_ms
+from flow_scenes import DotScene, backdrop, to_bgr
+
+DT = 1.0 / 30.0
+W, H = 320, 180                     # the working size these tests bend at
+CAM = (416, 234)                    # the camera: 2x the flow grid, same aspect
+
+
+def _bent(cam_bgr):
+    """The camera as the bend's working picture (RGB, W x H): MOSH's input
+    when the bend is off. Tests read the tear, not the bend."""
+    return cv2.cvtColor(cv2.resize(cam_bgr, (W, H), interpolation=cv2.INTER_AREA),
+                        cv2.COLOR_BGR2RGB)
+
+
+def _run(frames, melt=1.2, hold=1.5, block=16):
+    """MOSH over a list of camera frames; the outputs and bents."""
+    m = Mosh()
+    outs, bents = [], []
+    for cam in frames:
+        b = _bent(cam)
+        outs.append(m.step(b, cam, DT, melt, hold, block))
+        bents.append(b)
+    return outs, bents, m
+
+
+def _sweep(x0, x1, frames, y=58.0, scene=None):
+    scene = scene or DotScene(cam=CAM, r=9.0, bright=0.95)
+    xs = np.linspace(x0, x1, frames)
+    return [scene.frame(x, y) for x in xs], scene
+
+
+# ---------- 1. a still scene comes back as the bent frame ----------
+
+def test_a_still_body_rebuilds_into_the_bent_frame_after_hold():
+    hold = 0.6
+    moving, scene = _sweep(40, 160, 40)
+    still = [scene.frame(160, 58)] * int(30 * (hold + B.MOSH_SPREAD_S + 0.5))
+    outs, bents, _ = _run(moving + still, hold=hold)
+    # the dot tore the picture while it moved...
+    assert np.abs(outs[39].astype(int) - bents[39]).mean() > 1.0
+    # ...and once still for Hold plus the spread, every block is the bend
+    assert np.array_equal(outs[-1], bents[-1])
+
+
+def test_the_rebuild_is_block_by_block_not_a_fade():
+    """Healing steps whole blocks: on the frames between torn and healed,
+    each block is either all bend or untouched by the bend."""
+    hold = 0.4
+    moving, scene = _sweep(30, 170, 36)
+    still = [scene.frame(170, 58)] * 60
+    outs, bents, m = _run(moving + still, hold=hold)
+    healed_counts = []
+    block = 16
+    for out, b in zip(outs[36:], bents[36:]):
+        same = np.all(out == b, axis=-1)
+        bw, bh, _, _ = mosh_blocks(W, H, block)
+        per = [same[y * block:(y + 1) * block, x * block:(x + 1) * block].mean()
+               for y in range(bh) for x in range(bw)]
+        healed_counts.append(sum(p == 1.0 for p in per))
+    assert healed_counts == sorted(healed_counts)          # only ever more healed
+    steps = [b - a for a, b in zip(healed_counts, healed_counts[1:]) if b > a]
+    assert len(steps) >= 5                                 # many small returns
+
+
+def test_turning_mosh_on_starts_clean():
+    cam = DotScene(cam=CAM).frame(80, 58)
+    outs, bents, _ = _run([cam])
+    assert np.array_equal(outs[0], bents[0])
+
+
+# ---------- 2. zero flow moves no pixel ----------
+
+def test_zero_flow_moves_no_pixel_over_600_frames():
+    """The 'slip' test: a torn picture under exactly zero flow for 600 frames.
+    Every pixel stays where it is (torn, or the live bend); none slides."""
+    rng = np.random.default_rng(5)
+    h, w, block = H, W, 16
+    prev = rng.integers(0, 256, (h, w, 3), np.uint8)
+    bent = rng.integers(0, 256, (h, w, 3), np.uint8)
+    bw, bh, _, _ = mosh_blocks(w, h, block)
+    timer = np.zeros((bh, bw), np.uint8)
+    flow = np.zeros((FLOW_H, FLOW_W, 2), np.float32)
+    out = prev
+    for i in range(600):
+        out, timer = mosh(out, timer, bent, flow, DT, 1, 1.2, B.MOSH_HOLD[1], block)
+        ok = np.all((out == prev) | (out == bent), axis=-1)
+        assert ok.all(), f"a pixel moved on frame {i}"
+    assert np.array_equal(out, bent)          # and every block came back
+
+
+def test_a_still_noisy_room_stays_the_plain_bend():
+    """Sensor noise under the flow unit's limit: MOSH is exactly the bend."""
+    room = backdrop(*CAM, contrast=0.5, level=0.4)
+    rng = np.random.default_rng(11)
+    frames = [to_bgr(room + rng.standard_normal(room.shape).astype(np.float32) * 0.02)
+              for _ in range(300)]
+    outs, bents, _ = _run(frames)
+    for i, (o, b) in enumerate(zip(outs, bents)):
+        assert np.array_equal(o, b), f"the empty room moved on frame {i}"
+
+
+# ---------- 3. a moving dot leaves a trail its own way ----------
+
+def _excess(out, bent):
+    """Where MOSH shows more light than the bend: (h, w) bool."""
+    return (out.astype(int).sum(-1) - bent.astype(int).sum(-1)) > 120
+
+
+@pytest.mark.parametrize("direction", [+1, -1])
+def test_a_moving_dot_leaves_a_trail_in_its_direction(direction):
+    x0, x1 = (40, 160) if direction > 0 else (160, 40)
+    frames, scene = _sweep(x0, x1, 40)
+    outs, bents, _ = _run(frames)
+    ex = _excess(outs[-1], bents[-1])
+    ys, xs = np.nonzero(ex)
+    assert xs.size > 200, xs.size
+    k = W / FLOW_W
+    dot_x = x1 * k
+    # the trail lies behind the dot, along the path, wider than it is tall
+    assert (np.median(xs) - dot_x) * direction < -20
+    assert np.ptp(xs) > 2.5 * np.ptp(ys)
+    assert abs(np.median(ys) - 58 * H / FLOW_H) < 20
+
+
+def test_melt_changes_the_tear_clearly():
+    """Low Melt lets the dot outrun its own picture (a trail behind it);
+    high Melt drags the room over it. Either way the two differ clearly."""
+    frames, _ = _sweep(40, 160, 30)
+    low, b, _ = _run(frames, melt=0.4)
+    high, _, _ = _run(frames, melt=2.4)
+    d = np.abs(low[-1].astype(int) - high[-1].astype(int)).mean()
+    assert d > 1.0, d
+    assert _excess(low[-1], b[-1]).sum() > _excess(high[-1], b[-1]).sum()
+
+
+def test_the_block_vector_is_flow_times_melt_in_whole_pixels():
+    flow = np.zeros((FLOW_H, FLOW_W, 2), np.float32)
+    flow[..., 0] = 0.25          # a quarter of the width a second, rightward
+    flow[..., 1] = -0.1
+    vx, vy, moving = mosh_vectors(flow, W, H, 16, DT, 1.5)
+    assert moving.all()
+    assert (vx == math.floor(0.25 * W * DT * 1.5 + 0.5)).all()
+    assert (vy == math.floor(-0.1 * H * DT * 1.5 + 0.5)).all()
+
+
+def test_hold_spreads_each_block_over_its_own_threshold():
+    thr = mosh_thresholds(40, 23, 1.0)
+    assert thr.min() >= 30 * 1.0 - 1e-3
+    assert thr.max() <= 30 * (1.0 + B.MOSH_SPREAD_S) + 1e-3
+    assert np.ptp(thr) > 30 * B.MOSH_SPREAD_S * 0.8
+    assert (thr < B.MOSH_TIMER_MAX).all()
+    assert mosh_thresholds(40, 23, B.MOSH_HOLD[1]).max() < B.MOSH_TIMER_MAX
+
+
+# ---------- hands ----------
+
+def test_a_closed_pinch_refuses_the_rebuild_and_an_open_palm_wipes():
+    rng = np.random.default_rng(2)
+    prev = rng.integers(0, 256, (H, W, 3), np.uint8)
+    bent = rng.integers(0, 256, (H, W, 3), np.uint8)
+    bw, bh, _, _ = mosh_blocks(W, H, 16)
+    flow = np.zeros((FLOW_H, FLOW_W, 2), np.float32)
+    timer = np.zeros((bh, bw), np.uint8)
+    out = prev
+    for _ in range(300):
+        out, timer = mosh(out, timer, bent, flow, DT, 1, 0.3, 0.3, 16, freeze=True)
+    assert np.array_equal(out, prev)                       # still torn
+    out, timer = mosh(out, timer, bent, flow, DT, 0, 1.2, 6.0, 16,
+                      wipe=(0.5, 0.5, 0.2))
+    same = np.all(out == bent, axis=-1)
+    assert same[H // 2, W // 2] and not same[5, 5]
+
+
+# ---------- 5. flashes ----------
+
+def _lum(rgb):
+    o = rgb.astype(np.float32)
+    return float((o[..., 0] * 0.2126 + o[..., 1] * 0.7152 + o[..., 2] * 0.0722).mean()) / 255.0
+
+
+def _jumps(lums):
+    return sum(1 for a, b in zip(lums, lums[1:]) if abs(b - a) > 0.1)
+
+
+def test_a_strobing_subject_is_not_turned_into_flashes():
+    """A big subject flashing on and off while it swings: MOSH may smear it
+    but must add no full-frame jump the bend did not already have."""
+    scene = DotScene(cam=CAM, r=40.0, bright=1.0)
+    frames = []
+    for i in range(120):
+        x = 104 + 60 * math.sin(i / 4.0)
+        on = (i // 2) % 2 == 0                               # 7.5 Hz strobe
+        frames.append(scene.frame(x, 58) if on else to_bgr(scene.bg))
+    for melt, hold, block in ((1.2, 1.5, 16), (3.0, 6.0, 32), (0.2, 0.3, 8)):
+        outs, bents, _ = _run(frames, melt, hold, block)
+        assert _jumps([_lum(o) for o in outs]) <= _jumps([_lum(b) for b in bents])
+
+
+def test_the_rebuild_never_jumps_the_frames_brightness():
+    """A bright subject sweeps a dark room and stops: the torn blocks heal
+    in their own time, never as one jump."""
+    scene = DotScene(cam=CAM, r=30.0, bright=1.0)
+    scene.bg = np.full_like(scene.bg, 0.02)
+    moving = [scene.frame(x, 58) for x in np.linspace(30, 180, 30)]
+    still = [scene.frame(180, 58)] * 120
+    for hold in (B.MOSH_HOLD[0], 1.5):
+        outs, _, _ = _run(moving + still, melt=3.0, hold=hold, block=32)
+        lums = [_lum(o) for o in outs]
+        assert max(abs(b - a) for a, b in zip(lums, lums[1:])) < 0.05
+        # over any third of a second the brightness moves under 0.1
+        assert max(abs(lums[i + 10] - lums[i]) for i in range(len(lums) - 10)) < 0.1
+
+
+# ---------- 7. cost ----------
+
+def test_the_mosh_step_is_cheap_at_720p(perf_reference):
+    """One MOSH frame at 1280x720 with every block torn and moving (the
+    worst case): within the ratio budget of the suite's reference pass.
+    The ratio (about 6x on an M4 Max, where it is about 1.3 ms) is the
+    budget, so a per-pixel Python path or a full-frame float pass fails."""
+    rng = np.random.default_rng(1)
+    h, w, block = 720, 1280, 16
+    prev = rng.integers(0, 256, (h, w, 3), np.uint8)
+    bent = rng.integers(0, 256, (h, w, 3), np.uint8)
+    flow = rng.normal(0, 0.2, (FLOW_H, FLOW_W, 2)).astype(np.float32)
+    bw, bh, _, _ = mosh_blocks(w, h, block)
+    timer = np.zeros((bh, bw), np.uint8)
+    mosh(prev, timer, bent, flow, DT, 1, 1.2, 1.5, block)
+    ms = best_ms(lambda: mosh(prev, timer, bent, flow, DT, 1, 1.2, 1.5, block))
+    assert_within(ms, MOSH_RATIO, perf_reference, "mosh 720p")
+
+
+MOSH_RATIO = 6.0
+
+
+# ---------- the mode ----------
+
+def test_the_looks_keep_mosh_off_except_the_mosh_looks():
+    for name, cfg in BenderMode.BUILTIN.items():
+        want = "on" if name in B.MOSH_LOOKS else "off"
+        assert cfg["mosh"] == want, name
+    assert BenderMode.DEFAULTS["mosh"] == "off"
+    assert list(B.MOSH_LOOKS)[0] == B.MOSH_SAFE_LOOK
+    assert 2 <= len(B.MOSH_LOOKS) <= 4
+    for cfg in B.MOSH_LOOKS.values():
+        assert B.MOSH_MELT[0] <= cfg["melt"] <= B.MOSH_MELT[1]
+        assert B.MOSH_HOLD[0] <= cfg["hold"] <= B.MOSH_HOLD[1]
+        assert cfg["blocks"] in B.MOSH_BLOCKS
+        assert cfg["effect"] in B.EFFECTS
+
+
+def test_existing_looks_are_unchanged():
+    """The effect looks are exactly the shared table, with MOSH off."""
+    for k, v in B.LOOKS.items():
+        assert set(v) == {"effect", "amount", "split", "sort", "copy", "long"}
+    assert BenderMode.DEFAULTS["effect"] == "bent cam"
+    assert next(iter(BenderMode.BUILTIN)) == "bent cam"
+
+
+def test_mosh_key_is_free_and_local():
+    assert M.COMMAND_KEYS["bender.mosh"] == "w"
+    assert "w" in BenderMode.release_keys
+    from dtouch.modes import REGISTRY
+    switch = {getattr(m, "key", m.id[:1]) for m in REGISTRY}
+    assert "w" not in switch
+
+
+def test_melt_hold_and_blocks_draw_only_while_mosh_is_on():
+    from types import SimpleNamespace
+    from dtouch.panelspec import visible, walk_spec
+    rows = {getattr(w, "attr", None): w for _s, w in walk_spec(BenderMode().panel_spec())}
+    for attr in ("bd_melt", "bd_hold", "bd_blocks_idx"):
+        assert not visible(SimpleNamespace(bd_mosh_idx=0), rows[attr])
+        assert visible(SimpleNamespace(bd_mosh_idx=1), rows[attr])
+    assert visible(SimpleNamespace(bd_mosh_idx=0), rows["bd_mosh_idx"])

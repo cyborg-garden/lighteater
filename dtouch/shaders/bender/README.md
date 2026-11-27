@@ -14,17 +14,35 @@ is `dtouch/modes/bender.py`; the browser's is `src/scripts/bender/`.
 | `post.frag`           | COPY (block runs, echoed bands) then SPLIT (aberration)    |
 | `stack.frag`          | the long exposure and the settle: a running mean           |
 | `view.frag`           | the working picture onto the canvas, sharp bilinear        |
+| `mosh.frag`           | MOSH: the tear that follows the performer's motion         |
 | `bender_looks.json`   | the tables the page bundles (see below)                    |
 | `bender_goldens.json` | bend outputs both ports must reproduce, byte for byte      |
 | `fixture-*.jpg`       | the goldens' input JPEGs: one each from cv2, ffmpeg, Chrome |
 
 ## The shaders
 
-The browser runs all three on the GPU. The desktop runs the same rules in
-numpy (`dtouch/bender_post.py`: `post` for `post.frag`, `fold` for
-`stack.frag`; NEAREST scaling stands in for `view.frag`), so the mode stays
-headless. `tests/test_bender_shared.py` compiles each under 330 core where
-a GL context exists and checks `post.frag` against `post` on the GPU.
+The desktop runs the same rules in numpy (`dtouch/bender_post.py`: `post`
+for `post.frag`, `fold` for `stack.frag`, `mosh` for `mosh.frag`; NEAREST
+scaling stands in for `view.frag`), so the mode stays headless.
+`tests/test_bender_shared.py` compiles each under 330 core where a GL
+context exists, checks `post.frag` against `post` on the GPU, and checks
+`mosh.frag` against `mosh` pixel for pixel. The browser page runs
+`post.frag`, `stack.frag` and `view.frag` today; `mosh.frag` is new here and
+the page does not run it yet.
+
+MOSH is one ping-pong pass after the bend and before COPY and SPLIT. Per
+block (`u_block` working pixels), the shared flow (`../flow/`, uv per
+second) under the block's centre, times `u_dt` and `u_melt`, rounded half
+up to whole pixels, drags the last output along; whole pixels and whole
+ticks keep the GPU and numpy exact. The output's alpha holds each block's
+still ticks: a moving block starts again at 0, a still one counts `u_ticks`
+more (not while `u_freeze`), and one inside `u_wipe` is set to 255. A block
+at `(u_hold + u_spread x hash) x u_tickHz` ticks or more shows the live
+bend; the rest show the dragged picture, and a moving one takes `u_bleed` /
+256 of the live bend on top. The host counts the ticks (the frames' times
+summed and floored at `MOSH_TICK_HZ`) and the bleed weight
+(`bender_post.bleed_weight`), starts the state as the bend with every
+alpha at 255, and starts it again on a new size or block size.
 
 The files stay inside the intersection of GLSL 3.30 and GLSL ES 3.00 (the
 same rules as `../dither/README.md`): no `#version` or `precision` line (the
@@ -33,7 +51,12 @@ host prepends them), no integer `%`, `layout(location = 0)` on the output.
 Uniforms: `post.frag` `u_src`, `u_size` (ivec2), `u_split` (working
 pixels), `u_copy` (0..1), `u_seed`, `u_block` (int, 16); `stack.frag`
 `u_cur`, `u_prev`, `u_alpha`, `u_dither` (0 on a float target, else 1/255),
-`u_seed`; `view.frag` `u_src`, `u_size`, `u_canvas` (ivec2), `u_blackout`.
+`u_seed`; `view.frag` `u_src`, `u_size`, `u_canvas` (ivec2), `u_blackout`;
+`mosh.frag` `u_bent`, `u_prev` (RGBA8, alpha = ticks / 255), `u_flow` (RG
+float), `u_size`, `u_flowSize` (ivec2), `u_block` (int), `u_dt`, `u_melt`,
+`u_ticks` (int), `u_hold`, `u_spread`, `u_tickHz`, `u_freeze` (int),
+`u_wipe` (vec3: uv centre, radius in frame heights, off at 0), `u_bleed`
+(int, 0..256).
 
 ## The JSON files
 
@@ -63,7 +86,10 @@ rerun with nothing changed is a no-op.
   thread length, hue sweep, the fade and attack steps a second, trail decay
   and attack per step, motion energy, glow, dim, and the gap that restarts
   it),
-  `stack_weights`, and `loop` (bend rate, stall window, and the lost-worker
+  `stack_weights`, `mosh` (the ladder, block sizes, the Melt, Hold and
+  Bleed ranges, the spread, the tick rate and the timer's ceiling, the
+  off values, the MOSH looks and the default one), and `loop` (bend rate,
+  stall window, and the lost-worker
   respawn gap, its doubling ceiling and the losses in a row before giving up).
   `loop.max_bend_hz` is the bend rate, held by a deadline rather than a
   minimum gap: a bend starts when `now >= next_due`, and then `next_due =

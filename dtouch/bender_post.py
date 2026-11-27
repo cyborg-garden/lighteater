@@ -14,6 +14,12 @@ and the long exposure's running average.
   few times a second), so it is built once and reused (`_COPY_CACHE`).
 - `fold` is `dtouch/shaders/bender/stack.frag`'s running mean, without the
   RGBA8 dither (the desktop stacks in float32).
+- `mosh` is `dtouch/shaders/bender/mosh.frag` in numpy: one frame of MOSH,
+  the tear that follows the performer's motion (dtouch.bender, MOSH_*).
+  Its block vectors are whole pixels and its timer whole ticks, so the
+  lookup is exact; only the hash and the heal threshold are float32, as in
+  `post`. `Mosh` carries its state from frame to frame and runs the shared
+  flow (dtouch.flow) on the camera.
 
 "pixel sort", "copy fx" and "chromatic aberration" are names from the
 CyberShot Cam guide's web gallery (@lixofuturista / @cebolander); these are
@@ -22,8 +28,13 @@ code.
 """
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
+
+from . import bender as B
+from .flow import FlowField, clamp_dt
 
 
 def _luma(rgb):
@@ -165,3 +176,176 @@ def fold(stack, cur, alpha):
 def show(stack):
     """A float32 stack as uint8 pixels, rounded and saturated."""
     return cv2.convertScaleAbs(stack)
+
+
+# ----- MOSH -----
+
+_GRID_CACHE = {}
+
+
+def _grid(h, w):
+    """The identity map of an h x w picture as int16 (x, y) planes."""
+    g = _GRID_CACHE.get((h, w))
+    if g is None:
+        ys, xs = np.mgrid[0:h, 0:w]
+        g = (xs.astype(np.int16), ys.astype(np.int16))
+        if len(_GRID_CACHE) >= 4:
+            _GRID_CACHE.pop(next(iter(_GRID_CACHE)))
+        _GRID_CACHE[(h, w)] = g
+    return g
+
+
+def mosh_blocks(w, h, block):
+    """(bw, bh) and each block's centre pixel (cx per column, cy per row):
+    the block's middle, held inside the picture for a partial last block."""
+    bw, bh = -(-w // block), -(-h // block)
+    cx = np.minimum(np.arange(bw) * block + block // 2, w - 1)
+    cy = np.minimum(np.arange(bh) * block + block // 2, h - 1)
+    return bw, bh, cx, cy
+
+
+def mosh_vectors(flow, w, h, block, dt, melt):
+    """Per block: the whole-pixel drag (vx, vy int32, (bh, bw)) and whether
+    the flow under its centre moves at all (bool). The flow texel under a
+    centre is picked in integers, ((2 c + 1) F) / (2 W), as mosh.frag does;
+    the drag is flow x size x (dt x melt), rounded half up in float32."""
+    fh, fw = flow.shape[:2]
+    _, _, cx, cy = mosh_blocks(w, h, block)
+    tx = ((2 * cx + 1) * fw) // (2 * w)
+    ty = ((2 * cy + 1) * fh) // (2 * h)
+    f = np.asarray(flow, np.float32)[ty[:, None], tx[None, :]]
+    moving = (f[..., 0] != 0) | (f[..., 1] != 0)
+    k = np.float32(np.float32(dt) * np.float32(melt))
+    half = np.float32(0.5)
+    vx = np.floor(f[..., 0] * np.float32(w) * k + half).astype(np.int32)
+    vy = np.floor(f[..., 1] * np.float32(h) * k + half).astype(np.int32)
+    return vx, vy, moving
+
+
+def mosh_thresholds(bw, bh, hold):
+    """Per block, the ticks it must stay still before it shows the live bend
+    again: (hold + MOSH_SPREAD_S x its own hash) x MOSH_TICK_HZ, float32."""
+    hsh = _hash(np.arange(bw)[None, :], np.arange(bh)[:, None], 41.0)
+    return ((np.float32(hold) + np.float32(B.MOSH_SPREAD_S) * hsh)
+            * np.float32(B.MOSH_TICK_HZ)).astype(np.float32)
+
+
+def mosh_wiped(w, h, block, wipe):
+    """Bool (bh, bw): blocks whose centre lies inside `wipe` = (x, y, r):
+    uv centre (y down) and radius in frame heights. None wipes nothing."""
+    bw, bh, cx, cy = mosh_blocks(w, h, block)
+    if wipe is None or wipe[2] <= 0:
+        return np.zeros((bh, bw), bool)
+    aspect = np.float32(w) / np.float32(h)
+    ux = ((cx.astype(np.float32) + np.float32(0.5)) / np.float32(w) - np.float32(wipe[0])) * aspect
+    uy = (cy.astype(np.float32) + np.float32(0.5)) / np.float32(h) - np.float32(wipe[1])
+    d2 = ux[None, :] * ux[None, :] + uy[:, None] * uy[:, None]
+    return d2 < np.float32(wipe[2]) * np.float32(wipe[2])
+
+
+def bleed_weight(bleed, dt):
+    """MOSH's bleed for one frame of `dt` seconds as a whole 0..256 weight:
+    `bleed` is the share of the live bend a moving block takes in a 1/30 s
+    frame, so a 60 fps loop bleeds the same per second."""
+    b = min(max(float(bleed), 0.0), 1.0)
+    return int(math.floor(256.0 * (1.0 - (1.0 - b) ** (max(dt, 0.0) * B.MOSH_TICK_HZ)) + 0.5))
+
+
+def mosh(prev, timer, bent, flow, dt, ticks, melt, hold, block,
+         freeze=False, wipe=None, bleed=0):
+    """One frame of MOSH. `prev` is the last output and `bent` this frame's
+    bend (RGB uint8, h x w); `timer` (uint8, bh x bw) counts each block's
+    still ticks; `flow` is the shared flow (uv per second, any grid size);
+    `ticks` is how many MOSH_TICK_HZ ticks this frame closed (an int);
+    `bleed` is a whole 0..256 weight (bleed_weight).
+
+    A block whose centre moves starts its timer again; a still one counts
+    `ticks` more, up to MOSH_TIMER_MAX (not while `freeze`: a closed pinch
+    holds the tear). Blocks inside `wipe` (an open palm) are healed at once.
+    A block whose timer reached its threshold shows `bent`; the rest show
+    `prev` read back along their drag, clamped at the frame's edge, and a
+    moving one takes `bleed` / 256 of the bend on top, in integers:
+    (held x (256 - bleed) + bent x bleed + 128) >> 8. Returns (out, timer),
+    both new arrays."""
+    h, w = bent.shape[:2]
+    bw, bh, _, _ = mosh_blocks(w, h, block)
+    vx, vy, moving = mosh_vectors(flow, w, h, block, dt, melt)
+    t = timer.astype(np.int32)
+    if not freeze:
+        t = np.minimum(t + int(ticks), B.MOSH_TIMER_MAX)
+    t[moving] = 0
+    t[mosh_wiped(w, h, block, wipe)] = B.MOSH_TIMER_MAX
+    healed = t.astype(np.float32) >= mosh_thresholds(bw, bh, hold)
+    timer = t.astype(np.uint8)
+    if healed.all():
+        return bent.copy(), timer
+
+    def px(a):
+        return np.repeat(np.repeat(a, block, 0), block, 1)[:h, :w]
+
+    if vx.any() or vy.any():
+        gx, gy = _grid(h, w)
+        # clipped into int16 (a drag is never near that), the edge clamp is
+        # the remap's own replicated border
+        m = np.dstack([gx - px(np.clip(vx, -w, w).astype(np.int16)),
+                       gy - px(np.clip(vy, -h, h).astype(np.int16))])
+        out = cv2.remap(prev, m, None, cv2.INTER_NEAREST,
+                        borderMode=cv2.BORDER_REPLICATE)
+    else:
+        out = prev.copy()
+    bleeding = moving & ~healed
+    if bleed > 0 and bleeding.any():
+        rows = np.flatnonzero(bleeding.any(axis=1))
+        for r in rows:
+            y0, y1 = r * block, min(h, (r + 1) * block)
+            cols = px(bleeding[r:r + 1])[0]
+            band = out[y0:y1]
+            mixed = ((band.astype(np.uint16) * (256 - bleed)
+                      + bent[y0:y1].astype(np.uint16) * bleed + 128) >> 8).astype(np.uint8)
+            band[:, cols] = mixed[:, cols]
+    if healed.any():
+        cv2.copyTo(bent, px(healed.astype(np.uint8)), out)
+    return out, timer
+
+
+class Mosh:
+    """MOSH from frame to frame: the last output, the block timers, the
+    shared flow over the camera, and the tick clock.
+
+        m = Mosh()
+        out = m.step(bent, camera_bgr, dt, melt, hold, block)
+
+    `camera_bgr` is the camera cropped to the bend's aspect. The first frame,
+    a new size or a new block size starts clean: every block healed, so
+    turning MOSH on never shows a frozen picture."""
+
+    def __init__(self):
+        self.flow = FlowField()
+        self.reset()
+
+    def reset(self):
+        self.flow.reset()
+        self.prev = None
+        self.timer = None
+        self.block = None
+        self.clock = 0.0
+
+    def step(self, bent, camera_bgr, dt, melt, hold, block, freeze=False,
+             wipe=None, bleed=0.0):
+        dt = clamp_dt(dt)
+        self.flow.step(camera_bgr, None, dt)
+        h, w = bent.shape[:2]
+        if (self.prev is None or self.prev.shape != bent.shape
+                or self.block != block):
+            bw, bh, _, _ = mosh_blocks(w, h, block)
+            self.prev = bent.copy()
+            self.timer = np.full((bh, bw), B.MOSH_TIMER_MAX, np.uint8)
+            self.block = block
+        t0 = math.floor(self.clock * B.MOSH_TICK_HZ)
+        self.clock += dt
+        ticks = math.floor(self.clock * B.MOSH_TICK_HZ) - t0
+        out, self.timer = mosh(self.prev, self.timer, bent, self.flow.flow, dt,
+                               ticks, melt, hold, block, freeze, wipe,
+                               bleed_weight(bleed, dt))
+        self.prev = out
+        return out
