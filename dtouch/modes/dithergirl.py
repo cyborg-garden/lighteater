@@ -565,7 +565,7 @@ class DitherGirlMode:
         return [
             Section("TEMPLATES", [PresetList()]),
             Section("SOURCE", [
-                Cycle("input", "input_idx", ["camera", "still..."], save=False),
+                Cycle("input", "input_idx", ["camera", "still"], save=False),
                 Cycle("matte", "dg_matte_idx", list(MATTES_DG), save_key="matte"),
                 Toggle("Matte bg black", "dg_matte_black", save_key="matte_black",
                        show_when=_matte_on_ui,

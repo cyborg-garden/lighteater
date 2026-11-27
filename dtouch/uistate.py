@@ -184,7 +184,7 @@ def build_particles_sections(palettes, mattes):
                   save_key="palette", status="{}"),
         ] + look_sliders + [
             # captured-but-undrawn: saved since v1, no panel control yet
-            Param("attract_speed"),
+            Param("attract_speed", lo=0.0, hi=12.0),
         ]),
         # MOTION — boids steering (dtouch.flock). The section header + Flock
         # toggle stay visible while off (it still reads as a thing you can

@@ -1177,3 +1177,102 @@ def test_a_look_by_a_persons_key_drops_the_glide_as_well(rig):
     rig.run()
     assert rig.out["st"]["glides"] == {}
     assert rig.host.ui.toy_gain == pytest.approx(1.8)
+
+
+# --------------------------------------------- a set that would not hold
+
+def test_the_still_input_is_refused_when_no_still_is_loaded(tmp_path):
+    """`still` used to be accepted and snapped back a frame later: the reply
+    said it happened and it had not."""
+    from dtouch.modes.dithergirl import DitherGirlMode
+    rig = Rig(tmp_path, mode=DitherGirlMode(), frames=12, registry=None)
+    c = rig.core
+    rig.at(3, lambda: c.set("dithergirl.input", "still"), "still")
+    rig.at(3, lambda: c.set("dithergirl.input", "still..."), "old")
+    rig.at(4, lambda: c.set("dithergirl.input", "camera"), "cam")
+    rig.at(6, lambda: c.get("dithergirl.input"), "g")
+    rig.at(6, lambda: c.describe(), "d")
+    try:
+        rig.run()
+    finally:
+        rig.host.mode.stop()
+    r = rig.out["still"]
+    assert r["ok"] is False and r["error"] == "not_now"
+    assert "--still" in r["reason"]
+    assert rig.out["old"]["ok"] is False
+    assert rig.out["cam"]["ok"] and rig.out["g"]["value"] == "camera"
+    p = rig.out["d"]["modes"]["dithergirl"]["params"]["dithergirl.input"]
+    assert p["options"] == ["camera", "still"]
+
+
+def test_the_still_input_is_taken_when_a_still_is_loaded(tmp_path):
+    from dtouch.modes.dithergirl import DitherGirlMode
+    rig = Rig(tmp_path, mode=DitherGirlMode(), frames=30, registry=None)
+    rig.host.still = np.full((H, W, 3), 90, np.uint8)
+    rig.at(3, lambda: rig.core.set("dithergirl.input", "still"), "r")
+    rig.at(25, lambda: rig.core.get("dithergirl.input"), "g")
+    try:
+        rig.run()
+    finally:
+        rig.host.mode.stop()
+    assert rig.out["r"]["ok"] and rig.out["g"]["value"] == "still"
+
+
+def test_attract_speed_has_a_range_like_every_other_number(tmp_path):
+    host = Host(None, show=False, presets_path=str(tmp_path / "p.json"),
+                state_path=str(tmp_path / "s.json"))
+    d = ControlCore(host).describe()
+    p = d["modes"]["particles"]["params"]["particles.attract_speed"]
+    assert p["min"] is not None and p["max"] is not None
+    assert p["min"] <= p["default"] <= p["max"]
+    for m in d["modes"].values():
+        for pid, q in m["params"].items():
+            if q["type"] in ("slider", "number"):
+                assert q["min"] is not None and q["max"] is not None, pid
+
+
+def test_attract_speed_is_clamped_to_its_range(tmp_path):
+    from dtouch.modes.particles import ParticlesMode
+    rig = Rig(tmp_path, mode=ParticlesMode(n=2000), frames=14, registry=None)
+    c = rig.core
+    rig.at(3, lambda: c.set("particles.attract_speed", 99999), "hi")
+    rig.at(8, lambda: c.set("particles.attract_speed", -5), "lo")
+    try:
+        rig.run()
+    finally:
+        rig.host.mode.stop()
+    d = c.describe()["modes"]["particles"]["params"]["particles.attract_speed"]
+    assert rig.out["hi"]["clamped"] is True
+    assert rig.out["hi"]["target"] == d["max"]
+    assert rig.out["lo"]["clamped"] is True and rig.out["lo"]["target"] == d["min"]
+
+
+def test_the_ink_controls_say_they_are_idle_while_the_fractal_is_off(tmp_path):
+    from dtouch.modes.physarum import PhysarumMode
+    rig = Rig(tmp_path, mode=PhysarumMode(), frames=70, registry=None)
+    c = rig.core
+    # a boot lands in the ink, so the amount starts above zero: take it to
+    # zero at once (a person's set is not slew-limited), then hand back
+    rig.at(3, lambda: c.set("physarum.fractal", 0, actor="human"), "f0")
+    rig.at(4, lambda: c.handback())
+    rig.at(8, lambda: c.set("physarum.ink_fold", 2), "fold")
+    rig.at(9, lambda: c.describe(), "d")
+    rig.at(10, lambda: c.set("physarum.fractal", 1.0), "f1")
+    rig.at(62, lambda: c.describe(), "d2")
+    rig.at(63, lambda: c.set("physarum.ink_fold", 4), "fold2")
+    try:
+        rig.run()
+        fold = rig.out["fold"]
+        assert fold["ok"] and fold["inactive"] is True
+        assert fold["needs"] == "physarum.fractal"
+        assert "does nothing until physarum.fractal is above 0" in fold["message"]
+        params = rig.out["d"]["modes"]["physarum"]["params"]
+        assert params["physarum.ink_fold"]["visible"] is False
+        assert params["physarum.ink_paper"]["visible"] is False
+        assert params["physarum.ink_paper"]["needs"] == "physarum.fractal"
+        if rig.host.mode.fractal_available():
+            after = rig.out["d2"]["modes"]["physarum"]["params"]
+            assert after["physarum.ink_fold"]["visible"] is True
+            assert "does nothing" not in rig.out["fold2"]["message"]
+    finally:
+        (getattr(rig.host.mode, "really_stop", None) or rig.host.mode.stop)()

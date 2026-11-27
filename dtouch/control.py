@@ -864,6 +864,10 @@ class ControlCore:
             if no is not None:
                 return self._note(_refused("needs_a_person", no, id=p.id),
                                   "set", id=p.id)
+        why = self._would_not_hold(p, target)
+        if why is not None:
+            return self._note(_refused("not_now", why, id=p.id), "set",
+                              id=p.id)
         self._acting(actor)
         current = _num(read_param(ui, p))
         info = {"id": p.id, "from": current, "target": target}
@@ -874,8 +878,12 @@ class ControlCore:
         if not is_visible(ui, p):
             info["inactive"] = True
             info["needs"] = p.needs
-            note = (" (it does nothing until %s is on)" % p.needs if p.needs
-                    else " (it does nothing in the current state)")
+            if p.idle_note:
+                note = " (%s)" % p.idle_note
+            else:
+                note = (" (it does nothing until %s is on)" % p.needs
+                        if p.needs
+                        else " (it does nothing in the current state)")
         if clamped:
             note += " (clamped to the range %s..%s)" % (_fmt(p.lo), _fmt(p.hi))
 
@@ -937,6 +945,20 @@ class ControlCore:
         return ("sound react opens the microphone, and that takes a person "
                 "in the window (the A key) or LIGHTEATER_ALLOW_MIC=1 at "
                 "launch (%s)" % why)
+
+    def _would_not_hold(self, p, target):
+        """Why a value that the parameter accepts would not stay set, or
+        None. The shell falls back to the camera when the still input is
+        picked with no still loaded, so that set is refused here instead of
+        applied and undone a frame later."""
+        w = p.widget
+        if (w is not None and getattr(w, "attr", None) == "input_idx"
+                and list(p.options or []).index(target) == 1
+                and self.host.still is None):
+            return ("no still is loaded; start with `lighteater run "
+                    "--still PATH` to use one")
+        return None
+
     def _note(self, refusal, op, **data):
         """A refusal is said out loud in the feed as well as in the reply."""
         self._event("refused", op=op, error=refusal.get("error"),

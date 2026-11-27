@@ -50,7 +50,8 @@ TIPS = {
     "particles.attract_speed": "How fast particles are drawn toward the subject.",
     "particles.flock": "The cloud moves as a shoal. Cohere, Align and Separate "
                        "act only while this is on.",
-    "dithergirl.input": "Dither the live camera or the loaded still image.",
+    "dithergirl.input": "Dither the live camera or the loaded still image. "
+                        "still needs one loaded at launch (run --still PATH).",
     "dithergirl.matte": "Dither only the subject, picked this way. Off dithers "
                         "the whole frame.",
     "dithergirl.algorithm": "The dithering method: ordered patterns, error "
@@ -121,6 +122,12 @@ class AgentParam:
     # takes the budget, ON is an immediate cut)
     scene_when: Optional[Callable[[Any], bool]] = None
     saved: bool = False                # captured into a saved look
+    # does it act right now? None means always. With `needs` (the id it
+    # waits on) and `idle_note` (the words for a reply), this is the
+    # AgentParam's version of a panel row's `show_when`.
+    active: Optional[Callable[[], bool]] = None
+    needs: Optional[str] = None
+    idle_note: Optional[str] = None
 
 
 @dataclass
@@ -143,13 +150,15 @@ class ParamDef:
     agent_only: bool = False
     gated: bool = False
     needs: Optional[str] = None
+    idle_note: Optional[str] = None    # the words when it is set while idle
     locked: Optional[str] = None
     widget: Any = field(default=None, repr=False)
     agent: Optional[AgentParam] = field(default=None, repr=False)
 
     @property
     def max_slew_per_s(self):
-        if self.type != "slider" or self.lo is None or self.hi is None:
+        if (self.type not in ("slider", "number") or self.lo is None
+                or self.hi is None):
             return None
         return (self.hi - self.lo) / SLEW_FULL_RANGE_S
 
@@ -254,7 +263,9 @@ def spec_params(mode, spec, bare=None) -> List[ParamDef]:
         elif isinstance(w, Cycle):
             kind, lo, hi, step = "cycle", None, None, None
         else:
-            kind, lo, hi, step = "number", None, None, None
+            kind, step = "number", None
+            lo = None if w.lo is None else float(w.lo)
+            hi = None if w.hi is None else float(w.hi)
         label = getattr(w, "label", None) or key
         tip = one_line(getattr(w, "tip", "") or TIPS.get(pid, ""))
         # Record and Sound react change no picture; every other toggle and
@@ -285,7 +296,8 @@ def agent_params(scope, items) -> List[ParamDef]:
             tip=one_line(a.tip), lo=a.lo, hi=a.hi,
             options=list(a.options) if a.options is not None else None,
             default=a.default, scene_change=a.scene_change, saved=a.saved,
-            agent_only=True, locked=LOCKED.get(pid), agent=a))
+            agent_only=True, gated=a.active is not None, needs=a.needs,
+            idle_note=a.idle_note, locked=LOCKED.get(pid), agent=a))
     return out
 
 
@@ -308,7 +320,8 @@ def read_param(state, p: ParamDef):
 def is_visible(state, p: ParamDef):
     """Does the control act right now (its panel row would be drawn)?"""
     if p.widget is None:
-        return True
+        active = p.agent.active if p.agent is not None else None
+        return True if active is None else bool(active())
     return bool(visible(state, p.widget))
 
 

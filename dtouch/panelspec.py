@@ -137,11 +137,15 @@ class Cycle:
 class Param:
     """A captured-but-undrawn engine parameter (no row, no pixels). It exists
     so the spec stays the single schema authority even for values without a
-    panel control yet (e.g. Particles' attract_speed, saved since v1)."""
+    panel control yet (e.g. Particles' attract_speed, saved since v1). `lo`
+    and `hi` are the range the engine is meant to be driven over: what
+    `describe` reports and what a set over the control surface is held to."""
     attr: str
     save_key: Optional[str] = None
     save: bool = True
     apply: str = "reset"
+    lo: Optional[float] = None
+    hi: Optional[float] = None
 
     @property
     def store_key(self):

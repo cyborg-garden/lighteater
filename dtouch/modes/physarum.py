@@ -827,16 +827,27 @@ class PhysarumMode:
 
         on_ink = ("Acts on the fractal ink only: physarum.fractal above 0 on "
                   "the GPU engine.")
+
+        def ink_drawn():
+            # the ink is drawn only while the fractal amount is above zero,
+            # on the engine that has the fractal at all
+            return bool(self.fractal_available()
+                        and float(self._ui("ph_fractal", FRACTAL_DEFAULT)) > 0.0)
+
+        idle = dict(active=ink_drawn, needs="physarum.fractal",
+                    idle_note="it does nothing until physarum.fractal is "
+                              "above 0")
         return [
             AgentParam("ink_paper", "toggle", "Ink on paper",
                        "Draw the ink on white paper instead of black. " + on_ink,
                        get=lambda: bool(self.ink_paper), set=set_paper,
-                       default=False, scene_change=True),
+                       default=False, scene_change=True, **idle),
             AgentParam("ink_fold", "cycle", "Ink mirror fold",
                        "Mirror the ink into 2, 4 or 6 folds that follow the "
                        "performer; 0 is off. " + on_ink,
                        get=lambda: int(self.ink_fold), set=set_fold,
-                       options=list(MIRRORS), default=0, scene_change=True),
+                       options=list(MIRRORS), default=0, scene_change=True,
+                       **idle),
         ]
 
     def safe_look(self):

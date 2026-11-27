@@ -545,6 +545,8 @@ def _describe_text(d, mode=None):
                 rng = "|".join(str(o) for o in p["options"])
             elif p["type"] == "toggle":
                 rng = "on|off"
+            elif p.get("min") is not None and p.get("max") is not None:
+                rng = "%s..%s" % (_g(p["min"]), _g(p["max"]))
             else:
                 rng = "number"
             now = "" if "value" not in p else "  = %s" % _g(p["value"])
