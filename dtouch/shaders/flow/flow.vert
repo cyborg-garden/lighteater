@@ -1,0 +1,9 @@
+// browser-shared: dtouch/shaders/flow (README there).
+// The flow passes' full-screen triangle (attribute-less, by gl_VertexID).
+// v_uv is 0..1 over the target and lands on texel centres.
+out vec2 v_uv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  v_uv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}

@@ -36,6 +36,8 @@ small, composable operator — the "node graph as code":
 | `dither.py`        | Bayer / blue-noise / Floyd-Steinberg / Riemersma, gamma-correct     |
 | `circuit_bent.py`  | `CircuitBent` — the SIGNAL post-FX rack (glitch chain + dither)     |
 | `pipeline.py`      | `Op`/`Graph` — wire operators by threading a context dict           |
+| `flow.py`          | `FlowField`: the shared flow input on numpy (flow, energy, charge) and its table of constants |
+| `flow_gl.py`       | `FlowGL`: the same passes on a moderngl context, from `shaders/flow/` |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
@@ -57,6 +59,7 @@ modes rack into it):
 | `overlay_ui.py`    | `OverlayUI` — a generic walker over a panel spec (the sidebar)      |
 | `presets.py`       | per-mode looks, banks, setlists (v2 JSON) + `state.json` autosave   |
 | `live.py`          | thin shim: `live_flow` (shell + ParticlesMode) and `live` (legacy grid) |
+| `flow_debug.py`    | the `flow.debug` key's HUD-only strip: flow, energy and charge as pictures |
 
 Rendering is **headless moderngl** (`create_standalone_context`) → renders to an offscreen FBO,
 read back as a NumPy array, then blitted to an OpenCV window. This is why it's all self-verifiable.
@@ -67,6 +70,103 @@ See `docs/autonomy-pattern.md`. Every effect must render to a file you can inspe
 input has a synthetic/file fallback so it runs with no camera/mic/display. When changing visuals,
 **render a frame and look at it** (read the PNG) — don't claim it works from code alone. TDD the
 deterministic NumPy cores (`field`, `audio`, `fluid`, `particles`, `matte`); smoke-test rendering.
+
+## Shared inputs: flow and stillness
+
+`dtouch/flow.py` and `dtouch/flow_gl.py` give any mode three fields at
+208x117, whatever the camera or output size: `flow` (which way each part of
+the picture moves, in uv per second, x right and y down), `energy` (0..1, a
+decaying map of where motion was) and `charge` (0..1, how long each part of
+the matte has held still; it fills in 1.5 s and collapses when that part
+moves). A still scene gives exactly zero flow under sensor noise up to a
+limit: 3% fresh per pixel (2% on a camera frame as small as the grid), and
+noise shared by neighbouring pixels, as a denoised or compressed webcam
+gives, up to 2% over 4x4 pixels and 1% over 8x8. Past that the frame moves.
+The unit's shaders, uniforms, texture formats and measured working range
+are in `dtouch/shaders/flow/README.md`.
+
+What it sees, measured and held by `tests/test_flow.py`:
+
+- Contrast times speed (fine texels a frame): from 0.3 up a body reads
+  within 30% and discharges within 0.2 s; at 0.2 it reads up to half short;
+  under 0.15 it is not seen and keeps charging. A slow, soft hand can creep.
+- Speed: half a texel to 10 a frame reads within 20%; past 12 it reads
+  short, still the right way.
+- Reach: a mover moves and discharges a still body within about 10 texels
+  of it (12 at 6 texels a frame). A hand passing that close to a still limb
+  drains the limb's charge there. Two movers that close read each other
+  (measured, no test holds it): two hands closing at 1 texel a frame each
+  read about 1.6.
+
+There is no global flow renderer (one live GL context at a time), so each
+mode owns its unit, keeps it at `self.flow`, steps it once a frame, and
+frees it in `stop()`:
+
+```python
+# a numpy mode (Dither, Circuit Bender)
+from dtouch.flow import FlowField, flow_pixels
+
+def start(self, host):
+    self.flow = FlowField()
+
+def step(self, frame_bgr, audio, dt):
+    f = self.flow.step(frame_bgr, matte, dt)       # matte: float 0..1, or None
+    f.flow, f.energy, f.charge                     # float32 (117, 208[, 2])
+    px = flow_pixels(f.flow, dt, w, h)             # this frame's shift in w x h pixels
+```
+
+```python
+# a GL mode: build it inside the mode's own context
+from dtouch.flow_gl import FlowGL, FlowGLUnavailable, flow_include
+
+def start(self, host):
+    try:
+        self.flow = FlowGL(self.ctx)
+    except FlowGLUnavailable:
+        self.flow = None                           # run the look without it
+
+def step(self, frame_bgr, audio, dt):
+    if self.flow is not None:
+        self.flow.step(frame_bgr, matte, dt)
+        unit = self.flow.bind(program, first_unit) # u_flow, u_energy, u_charge
+
+def stop(self):
+    if self.flow is not None:
+        self.flow.release()
+```
+
+A consumer shader gets the samplers and `flowAt(uv)`, `flowSpeed(uv)`,
+`flowEnergy(uv)`, `flowCharge(uv)` by putting `flow_include()` between its
+version line and its own fragment source. `uv - flowAt(uv) * dt` is where
+that part of the picture was one frame ago.
+
+Rules for a consumer:
+
+- Zero flow must move no pixel. Give every flow-driven effect a still-scene
+  test (the suite's pattern: `tests/test_flow.py`).
+- Pass the mode's own matte. Charge only builds where it is on, and the
+  flat inside of a moving body (a plain shirt, which shows its motion at
+  its edge only) is filled from its edges there. With no matte (`None`)
+  charge builds everywhere and nothing is filled, so a big flat body's
+  middle reads still.
+- In a GL mode, `step()` draws with blending off and leaves it off (moderngl
+  cannot read the old setting back), then binds the mode's framebuffer and
+  viewport again. Turn blending back on after it if the mode's next pass
+  needs it.
+- Convert to whole pixels with `floor(x + 0.5)` where two hosts must agree
+  byte for byte.
+- The `` ` `` key (`flow.debug`) draws the three fields on the HUD. It reads
+  `mode.flow.fields()` when the mode keeps a unit there, so the strip shows
+  what the mode's shaders read.
+
+Cost a frame on an M4 Max at load average 5, best and median, from a
+416x234 frame: the GLSL unit 1.23 / 1.27 ms with a matte (thirteen small
+draws) and 0.80 / 0.85 ms without (ten); the numpy twin 1.03 / 1.08 ms with
+a matte and 0.80 / 0.83 ms without. From a raw 720p frame: GLSL 1.43 / 1.52
+and 0.99 / 1.07, numpy 1.20 / 1.33 and 0.97 / 1.06. Budget about 1.5 ms,
+not the 0.5 ms first estimated. The GLSL figure is mostly the wait for its
+small dependent draws, which follows the GPU's clock: one run on the same
+machine measured 0.59 ms with a matte.
 
 ## Run & test
 
