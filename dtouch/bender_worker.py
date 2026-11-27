@@ -30,6 +30,9 @@ Pickling and the copies themselves stay in: they grow with the pixels.
 
 `ThreadWorker` has the same interface over a daemon thread, for tests that
 monkeypatch the bend (a spawned process cannot see the patch).
+`InlineWorker` runs each bend in the caller as it is submitted, for headless
+renders and tests that need every frame bent in order (a picture that does
+not depend on how fast the machine is).
 """
 from __future__ import annotations
 
@@ -247,3 +250,18 @@ class ThreadWorker:
     def kill(self):
         self.dead = True
         self._slot = None
+
+
+class InlineWorker(ThreadWorker):
+    """The same interface, bending in the caller at submit: the reply is
+    ready on the next poll. Never use it for a live show: a slow bend
+    stalls the display with it."""
+
+    def submit(self, fn, *args):
+        if self.dead or self._slot is not None:
+            return False
+        try:
+            self._slot = [True, "ok", fn(*args)]
+        except Exception as e:                # noqa: BLE001
+            self._slot = [True, "error", repr(e)]
+        return True
