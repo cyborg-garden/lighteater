@@ -34,6 +34,8 @@ slot smooths its 21 points with a One-Euro filter (Casiez, Roussel and Vogel,
 CHI 2012: a low-pass whose cutoff rises with speed, so a resting hand is calm
 and a fast one is not late), then `sample` moves the hand along its measured
 velocity to the frame time, so a 60 fps picture does not see 15 Hz steps.
+Only motion that two tracker results in a row agree on is carried forward,
+so one jump (a hard stop, a misread frame) is not continued past the hand.
 
 Left and right are the screen sides of the mirrored frame, and ids are
 sticky: a hand keeps its slot while it is tracked, wherever it goes.
@@ -75,7 +77,9 @@ EXTRAP_MAX_S = 0.1    # never move a hand further than this along its velocity
 MIN_CUTOFF_HZ = 1.0   # One-Euro: smoothing of a resting hand
 BETA = 8.0            # One-Euro: how fast the cutoff opens with speed
 D_CUTOFF_HZ = 1.0     # One-Euro: smoothing of the speed estimate itself
-VEL_CUTOFF_HZ = 4.0   # smoothing of the velocity used to extrapolate
+VEL_CUTOFF_HZ = 4.0   # smoothing of the published speed
+LEAD_MIN = 0.05       # below this speed (frame heights/s) nothing is carried
+LEAD_FULL = 0.15      # ...and from this speed up, all of it is
 
 PINCH_CLOSED = 0.2    # gap (in palm lengths) at and under which pinch is 1
 PINCH_OPEN = 0.7      # gap at and over which pinch is 0
@@ -290,6 +294,9 @@ class _Slot:
         self.filt.reset()
         self.pts = None            # (21, 2) smoothed, frame heights
         self.vel = np.zeros(2)     # palm velocity, frame heights per second
+        self.lead = np.zeros(2)    # the motion two results in a row agree on
+        self._step = np.zeros(2)   # the last result's own step, per second
+        self._seen_at = None       # where the detector last put the palm
         self.t_obs = 0.0           # time of the last observation
         self.t_lost = 0.0
         self.t_first = 0.0
@@ -317,16 +324,20 @@ class _Slot:
     def centre_at(self, t):
         """Palm centre predicted at time t (frame heights)."""
         lead = min(max(t - self.t_obs, 0.0), EXTRAP_MAX_S)
-        return self.feat.centre + self.vel * lead
+        return self.feat.centre + self.lead * lead
 
-    def see(self, pts, t, fresh):
-        """One observation of this slot's hand. `fresh` restarts the
-        smoothing at the new position (a different hand took the slot)."""
+    def see(self, pts, centre, t, fresh):
+        """One observation of this slot's hand: its points and their palm
+        centre as detected. `fresh` restarts the smoothing at the new
+        position (a different hand took the slot)."""
         if self.pts is None:
             fresh = True
         if fresh:
             self.filt.reset()
             self.vel[:] = 0.0
+            self.lead[:] = 0.0
+            self._step[:] = 0.0
+            self._seen_at = None
             self.t_first = t
             prev = None
         else:
@@ -337,6 +348,22 @@ class _Slot:
         if prev is not None and dt > 0.0:
             raw = (self.feat.centre - prev) / dt
             self.vel += _alpha(VEL_CUTOFF_HZ, dt) * (raw - self.vel)
+        if self._seen_at is not None and dt > 0.0:
+            # What to carry forward to the frame time, from the detector's
+            # own palm positions (the smoother's tail after a jump is not
+            # motion). Minmod of the last two steps: per axis the smaller of
+            # the two when they agree in direction, nothing when they do
+            # not. Then a deadband, so a resting hand's jitter is not
+            # turned into movement.
+            step = (centre - self._seen_at) / dt
+            agree = step * self._step > 0.0
+            lead = np.where(agree, np.sign(step) * np.minimum(
+                np.abs(step), np.abs(self._step)), 0.0)
+            speed = float(np.hypot(lead[0], lead[1]))
+            k = min(max((speed - LEAD_MIN) / (LEAD_FULL - LEAD_MIN), 0.0), 1.0)
+            self.lead = lead * (k * k * (3.0 - 2.0 * k))
+            self._step = step
+        self._seen_at = centre
         self.t_obs = t
         if not self.seen:
             self._turn(True, t)
@@ -382,9 +409,9 @@ class Smoother:
         dets = dets[:2]
         self._expire(t)
         taken = self._match(dets, t)
-        for j, (p, _f) in enumerate(dets):
+        for j, (p, f) in enumerate(dets):
             slot, fresh = taken[j]
-            self._slots[slot].see(p, t, fresh)
+            self._slots[slot].see(p, f.centre, t, fresh)
         used = {slot for slot, _fresh in taken.values()}
         for i, s in enumerate(self._slots):
             if i not in used:
@@ -442,7 +469,7 @@ class Smoother:
         p = s.presence(now)
         t_ref = now if s.seen else s.t_lost
         lead = min(max(t_ref - s.t_obs, 0.0), EXTRAP_MAX_S)
-        shift = s.vel * lead
+        shift = s.lead * lead
         f = s.feat
         pts = (s.pts + shift).astype(np.float32)
         pts[:, 0] /= self.aspect

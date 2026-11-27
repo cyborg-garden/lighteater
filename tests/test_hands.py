@@ -14,6 +14,7 @@ from hand_fixture import ASPECT, hand_points
 
 HZ = 15.0          # tracker rate in these tests
 FPS = 60.0         # render rate
+LATE = 0.035       # how far behind the frame a tracker result arrives
 
 
 def _smoother():
@@ -173,6 +174,34 @@ def test_a_moving_hand_is_extrapolated_to_the_frame_time():
     assert all(b > a for a, b in zip(xs, xs[1:])), "stair-stepped, not glided"
     assert np.mean(err) < 0.5 * np.mean(err_held)
     assert max(err) < 0.015
+
+
+def test_one_jump_is_not_carried_past_the_hand():
+    """A hand that jumps (a hard stop, a misread frame) lands where it was
+    seen. Its one-step velocity is not extrapolated into an overshoot."""
+    sm = _smoother()
+    ys = []
+    for i in range(40):
+        t = i / HZ
+        sm.observe([hand_points(0.3, 0.6 if i < 20 else 0.4)], t)
+        for k in range(4):
+            ys.append(sm.sample(t + LATE + k / FPS).L.y)
+    assert min(ys) > 0.4 - 0.01
+    assert ys[-1] == pytest.approx(0.4, abs=1e-3)
+
+
+def test_a_hand_that_stops_is_not_carried_on():
+    v = 0.6                                    # uv per second, downward
+    sm = _smoother()
+    worst = 0.0
+    for i in range(40):
+        t = i / HZ
+        y = 0.2 + v * min(t, 1.0)              # moves for a second, then stops
+        sm.observe([hand_points(0.3, y)], t)
+        if t > 1.0:
+            for k in range(4):
+                worst = max(worst, sm.sample(t + LATE + k / FPS).L.y - 0.8)
+    assert worst < 0.01
 
 
 def test_extrapolation_is_capped_when_the_tracker_falls_behind():
