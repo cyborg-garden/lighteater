@@ -430,6 +430,68 @@ def test_a_unit_built_inside_a_hosts_context_leaves_that_context_alive():
         ctx.release()
 
 
+@pytest.mark.parametrize("state", ["additive blend", "default blend", "scissor"])
+def test_the_hosts_gl_state_does_not_reach_the_units_passes(state):
+    """A GL mode steps the unit inside its own drawing, where blending may
+    be on (physarum_gl and glow.py draw additive passes with ONE, ONE) or a
+    scissor may be set. The unit's passes ignore that state, and the host's
+    framebuffer and its viewport are bound again after step()."""
+    try:
+        ctx = moderngl.create_standalone_context()
+    except Exception as e:                    # noqa: BLE001
+        pytest.skip(f"no GL context available (CI): {e}")
+    try:
+        unit = FlowGL(ctx)
+        with ctx:
+            host = ctx.simple_framebuffer((320, 200))
+            host.use()
+            ctx.viewport = (0, 0, 320, 200)
+            if state == "scissor":
+                ctx.scissor = (0, 0, 64, 64)
+            else:
+                ctx.enable(moderngl.BLEND)
+                if state == "additive blend":
+                    ctx.blend_func = moderngl.ONE, moderngl.ONE
+        scene = DotScene(r=7.0)
+        frames = [scene.frame(30.0 + 2.0 * i, 58.0) for i in range(12)]
+        mattes = [scene.matte(30.0 + 2.0 * i, 58.0) for i in range(12)]
+        _, worst, peak = _both(unit, frames, mattes)
+        assert peak["flow"] > 1.0, peak
+        assert worst["flow"] <= FLOW_TOL, worst
+        assert worst["energy"] <= ENERGY_TOL and worst["charge"] <= CHARGE_TOL, worst
+        with ctx:
+            assert ctx.fbo is host
+            assert tuple(ctx.viewport) == (0, 0, 320, 200)
+        unit.release()
+    finally:
+        ctx.release()
+
+
+def test_the_host_may_free_its_context_before_the_unit():
+    """A mode whose stop() frees its context first: release() still returns
+    quietly, and any later use says the unit is gone."""
+    try:
+        ctx = moderngl.create_standalone_context()
+    except Exception as e:                    # noqa: BLE001
+        pytest.skip(f"no GL context available (CI): {e}")
+    unit = FlowGL(ctx)
+    unit.step(to_bgr(backdrop(416, 234)), None, DT)
+    ctx.release()
+    unit.release()
+    unit.release()
+    frame = to_bgr(backdrop(416, 234))
+    for call in (lambda: unit.step(frame, None, DT), unit.fields, unit.reset,
+                 lambda: unit.bind(None)):
+        with pytest.raises(FlowGLUnavailable, match="released"):
+            call()
+
+
+def test_use_after_release_says_the_unit_is_gone(gl):
+    gl.release()
+    with pytest.raises(FlowGLUnavailable, match="released"):
+        gl.fields()
+
+
 def test_no_gl_raises_the_units_own_error(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("no display")

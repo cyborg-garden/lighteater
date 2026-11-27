@@ -72,6 +72,11 @@ class FlowGL:
     Every public entry binds this unit's context first (`with self.ctx:`),
     the physarum_gl rule: without it a context created later would receive
     these GL calls.
+
+    A step draws with blending off whatever the host had on (moderngl cannot
+    read the old setting back, so it stays off), each pass on its own
+    framebuffer, so no host scissor applies; the framebuffer the host had
+    bound, and its viewport, are bound again before step() returns.
     """
 
     def __init__(self, ctx=None):
@@ -216,6 +221,12 @@ class FlowGL:
         self._dt = F.DT_MAX        # the last frame time (its flow is zero now)
         self._primed = False       # a last frame exists to difference against
 
+    def _live(self):
+        """This unit's context, or FlowGLUnavailable once it is released."""
+        if self.ctx is None:
+            raise FlowGLUnavailable("this flow unit was released")
+        return self.ctx
+
     # ----- one pass -----
     def _draw(self, key, fbo, *textures):
         fbo.use()
@@ -313,9 +324,11 @@ class FlowGL:
         """Advance one frame from a luma plane and an on/off mask already at
         the flow grid (dtouch.flow.flow_luma / flow_mask; the mask may be
         None)."""
+        ctx = self._live()
         luma = flow_plane(luma)
         last, self._last = self._last, luma
-        with self.ctx:
+        with ctx:
+            host = self._enter()
             for k in (self._i,) if self._primed else (0, 1):   # first frame: last = this
                 self.src[k][0].write(luma.tobytes())
             if last is None and self._primed:
@@ -324,19 +337,47 @@ class FlowGL:
                 fit = fit_brightness(luma, luma if last is None else last)
                 self.t_fit.write(np.array(fit + (0.0, 1.0), np.float32).tobytes())
             self._write_mask(mask)
-            return self._run(dt)
+            self._run(dt)
+            self._leave(host)
+        return self
 
     def step_texture(self, picture, matte, dt):
         """Advance one frame from a picture already on this context (any
         size, RGB, linear filter): luma.frag draws the luma plane. `matte`
         as in step()."""
-        with self.ctx:
+        with self._live():
+            host = self._enter()
             for k in (self._i,) if self._primed else (0, 1):   # first frame: last = this
                 self._draw("luma", self.src[k][1], picture)
             self._draw_fit()
             self._last = None      # the luma is on the GPU only
             self._write_mask(flow_mask(matte))
-            return self._run(dt)
+            self._run(dt)
+            self._leave(host)
+        return self
+
+    def _kept(self):
+        """The host's framebuffer and its viewport, for _leave. None when
+        nothing is bound, or when what moderngl last bound has been freed
+        (an earlier unit's framebuffer, say)."""
+        host = self.ctx.fbo
+        try:
+            return None if host is None else (host, tuple(host.viewport))
+        except AttributeError:     # a released moderngl object
+            return None
+
+    def _enter(self):
+        """Before a step's draws: the host's binding kept, blending off."""
+        import moderngl
+        kept = self._kept()
+        self.ctx.disable(moderngl.BLEND)
+        return kept
+
+    def _leave(self, kept):
+        if kept is not None:
+            host, viewport = kept
+            host.use()
+            host.viewport = viewport
 
     def _write_mask(self, mask):
         self._matte = mask is not None
@@ -347,7 +388,7 @@ class FlowGL:
         """Bind the three textures for a consumer program that carries
         flow.glsl: units first_unit.. and the u_flow / u_energy / u_charge
         samplers. Returns the next free unit."""
-        with self.ctx:
+        with self._live():
             for k, (name, tex) in enumerate((("u_flow", self.tex_flow),
                                              ("u_energy", self.tex_energy),
                                              ("u_charge", self.tex_charge))):
@@ -360,27 +401,42 @@ class FlowGL:
         """The three fields read back as numpy arrays, shaped like
         dtouch.flow.FlowField's (for tests and the debug view; a consumer
         shader samples the textures instead)."""
-        fbo = self.out[1 - self._i][1]
-        with self.ctx:
+        with self._live():
+            fbo = self.out[1 - self._i][1]
+
             def read(k, comps):
                 buf = fbo.read(attachment=k, components=comps, dtype="f4")
                 shape = (FLOW_H, FLOW_W, comps) if comps > 1 else (FLOW_H, FLOW_W)
                 return np.frombuffer(buf, np.float32).reshape(shape).copy()
-            return {"flow": read(0, 2), "energy": read(1, 1), "charge": read(2, 1)}
+
+            kept = self._kept()
+            # read with this framebuffer bound: with a host's bound instead,
+            # moderngl 5.12 returned wrong values here
+            fbo.use()
+            out = {"flow": read(0, 2), "energy": read(1, 1), "charge": read(2, 1)}
+            self._leave(kept)
+            return out
 
     def reset(self):
         """Forget the last frame and zero every field."""
-        with self.ctx:
+        with self._live():
             self._clear()
 
     def release(self):
         """Free every GL object this unit made (and the context, when it
-        made that too). Safe to call twice."""
+        made that too). Safe to call twice, and after the host has freed its
+        context: the unit's objects went with it, so the references are
+        just dropped. Any later call raises FlowGLUnavailable."""
         built, self._built = self._built, []
-        if self.ctx is not None and built:
-            with self.ctx:
-                for obj in reversed(built):
-                    obj.release()
-        if self._own_ctx and self.ctx is not None:
-            self.ctx.release()
-        self.ctx = None
+        ctx, self.ctx = self.ctx, None
+        if ctx is None:
+            return
+        try:
+            if built:
+                with ctx:
+                    for obj in reversed(built):
+                        obj.release()
+            if self._own_ctx:
+                ctx.release()
+        except Exception:                               # noqa: BLE001
+            pass                                        # the context was already gone
