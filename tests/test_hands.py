@@ -364,6 +364,47 @@ def test_dropout_glides_to_zero_over_half_a_second():
     assert not gone.on and gone.span == 0.0
 
 
+def _replay(stream, sm=None, fps=FPS, late=LATE, until=None, aspect=None):
+    """Play [(t, detections), ...] the way the shell does: each result is
+    folded in `late` seconds after its frame was taken, and the hands are
+    sampled at every rendered frame. Returns [(now, hands), ...]."""
+    sm = sm or _smoother()
+    end = stream[-1][0] + late + 1 / fps if until is None else until
+    i, out = 0, []
+    for f in range(int(round(end * fps)) + 1):
+        now = f / fps
+        while i < len(stream) and stream[i][0] <= now - late:
+            t, dets = stream[i]
+            sm.observe(dets, t, aspect=aspect(t) if aspect else None)
+            i += 1
+        out.append((now, sm.sample(now)))
+    return out
+
+
+@pytest.mark.parametrize("v", [0.5, 1.5, 3.0])
+def test_a_moving_hand_that_is_lost_stops_where_it_was_last_shown(v):
+    """A hand sweeping right at v frame heights a second, 15 Hz results
+    35 ms late, drawn at 60 fps. The tracker's empty result is stamped
+    earlier than the frames already drawn; the hand does not step back to
+    that time. It stops where it was last shown and fades there."""
+    t_gone = 1.0
+
+    def dets(t):
+        x = 0.15 + (v / ASPECT) * (t - 0.8)
+        return [hand_points(x, 0.5)] if 0.8 <= t < t_gone - 1e-9 else []
+
+    stream = [(i / HZ, dets(i / HZ)) for i in range(int(1.6 * HZ))]
+    frames = [(now, h.L) for now, h in _replay(stream) if h.L.on]
+    xs = [h.x for _now, h in frames]
+    steps = np.diff(xs)
+    assert (steps >= -1e-6).all(), "stepped back by %.4f" % -steps.min()
+    lost = [h for _now, h in frames if not h.tracked]
+    assert len(lost) > 20                               # it did glide
+    assert max(h.x for h in lost) - min(h.x for h in lost) < 1e-6
+    spans = [h.span for h in lost]
+    assert all(a >= b for a, b in zip(spans, spans[1:])) and spans[-1] < 0.02
+
+
 def test_a_tracker_that_stops_answering_also_glides():
     sm, t = _settled(0.6, 0.5)
     full = sm.sample(t).R.span

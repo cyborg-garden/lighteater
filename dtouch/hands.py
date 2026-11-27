@@ -364,6 +364,7 @@ class _Slot:
         self.vel = np.zeros(2)     # palm velocity, frame heights per second
         self.lead = np.zeros(2)    # the motion two results in a row agree on
         self._step = np.zeros(2)   # the last result's own step, per second
+        self.shown = 0.0           # seconds of lead in the last sample while seen
         self._seen_at = None       # where the detector last put the palm
         self.t_obs = 0.0           # time of the last observation
         self.t_lost = 0.0
@@ -405,6 +406,7 @@ class _Slot:
             self.vel[:] = 0.0
             self.lead[:] = 0.0
             self._step[:] = 0.0
+            self.shown = 0.0
             self._seen_at = None
             self.t_first = t
             prev = None
@@ -535,9 +537,11 @@ class Smoother:
         if not s.active(now):
             return h
         p = s.presence(now)
-        t_ref = now if s.seen else s.t_lost
-        lead = min(max(t_ref - s.t_obs, 0.0), EXTRAP_MAX_S)
-        shift = s.lead * lead
+        if s.seen:
+            s.shown = min(max(now - s.t_obs, 0.0), EXTRAP_MAX_S)
+        # a lost hand stays where it was last shown: the empty result that
+        # lost it is stamped earlier than frames already drawn
+        shift = s.lead * s.shown
         f = s.feat
         pts = (s.pts + shift).astype(np.float32)
         pts[:, 0] /= self.aspect
