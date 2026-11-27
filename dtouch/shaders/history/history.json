@@ -1,0 +1,30 @@
+{
+ "history": {
+  "format": "rgba8",
+  "bytes_per_texel": 4,
+  "tiers": {
+   "full": {
+    "cols": 8,
+    "rows": 4,
+    "tile_w": 480,
+    "tile_h": 270,
+    "stride": 2,
+    "slices": 32,
+    "atlas_w": 3840,
+    "atlas_h": 1080,
+    "bytes": 16588800
+   },
+   "low": {
+    "cols": 4,
+    "rows": 4,
+    "tile_w": 320,
+    "tile_h": 180,
+    "stride": 4,
+    "slices": 16,
+    "atlas_w": 1280,
+    "atlas_h": 720,
+    "bytes": 3686400
+   }
+  }
+ }
+}
