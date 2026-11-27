@@ -27,7 +27,10 @@ What it will and will not do
   a GL context itself.
 - A reply that says ``"ok": false`` is still HTTP 200: it is the
   instrument's answer, in words. HTTP errors are for the transport (401 no
-  token, 404 no such path, 400 bad JSON, 503 not running, 504 no answer).
+  token, 403 wrong host or a claim the credential does not back, 404 no
+  such path, 400 bad JSON, 503 not running, 504 no answer).
+- A connection that sends nothing, or stops part way through a request, is
+  dropped after `SOCKET_TIMEOUT_S`.
 - It is off unless the instrument was started with a control surface
   (`lighteater run` starts one; the legacy launcher needs ``--control``).
 
@@ -37,6 +40,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import math
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,6 +51,7 @@ from . import session as _session
 LOOPBACK = "127.0.0.1"
 MAX_BODY = 2 * 1024 * 1024        # a cue list fits; nothing larger is read
 WATCH_MIN_EVERY = 0.1
+SOCKET_TIMEOUT_S = 10.0           # an idle or stalled connection is dropped
 POSTS = {"/set": "set", "/do": "do", "/mode": "mode", "/look": "look",
          "/cue": "cue", "/handback": "handback", "/stop": "stop"}
 GETS = {"/describe": "describe", "/status": "status", "/get": "get"}
@@ -55,6 +60,9 @@ GETS = {"/describe": "describe", "/status": "status", "/get": "get"}
 class _Handler(BaseHTTPRequestHandler):
     server_version = "LightEater"
     protocol_version = "HTTP/1.0"      # one request per connection
+    # applied to the socket by StreamRequestHandler.setup: a client that
+    # connects and says nothing does not hold a thread
+    timeout = SOCKET_TIMEOUT_S
 
     def log_message(self, fmt, *args):  # no access log on the show's stdout
         pass
@@ -146,12 +154,16 @@ class _Handler(BaseHTTPRequestHandler):
         asked-for time is up."""
         core = self.server.core
         try:
-            every = max(float(q.get("every", 1.0)), WATCH_MIN_EVERY)
+            every = float(q.get("every", 1.0))
             since = int(q.get("since", 0))
             seconds = float(q["seconds"]) if "seconds" in q else None
+            if not math.isfinite(every) or (
+                    seconds is not None and not math.isfinite(seconds)):
+                raise ValueError("not finite")       # nan and inf parse
         except ValueError:
             return self._fail(400, "bad_request",
                               "every, since and seconds are numbers")
+        every = max(every, WATCH_MIN_EVERY)
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.send_header("Cache-Control", "no-store")
@@ -199,10 +211,17 @@ class _Handler(BaseHTTPRequestHandler):
             n = -1
         if n < 0 or n > MAX_BODY:
             return self._fail(400, "bad_request", "body too large or unsized")
-        raw = self.rfile.read(n) if n else b""
+        try:
+            raw = self.rfile.read(n) if n else b""
+        except OSError:
+            return                 # the body never arrived (socket timeout)
+        if len(raw) < n:
+            return self._fail(400, "bad_request", "the body stopped short "
+                              "of its Content-Length")
         try:
             body = json.loads(raw.decode("utf-8")) if raw.strip() else {}
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            # RecursionError: JSON nested deeper than the parser will go
             return self._fail(400, "bad_json", "the body is not JSON")
         if not isinstance(body, dict):
             return self._fail(400, "bad_json", "the body is a JSON object")

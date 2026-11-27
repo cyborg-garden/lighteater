@@ -211,6 +211,56 @@ def test_transport_errors_are_http_errors(live):
     assert code == 400 and "id and value" in r["reason"]
 
 
+def test_a_watch_interval_that_is_not_a_number_is_a_plain_400(live, capfd):
+    for q in ("every=nan", "every=inf", "seconds=nan", "every=-inf",
+              "seconds=inf"):
+        code, r = js(live, "GET", "/watch?" + q)
+        assert code == 400 and r["error"] == "bad_request", q
+    assert js(live, "GET", "/status")[0] == 200
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def test_json_nested_too_deep_is_a_plain_400(live, capfd):
+    code, r = js(live, "POST", "/cue", b"[" * 100000)
+    assert code == 400 and r["error"] == "bad_json"
+    assert js(live, "GET", "/status")[0] == 200
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def _threads():
+    import threading
+    return threading.active_count()
+
+
+def test_a_connection_that_says_nothing_is_dropped(live, monkeypatch, capfd):
+    """An idle socket used to pin a handler thread for as long as the
+    client cared to stay."""
+    import socket
+    import time
+    from dtouch import server as server_mod
+    assert server_mod._Handler.timeout is not None
+    assert 0 < server_mod._Handler.timeout <= 30
+    monkeypatch.setattr(server_mod._Handler, "timeout", 0.3)
+    before = _threads()
+    socks = [socket.create_connection(("127.0.0.1", live.server.port))
+             for _ in range(20)]
+    # one sends a request line and a body that never arrives in full
+    socks[0].sendall(("POST /set HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n"
+                      "Authorization: Bearer %s\r\nContent-Length: 100\r\n"
+                      "\r\n{" % (live.server.port, live.server.token)
+                      ).encode())
+    deadline = time.time() + 5
+    while _threads() > before and time.time() < deadline:
+        time.sleep(0.05)
+    assert _threads() <= before
+    for s in socks:
+        s.settimeout(2)
+        assert s.recv(1) == b""              # the server hung up
+        s.close()
+    assert js(live, "GET", "/status")[0] == 200
+    assert "Traceback" not in capfd.readouterr().err
+
+
 def test_stop_ends_the_loop_and_later_requests_say_not_running(live):
     code, r = js(live, "POST", "/stop", {})
     assert code == 200 and r["ok"]
