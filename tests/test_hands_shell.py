@@ -980,6 +980,34 @@ def test_a_slow_start_alone_is_not_a_slow_tracker(tmp_path):
     assert [s for s in said if s[0] == S.SLOW_HINT] == []
 
 
+def test_switching_hands_off_lets_go_of_a_held_slider_at_once(tmp_path):
+    """Hands goes off while the right hand is holding Trails and rising.
+    The slider is let go on that frame and keeps its value, though the hand
+    is still easing out."""
+    stream, at = pinch_hold_stream(cx=0.7, cy0=0.6, cy1=0.3, lift_s=2.0)
+    off = int((at["lifted_from"] + 0.6) * FPS)
+    seen = {}
+
+    def on_read(i, host):
+        if i == off - 1:
+            seen["held"] = host.hand_rig.knobs.held("R")
+        if i == off:
+            host.ui.hands = False
+        if i == off + 2:
+            seen["after"] = (host.hand_rig.knobs.held("R"), host.ui.fade,
+                             host.hands.R.on)
+        if i == off + 12:
+            seen["later"] = host.ui.fade
+
+    host = _host(tmp_path, off + 14, tracker=StreamTracker(stream),
+                 knobs_on=True, on_read=on_read)
+    host.run()
+    assert seen["held"] is not None and seen["held"].attr == "fade"
+    held, fade, still_fading = seen["after"]
+    assert held is None and still_fading
+    assert seen["later"] == fade
+
+
 def test_in_hidden_a_grab_still_works_but_shows_nothing(tmp_path):
     host, seen = _knob_run(tmp_path, knobs_on=True,
                            overlay=OverlayState.HIDDEN)

@@ -44,10 +44,11 @@ How late the published hand is depends on how the hand moves. Measured on
 synthetic motion (tests/test_hands.py), 15 Hz results 35 ms old, drawn at
 60 fps, errors in frame heights:
 
-- moving steadily at 1 frame height a second: within 0.015 of the truth;
+- moving steadily at 1 frame height a second: within 0.02 of the truth;
 - swinging once a second across 0.6 of the frame width: 0.065 on average,
-  where showing the last detection is 0.16 off, and up to 0.25 just after
-  the hand turns round, where the last detection is up to 0.33 off;
+  where showing the last detection is 0.16 off, and up to 0.25 about a
+  fifth of a second after each turn, where the last detection is up to
+  0.33 off;
 - shaken at 2 Hz: 0.11, against 0.10 for the last detection; at 3 Hz:
   0.09 against 0.07. No better than the last detection, and a little
   worse: a velocity carried forward cannot help once the hand has turned
@@ -462,15 +463,15 @@ class _Slot:
             # motion). Per axis, nothing unless the last two steps agree in
             # direction. When they do: the latest step plus half its change
             # from the one before (a step is the speed half a result ago;
-            # this is the speed now), held between zero and twice the
-            # smaller of the two, so one large step is not carried on.
+            # this is the speed at the result), held between zero and twice
+            # the smaller of the two, so one large step is not carried on.
             # Then a deadband, so a resting hand's jitter is not turned
             # into movement.
             step = (centre - self._seen_at) / dt
             agree = step * self._step > 0.0
             a, b = np.abs(step), np.abs(self._step)
-            now = np.clip(a + 0.5 * (a - b), 0.0, 2.0 * np.minimum(a, b))
-            lead = np.where(agree, np.sign(step) * now, 0.0)
+            fast = np.clip(a + 0.5 * (a - b), 0.0, 2.0 * np.minimum(a, b))
+            lead = np.where(agree, np.sign(step) * fast, 0.0)
             speed = float(np.hypot(lead[0], lead[1]))
             k = min(max((speed - LEAD_MIN) / (LEAD_FULL - LEAD_MIN), 0.0), 1.0)
             self.lead = lead * (k * k * (3.0 - 2.0 * k))

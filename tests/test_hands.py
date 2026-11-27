@@ -331,6 +331,13 @@ def test_a_swinging_hand_is_nearer_the_truth_than_its_last_detection(
         assert mean < budget, (jitter, mean)
         assert mean < 0.5 * held_mean, (jitter, mean, held_mean)
         assert worst < 0.85 * held_worst, (jitter, worst, held_worst)
+    # the figures the module docstring gives, at 15 Hz / 35 ms
+    if hz == 15.0:
+        mean, worst, held_mean, held_worst = _swing_error(1.0, 0.3, hz, late)
+        assert mean == pytest.approx(0.065, abs=0.003)
+        assert worst == pytest.approx(0.25, abs=0.008)
+        assert held_mean == pytest.approx(0.16, abs=0.005)
+        assert held_worst == pytest.approx(0.33, abs=0.005)
 
 
 def test_a_slow_swing_is_followed_closely():
@@ -344,10 +351,15 @@ def test_a_fast_shake_is_no_better_than_the_last_detection():
     as far from the truth as its last detection. Carrying a velocity
     forward does not help once the hand has turned round within the
     tracker's delay. It does not make things much worse either."""
+    figures = {}
     for freq, amp in ((2.0, 0.1), (3.0, 0.05)):
         mean, worst, held_mean, held_worst = _swing_error(freq, amp)
         assert 0.8 * held_mean < mean < 1.3 * held_mean, (freq, mean)
         assert worst < 1.5 * held_worst, (freq, worst, held_worst)
+        figures[freq] = (mean, held_mean)
+    # as the module docstring gives them
+    assert figures[2.0] == pytest.approx((0.11, 0.10), abs=0.006)
+    assert figures[3.0] == pytest.approx((0.09, 0.07), abs=0.006)
 
 
 def test_one_jump_is_not_carried_past_the_hand():
@@ -415,6 +427,15 @@ def test_a_steady_hand_moves_on_every_frame_with_a_slower_tracker(hz, late):
     steps = np.diff(xs)
     assert steps.min() > 0.5 * v / FPS, "a frame stood still: %.4f" % steps.min()
     assert steps.max() < 2.0 * v / FPS, "a frame jumped: %.4f" % steps.max()
+
+
+def test_a_steady_hand_is_published_close_to_where_it_is():
+    """1 frame height a second, 15 Hz results 35 ms old: the figure the
+    module docstring gives."""
+    stream = _steady(1.0, seconds=3.0)
+    err = [abs(h.L.x - (0.1 + now / ASPECT)) * ASPECT
+           for now, h in _replay(stream) if 1.5 < now < stream[-1][0]]
+    assert max(err) < 0.02
 
 
 def test_a_fast_tracker_keeps_the_default_limits():

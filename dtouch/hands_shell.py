@@ -14,7 +14,7 @@ Two panel switches, both off at boot and never saved in a look:
 
 - **Hands** starts the tracker. While it is on, `host.hands` (and
   `hands.latest()`) is the smoothed pair of hands for the frame about to be
-  drawn; while it is off they are `NO_HANDS`.
+  drawn; once it is off and they have eased out they are `NO_HANDS`.
 - **Pinch knobs** (shown only while Hands is on) lets a held pinch grab the
   mode's hand sliders (dtouch.hands_knobs).
 
