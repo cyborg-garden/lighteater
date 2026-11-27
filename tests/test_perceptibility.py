@@ -41,6 +41,7 @@ import pytest
 
 import dtouch.shell as shell_mod
 from dtouch.modes.dithergirl import DitherGirlMode
+from dtouch.modes.lag import LagMode
 from dtouch.modes.particles import ParticlesMode
 from dtouch.modes.physarum import PhysarumMode
 from dtouch.panelspec import Cycle, Slider, Toggle, visible, walk_spec
@@ -129,6 +130,8 @@ _MODES = {
     "physarum": lambda: PhysarumMode(engine="cpu", grid=RES, n=16000,
                                      seed=7, matte="luma"),
     "dithergirl": lambda: DitherGirlMode(),
+    # GPU only: the rig skips where no GL context can be made (CI)
+    "lag": lambda: LagMode(),
 }
 # Rigs for controls whose gate is the ENGINE rather than a panel state: the
 # sweep's physarum runs on the CPU fallback (deterministic, no GPU in CI),
@@ -234,6 +237,10 @@ GATE_ON = {
     # engine-gated (ENGINE_GATED): the mode publishes whether its engine
     # draws the fractal veins; the ON render runs on the GPU rig
     "ph_fractal": {"ph_fractal_ok": True},
+    # Lag: Depth 0 means no delay, so the rest of its row moves nothing
+    "lg_prism": {"lg_depth": 1.0},
+    "lg_shape_idx": {"lg_depth": 1.0},
+    "lg_flip": {"lg_depth": 1.0},
 }
 
 # attr -> the state overrides under which a show_when-gated control is HIDDEN.
@@ -245,6 +252,9 @@ GATE_ON = {
 # measuring the gate rather than whichever look happens to boot.
 GATE_OFF = {
     "dg_bias_idx": {"dg_algo_idx": 2},         # Floyd-Steinberg (diffusion)
+    "lg_prism": {"lg_depth": 0.0},
+    "lg_shape_idx": {"lg_depth": 0.0},
+    "lg_flip": {"lg_depth": 0.0},
 }
 
 # (mode, attr) -> extra overrides for the gate-ON perceptibility check.
@@ -261,6 +271,7 @@ CYCLE_CANDS = {
     "ph_matte_idx": [0, 1, 5],
     "dg_matte_idx": [0, 2, 6],       # off / motion / luma
     "dg_algo_idx": [0, 2, 4],        # Bayer / Floyd-Steinberg / ASCII
+    "lg_shape_idx": [0, 1, 2, 3],    # smooth / tiles / rows / rings
 }
 
 
@@ -287,6 +298,20 @@ def _stub_host():
 
 
 _engine_ok = {}
+_lag_ok = []
+
+
+def _skip_without_gl(mode_id):
+    """Lag has no CPU engine: its sweep needs a GL context."""
+    if mode_id != "lag":
+        return
+    if not _lag_ok:
+        m = LagMode()
+        m.start(_stub_host())
+        _lag_ok.append(m.engine == "gl")
+        m.stop()
+    if not _lag_ok[0]:
+        pytest.skip("no GL context available (CI)")
 
 
 def _engine_available(rig):
@@ -345,6 +370,7 @@ def _controls(mode_id):
 def test_every_visible_control_is_perceptible(mode_id, tmp_path):
     """visible ⇒ perceptible: in its gate-ON state (boot state for ungated
     controls), every drawn control must move the picture above the floor."""
+    _skip_without_gl(mode_id)
     failures = []
     for w, gated in _controls(mode_id):
         state = dict(GATE_ON[w.attr]) if gated else {}
@@ -370,6 +396,7 @@ def test_gated_controls_are_dead_exactly_where_hidden(mode_id, tmp_path):
     """gated-off ⇒ imperceptible: where a show_when gate hides a control
     (the boot state, for every current gate), the control must truly move
     nothing — otherwise the gate is hiding a live control."""
+    _skip_without_gl(mode_id)
     failures = []
     for w, gated in _controls(mode_id):
         if not gated:
