@@ -25,10 +25,10 @@ import imageio.v2 as imageio
 import numpy as np
 
 from .audio import LiveMic
-from .camera import open_camera
+from .camera import CameraBlocked, open_camera
 from .circuit_bent import CircuitBent
 from .commands import Command, CommandRegistry
-from .consent import NotAllowed, mic_allowed, mic_forbidden
+from .consent import NotAllowed, camera_forbidden, mic_allowed, mic_forbidden
 from .flashguard import FlashLimiter
 from .hud import (AMBER, RED, Hud, OverlayState, cycle_overlay,
                   draw_corner_tick, draw_help, esc_overlay, put_outlined,
@@ -485,29 +485,63 @@ class CameraSource:
 
     RETRY_S = 1.0
 
-    def __init__(self, device="builtin", now=time.monotonic):
+    def __init__(self, device="builtin", now=time.monotonic, ask=False):
         self._device = device
         self._now = now
+        # `ask`: a launch with a window and no consent yet (the installed
+        # app, opened with no terminal) starts with the camera off and waits
+        # for a person to ask for it in the window (`grant`), instead of
+        # refusing the launch.
+        self._ask = ask
+        self._person = False       # a person asked for the camera in the window
         self.cap = None
         self.name = "no camera"
         self.error = None          # the last open failure, for the boot toast
+        # why there is no picture yet, for the card (dtouch.firstrun):
+        # 'open' | 'consent' (waiting for a person to ask) | 'off' (switched
+        # off outright) | 'asking' (the system's prompt is up) | 'denied'
+        # (the system refused) | 'missing' (no camera answered)
+        self.state = "missing"
+        self.why = None
         self._retry_at = 0.0
         self._open()
 
     def _open(self):
         self._retry_at = self._now() + self.RETRY_S
         try:
-            self.cap, self.name = open_camera(self._device)
-            self.error = None
-        except NotAllowed:
+            if self._person:
+                self.cap, self.name = open_camera(self._device, person=True)
+            else:
+                self.cap, self.name = open_camera(self._device)
+            self.error, self.state, self.why = None, "open", None
+        except NotAllowed as e:
             # not a camera that failed to open: nobody asked for one. That is
             # a refusal to say plainly, not a card to wait on and retry.
-            raise
+            if not self._ask:
+                raise
+            self.cap, self.error = None, None
+            self.why = camera_forbidden()
+            self.state = "consent" if self.why is None else "off"
+            if self.why is None:
+                self.why = str(e)
+        except CameraBlocked as e:
+            self.cap, self.error, self.state, self.why = None, e, e.state, None
         except Exception as e:                       # noqa: BLE001 — §6.4
-            self.cap, self.error = None, e
+            self.cap, self.error, self.state, self.why = None, e, "missing", None
+
+    def grant(self):
+        """A person asked for the camera in the window: their own consent,
+        for this run. Returns True when that changed anything."""
+        if self.state != "consent":
+            return False
+        self._person = True
+        self._open()
+        return True
 
     def read(self):
         if self.cap is None:
+            if self.state in ("consent", "off"):
+                return False, None        # nothing to retry until a person asks
             if self._now() >= self._retry_at:
                 self._open()                          # automatic recovery
             if self.cap is None:
@@ -553,7 +587,8 @@ class Host:
                  mirror=True, seed=1, preset="abstract", audio=False,
                  panel=True, show=True, max_frames=None, still=None,
                  presets_path="presets.json", state_path="state.json",
-                 rec_dir=None, fps_cap=None, now=time.monotonic):
+                 rec_dir=None, fps_cap=None, now=time.monotonic,
+                 camera_ask=False):
         self.mode = None
         # injectable clock, same pattern as PerformState: the error rate limit
         # is a TIME window, and a window nothing can advance is untestable
@@ -589,6 +624,10 @@ class Host:
         # out (a render, a test).
         self.fps_cap = fps_cap
         self._pace_at = None
+        # A window opened with no camera consent starts with the camera off
+        # and asks in the window (`CameraSource.grant`). Only a launch with
+        # a window can ask: with none there is nobody to press the key.
+        self.camera_ask = bool(camera_ask) and bool(show)
 
         self.ui = None
         self.hud = Hud()
@@ -1152,15 +1191,26 @@ class Host:
 
     def _draw_waiting_note(self, img):
         """No frame has ever arrived (DESIGN.md §6.4): a plain-language
-        on-canvas explanation — never a traceback, never a frozen gray box."""
-        h, w = img.shape[:2]
-        uu = _u(h)
-        ix = int(w * 0.035)                    # title-safe inset (§5)
-        put_outlined(img, "waiting for camera...",
-                     (ix, h // 2), max(int(1.0 * uu), 10), AMBER)
-        put_outlined(img, "check camera permissions in System Settings",
-                     (ix, h // 2 + int(1.4 * uu)), max(int(0.75 * uu), 8),
-                     AMBER)
+        on-canvas explanation — never a traceback, never a frozen gray box.
+        The words follow why there is no picture (`dtouch.firstrun`)."""
+        from .firstrun import camera_card, draw_card
+        src = self._source
+        headline, lines = camera_card(getattr(src, "state", "missing"),
+                                      getattr(src, "why", None))
+        draw_card(img, headline, lines)
+
+    def _waiting_key(self, key):
+        """A key pressed on the waiting card. C is a person asking for the
+        camera when the card is waiting for exactly that; every other key
+        goes the normal way."""
+        src = self._source
+        if key in (ord("c"), ord("C")) \
+                and getattr(src, "state", None) == "consent":
+            src.grant()
+            self.cam_name = getattr(src, "name", self.cam_name)
+            return True
+        self._route_key(key)
+        return False
 
     # ----- preset plumbing (per-mode: looks, bank, setlist — DESIGN.md §7) -----
     def _load_presets(self):
@@ -1542,7 +1592,13 @@ class Host:
                 self.control.mic_refused(why)
             return
         self.mic = LiveMic()
-        self.mic.start()
+        if self.mic.start() is False:
+            # the device said no (no microphone, or the system refused it):
+            # the look keeps running, it just does not react. Say where the
+            # switch is instead of leaving a control that does nothing.
+            from .oscompat import microphone_settings_hint
+            self.hud.toasts.flash("microphone did not open", AMBER)
+            self.hud.toasts.hint(microphone_settings_hint(), AMBER, ttl=6.0)
 
     def _window_input(self, act):
         """Run one act of a person at the window (a key, a click). If it
@@ -1842,7 +1898,7 @@ class Host:
             # never raises: a camera that will not open yields no frames and
             # keeps retrying, so the window still opens on the 'waiting for
             # camera' card and the operator can read it and quit (§6.4)
-            self._source = CameraSource(self._device)
+            self._source = CameraSource(self._device, ask=self.camera_ask)
         self.cam_name = getattr(self._source, "name", "source")
         cam_error = getattr(self._source, "error", None)
         if cam_error is not None:
@@ -2026,7 +2082,7 @@ class Host:
                                 self.hud.draw(waiting, self.overlay,
                                               blackout=self.ps.blackout)
                                 cv2.imshow(self.WIN, waiting)
-                                self._route_key(cv2.waitKey(1) & 0xFF)
+                                self._waiting_key(cv2.waitKey(1) & 0xFF)
                                 if self.ps.quit or ui.quit:
                                     break
                                 if cv2.getWindowProperty(
