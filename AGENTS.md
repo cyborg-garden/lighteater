@@ -63,11 +63,11 @@ these; **[docs/AGENT.md](docs/AGENT.md)** is the guide for an agent using it):
 
 | Module             | Role                                                                |
 |--------------------|---------------------------------------------------------------------|
-| `uistate.py`       | `UIState` — every control's live value + the mailboxes, no toolkit import; `OverlayUI` is this plus drawing |
+| `uistate.py`       | `UIState`: every control's live value + the mailboxes, no toolkit import; `OverlayUI` is this plus drawing |
 | `params.py`        | a public id per control (`<mode\|signal\|global>.<key>`), read/write by value, `AgentParam` for state with no panel row |
-| `control.py`       | `ControlCore` — describe/get/set/do/mode/look/status/snapshot/cue over a `Host`; an inbox the loop drains once per frame; no network |
+| `control.py`       | `ControlCore`: describe/get/set/do/mode/look/status/snapshot/cue over a `Host`; an inbox the loop drains once per frame; no network |
 | `cue.py`           | the cue file format + `Scheduler` (a timeline played on the loop thread) |
-| `flashguard.py`    | `FlashLimiter` — the output flash floor (WCAG 2.3.1); always on, no switch |
+| `flashguard.py`    | `FlashLimiter`: the output flash floor (WCAG 2.3.1); always on, no switch |
 | `server.py`        | the loopback HTTP server over `ControlCore` (127.0.0.1, bearer token) |
 | `session.py`       | the session registry (pid, port, token per running instrument)      |
 | `cli.py`           | the `lighteater` command: the launcher and every client verb        |
@@ -100,8 +100,8 @@ lighteater run --smoke                       # a few frames of every mode, headl
 ```
 
 `experiments/05-live-webcam/run.py` is a thin shim over the same launcher (`dtouch/cli.py`).
-In an environment that was installed without the `lighteater` script, run `pip install -e .`
-again, or use `python -m dtouch` in its place.
+Where the `lighteater` script is not installed, `python -m dtouch` is the same command
+(`pip install -e .` installs the script).
 
 **Never open the camera, the microphone or a window from an agent or a test.** Opening the camera
 needs a terminal or `LIGHTEATER_ALLOW_CAMERA=1` and is refused otherwise (`dtouch/consent.py`); a

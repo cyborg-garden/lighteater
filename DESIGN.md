@@ -742,8 +742,9 @@ tests pin: every v1 fixture applies to identical engine state before and after.
 
 The instrument has a second input surface beside the keys and the mouse: a
 control core (`dtouch/control.py`) that an agent, a script or another view
-drives. It serves principle 7 (every action is a named command; keyboard,
-and now a remote surface, are bindings) and it adds no control to the panel.
+drives. It serves principle 7 (every action is a named command; the
+keyboard and a remote surface are both bindings) and it adds no control to
+the panel.
 
 - **One surface, generated.** Every control declared in a panel spec has a
   public id, `<mode|signal|global>.<look key>`, and is described, read and

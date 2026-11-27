@@ -54,7 +54,7 @@ HEADLESS_FPS = 30.0
 
 
 # ----------------------------------------------------------------------
-# the launcher (moved here from experiments/05-live-webcam/run.py)
+# the launcher (experiments/05-live-webcam/run.py is a shim over this)
 # ----------------------------------------------------------------------
 
 def parse_wh(s):
