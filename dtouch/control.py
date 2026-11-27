@@ -410,6 +410,12 @@ class ControlCore:
                 del self._glides[pid]
                 self._event("glide_dropped", id=pid,
                             reason="look %s sets it" % name)
+
+    def mic_refused(self, why):
+        """The shell did not open the microphone (`Host._open_mic`)."""
+        self._event("refused", op="microphone", error="needs_a_person",
+                    reason=why, id="global.audio")
+
     def _lease(self, actor, allow_auto=False):
         """None when `actor` may write now, else the refusal."""
         host = self.host
@@ -840,12 +846,13 @@ class ControlCore:
                 extra["min"], extra["max"] = p.lo, p.hi
             return self._note(_refused("bad_value", str(e), **extra),
                               "set", id=p.id)
-        if (p.id == "global.audio" and target and actor != "human"
-                and not mic_allowed()[0]):
-            return self._note(_refused(
-                "needs_a_person", "sound react opens the microphone: a "
-                "person turns it on (the A key), or the launch sets "
-                "LIGHTEATER_ALLOW_MIC=1", id=p.id), "set", id=p.id)
+        if p.id == "global.audio" and target:
+            # whoever is asking: only a press in the window is a person's
+            # own consent to the microphone
+            no = self._mic_no()
+            if no is not None:
+                return self._note(_refused("needs_a_person", no, id=p.id),
+                                  "set", id=p.id)
         self._acting(actor)
         current = _num(read_param(ui, p))
         info = {"id": p.id, "from": current, "target": target}
@@ -909,6 +916,16 @@ class ControlCore:
         return _ok("applied", "applied: %s = %s%s" % (p.id, _fmt(target), note),
                    value=_num(read_param(ui, p)), **info)
 
+    @staticmethod
+    def _mic_no():
+        """None when sound react may be switched on from here, else why
+        not. Asked of every caller of the control surface."""
+        ok, why = mic_allowed()
+        if ok:
+            return None
+        return ("sound react opens the microphone, and that takes a person "
+                "in the window (the A key) or LIGHTEATER_ALLOW_MIC=1 at "
+                "launch (%s)" % why)
     def _note(self, refusal, op, **data):
         """A refusal is said out loud in the feed as well as in the reply."""
         self._event("refused", op=op, error=refusal.get("error"),
@@ -1123,11 +1140,16 @@ class ControlCore:
                 % (command, "; did you mean %s?" % ", ".join(near) if near
                    else "; describe lists them"),
                 did_you_mean=near), "do", command=command)
-        if actor != "human":
+        if command in MIC_COMMANDS:
+            # off is always fine; on is asked of every caller
+            no = None if host.ui.audio else self._mic_no()
+            if no is not None:
+                return self._note(_refused(
+                    "needs_a_person" if actor == "human" else "not_for_agents",
+                    no, command=command), "do", command=command)
+        elif actor != "human":
             may = self._agent_may(command)
-            if not may["agent"] and not (command in MIC_COMMANDS
-                                         and (mic_allowed()[0]
-                                              or host.ui.audio)):
+            if not may["agent"]:
                 return self._note(_refused("not_for_agents", may["why"],
                                            command=command),
                                   "do", command=command)

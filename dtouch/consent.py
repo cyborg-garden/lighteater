@@ -13,11 +13,22 @@ pytest only the explicit ``=1`` counts, so a test run in a terminal cannot
 open one by accident.
 
 The microphone follows the same rule with ``LIGHTEATER_ALLOW_MIC``. A person
-pressing A in the window is their own consent and is not asked twice; the
-rule covers a launch flag and anything an agent asks for.
+pressing A in the window (or clicking the Sound react row) is their own
+consent and is not asked twice. Nothing else is: not a launch flag, not a
+saved look, not a request over the control surface, whoever it says it is
+from. ``LIGHTEATER_ALLOW_MIC=0`` is a no for the A key as well.
 
-The check lives where the device is opened (`dtouch.camera.open_camera`), so
-it holds for every caller, not only the launcher.
+Each check lives where the device is opened (`dtouch.camera.open_camera`,
+`dtouch.shell.Host._open_mic`), so it holds for every caller, not only the
+launcher.
+
+Acting as the person
+--------------------
+The control surface tells a person from an agent by credential
+(`dtouch.server`). The `lighteater` command uses the person's credential
+only for `handback` and ``--as human``, and only from a terminal or with
+``LIGHTEATER_AS_PERSON=1``, by the same rule as the camera: a keyboard is a
+person, and a shell with no terminal has to say so on purpose.
 """
 from __future__ import annotations
 
@@ -26,6 +37,7 @@ import sys
 
 CAMERA_ENV = "LIGHTEATER_ALLOW_CAMERA"
 MIC_ENV = "LIGHTEATER_ALLOW_MIC"
+PERSON_ENV = "LIGHTEATER_AS_PERSON"
 
 
 class NotAllowed(RuntimeError):
@@ -62,6 +74,39 @@ def camera_allowed(environ=None, stdin=None):
 def mic_allowed(environ=None, stdin=None):
     """(allowed, why) for opening the microphone."""
     return _allowed(MIC_ENV, "microphone", environ, stdin)
+
+
+def mic_forbidden(environ=None):
+    """The reason the microphone is switched off outright (``=0``), or None.
+    This is the one no that a person's own key press does not lift."""
+    environ = os.environ if environ is None else environ
+    if str(environ.get(MIC_ENV, "")).strip() == "0":
+        return "%s=0: the microphone is switched off here" % MIC_ENV
+    return None
+
+
+def person_allowed(environ=None, stdin=None):
+    """(allowed, why) for a command to act as the person at the controls:
+    a terminal, or ``LIGHTEATER_AS_PERSON=1``; ``=0`` is a no."""
+    environ = os.environ if environ is None else environ
+    flag = str(environ.get(PERSON_ENV, "")).strip()
+    if flag == "0":
+        return False, "%s=0: acting as the person is switched off here" % PERSON_ENV
+    if flag == "1":
+        return True, "%s=1" % PERSON_ENV
+    if "PYTEST_CURRENT_TEST" in environ:
+        return False, "tests act as the person only with %s=1" % PERSON_ENV
+    stdin = sys.stdin if stdin is None else stdin
+    try:
+        tty = bool(stdin is not None and stdin.isatty())
+    except (AttributeError, ValueError):
+        tty = False
+    if tty:
+        return True, "run from a terminal"
+    return False, ("this shell has no terminal, so nobody at a keyboard is "
+                   "asking. A person runs it from a terminal. An agent "
+                   "rehearsing on a session it started itself sets %s=1"
+                   % PERSON_ENV)
 
 
 def require_camera(environ=None, stdin=None):

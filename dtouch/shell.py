@@ -28,7 +28,7 @@ from .audio import LiveMic
 from .camera import open_camera
 from .circuit_bent import CircuitBent
 from .commands import Command, CommandRegistry
-from .consent import NotAllowed
+from .consent import NotAllowed, mic_allowed, mic_forbidden
 from .flashguard import FlashLimiter
 from .hud import (AMBER, RED, Hud, OverlayState, cycle_overlay,
                   draw_corner_tick, draw_help, esc_overlay, put_outlined,
@@ -626,6 +626,9 @@ class Host:
         # inbox once per frame. Exactly one of three flies at a time (see
         # `pilot`): a person, the autopilot, or an agent.
         self.control = None
+        # a person in the window turned Sound react on (the A key or its
+        # panel row): their own consent to the microphone. See `_open_mic`.
+        self._mic_person = False
         self._human = False              # a person took over, not handed back
         self.human_last_touch = None     # (clock time, what) of that touch
         self.handed_back_at = None       # clock time of the last hand-back
@@ -967,7 +970,9 @@ class Host:
                 # it; a click on the panel is exactly that. The same click
                 # takes the controls from an agent.
                 self._scene_input("mouse")
-            self.ui.on_mouse(event, x, y, flags, param)
+            # a click on the Sound react row is the person's own consent
+            self._window_input(
+                lambda: self.ui.on_mouse(event, x, y, flags, param))
 
     def _route_key(self, key):
         """One waitKey code through the routing contract: the open menu
@@ -1004,8 +1009,12 @@ class Host:
             0 <= key < 256 and chr(key).lower() in getattr(self.mode, "release_keys", ""))
         if scene:
             self._scene_input("key")
-        self.overlay = _perform_key(key, self.overlay, self.ps,
-                                    self.reg, self.hud, budget=self.scene_ready)
+
+        def press():
+            self.overlay = _perform_key(key, self.overlay, self.ps, self.reg,
+                                        self.hud, budget=self.scene_ready)
+        # the A key is the person's own consent to the microphone
+        self._window_input(press)
 
     @property
     def _flash_state(self):
@@ -1493,15 +1502,57 @@ class Host:
             self.mode.on_resize(nw, nh)
             ui.w, ui.h = nw, nh   # AUTOSIZE window refits on next imshow
         if ui.audio and self.mic is None:
-            self.mic = LiveMic(); self.mic.start()
-        elif not ui.audio and self.mic is not None:
-            self.mic.stop(); self.mic = None
+            self._open_mic()
+        elif not ui.audio:
+            self._mic_person = False     # consent is for the switch they flipped
+            if self.mic is not None:
+                self.mic.stop(); self.mic = None
         if ui.record and self.writer is None:
             self._start_recording()
         elif not ui.record and self.writer is not None:
             self.writer.close(); print("saved", self.rec_path)
             self.hud.toasts.hint("saved " + self.rec_path)   # filename toast on stop
             self.writer = None
+
+    # ----- microphone: consent is checked where the device is opened -----
+    def _mic_may_open(self):
+        """(allowed, why) for opening the microphone now. A person's own
+        press in the window is consent; otherwise the launch's is needed
+        (`dtouch.consent.mic_allowed`). ``LIGHTEATER_ALLOW_MIC=0`` is a no
+        for both."""
+        no = mic_forbidden()
+        if no is not None:
+            return False, no
+        if self._mic_person:
+            return True, "a person turned it on in the window"
+        return mic_allowed()
+
+    def _open_mic(self):
+        """Open the microphone for Sound react, or switch Sound react back
+        off and say why. Every way the switch can come on ends here: the A
+        key, the panel row, a launch flag, a saved look, the control
+        surface. Only the first two are a person's own consent."""
+        ok, why = self._mic_may_open()
+        if not ok:
+            self.ui.audio = False
+            self._mic_person = False
+            self.hud.toasts.flash("sound react off", AMBER)
+            self.hud.toasts.hint("microphone not opened - " + why, AMBER)
+            if self.control is not None:
+                self.control.mic_refused(why)
+            return
+        self.mic = LiveMic()
+        self.mic.start()
+
+    def _window_input(self, act):
+        """Run one act of a person at the window (a key, a click). If it
+        turned Sound react on, that was their consent to the microphone."""
+        ui = self.ui
+        before = bool(ui.audio) if ui is not None else False
+        act()
+        ui = self.ui
+        if ui is not None and bool(ui.audio) and not before:
+            self._mic_person = True
 
     # ----- recorder (DESIGN.md §6.4: a take that can't start never ends the show) -----
     def _record(self, frame):

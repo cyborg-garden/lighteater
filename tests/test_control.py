@@ -920,6 +920,136 @@ def test_describe_after_the_loop_has_ended_says_not_running(rig):
     assert "value" not in d["modes"]["toy"]["params"]["toy.gain"]
 
 
+# ------------------------------------------- the microphone asks every caller
+
+class _FakeMic:
+    opened = 0
+
+    def __init__(self):
+        self.available = False
+        self.stopped = False
+
+    def start(self):
+        type(self).opened += 1
+
+    def stop(self):
+        self.stopped = True
+
+    def levels(self):
+        return None
+
+
+@pytest.fixture
+def fake_mic(monkeypatch):
+    from dtouch import shell as shell_mod
+    _FakeMic.opened = 0
+    monkeypatch.setattr(shell_mod, "LiveMic", _FakeMic)
+    return _FakeMic
+
+
+@pytest.mark.parametrize("flag", [None, "0"])
+def test_saying_human_does_not_open_the_microphone(rig, fake_mic, monkeypatch,
+                                                   flag):
+    """actor=human lifts the pilot lease. It is not the person's consent to
+    a device: that is the A key in the window, or the launch's own yes."""
+    if flag is not None:
+        monkeypatch.setenv("LIGHTEATER_ALLOW_MIC", flag)
+    c = rig.core
+    rig.at(2, lambda: c.set("global.audio", True, actor="human"), "set")
+    rig.at(4, lambda: c.do("audio.toggle", actor="human"), "do")
+    rig.at(8, lambda: c.get("global.audio"), "g")
+    rig.run()
+    assert rig.out["set"]["ok"] is False
+    assert rig.out["set"]["error"] == "needs_a_person"
+    assert rig.out["do"]["ok"] is False
+    assert rig.out["do"]["error"] == "needs_a_person"
+    assert rig.out["g"]["value"] is False
+    assert fake_mic.opened == 0 and rig.host.mic is None
+
+
+def test_the_launchs_yes_lets_sound_react_on_and_anyone_may_turn_it_off(
+        rig, fake_mic, monkeypatch):
+    monkeypatch.setenv("LIGHTEATER_ALLOW_MIC", "1")
+    c = rig.core
+    rig.at(2, lambda: c.set("global.audio", True), "on")
+    rig.at(6, lambda: rig.host.mic is not None, "open")
+    rig.at(8, lambda: monkeypatch.delenv("LIGHTEATER_ALLOW_MIC"))
+    rig.at(9, lambda: c.do("audio.toggle"), "off")       # off needs no consent
+    rig.at(12, lambda: rig.host.mic, "closed")
+    rig.run()
+    assert rig.out["on"]["result"] == "applied" and rig.out["open"] is True
+    assert rig.out["off"]["ok"] and rig.out["closed"] is None
+    assert fake_mic.opened == 1
+
+
+def test_the_a_key_in_the_window_is_the_persons_own_consent(rig, fake_mic):
+    """No terminal, no flag: a person pressing A in the window still gets
+    sound react, and is not asked twice."""
+    rig.at(3, lambda: rig.host._route_key(ord("a")))
+    rig.at(6, lambda: (rig.host.ui.audio, rig.host.mic is not None), "on")
+    rig.at(8, lambda: rig.host._route_key(ord("a")))
+    rig.at(11, lambda: (rig.host.ui.audio, rig.host.mic), "off")
+    rig.run()
+    assert rig.out["on"] == (True, True)
+    assert rig.out["off"] == (False, None)
+    assert fake_mic.opened == 1
+
+
+def test_a_click_on_the_sound_react_row_is_the_persons_consent_too(
+        rig, fake_mic, monkeypatch):
+    import cv2
+    host = rig.host
+
+    def click():
+        # what the panel does with a click on the Sound react row
+        monkeypatch.setattr(host.ui, "on_mouse",
+                            lambda *a, **k: setattr(host.ui, "audio", True))
+        host._on_mouse(cv2.EVENT_LBUTTONDOWN, 5, 5, 0)
+    rig.at(3, click)
+    rig.at(6, lambda: (host.ui.audio, host.mic is not None), "on")
+    rig.run()
+    assert rig.out["on"] == (True, True) and fake_mic.opened == 1
+
+
+def test_consent_zero_is_a_no_for_the_a_key_as_well(rig, fake_mic,
+                                                    monkeypatch):
+    monkeypatch.setenv("LIGHTEATER_ALLOW_MIC", "0")
+    rig.at(3, lambda: rig.host._route_key(ord("a")))
+    rig.at(6, lambda: (rig.host.ui.audio, rig.host.mic), "after")
+    rig.run()
+    assert rig.out["after"] == (False, None)
+    assert fake_mic.opened == 0
+    assert any("LIGHTEATER_ALLOW_MIC=0" in s for s in rig.said)
+
+
+def test_nothing_that_sets_the_switch_gets_past_the_place_the_mic_opens(
+        rig, fake_mic):
+    """The check lives where the device is opened. A saved look can carry
+    sound react, a launch flag can, a caller can write the state directly:
+    without consent none of them reaches the microphone, and the switch
+    goes back off so the panel does not say otherwise."""
+    rig.at(3, lambda: setattr(rig.host.ui, "audio", True))
+    rig.at(6, lambda: (rig.host.ui.audio, rig.host.mic), "after")
+    rig.run()
+    assert rig.out["after"] == (False, None)
+    assert fake_mic.opened == 0
+    assert any("microphone" in s for s in rig.said)
+
+
+def test_a_look_that_carries_sound_react_does_not_open_the_mic_for_an_agent(
+        tmp_path, monkeypatch, fake_mic):
+    from dtouch import presets
+    presets.save("loud", {"gain": 1.2, "shape": "bars", "audio": True},
+                 path=str(tmp_path / "presets.json"), mode="toy")
+    rig = Rig(tmp_path, monkeypatch)
+    rig.at(3, lambda: rig.core.look("loud"), "look")
+    rig.at(30, lambda: (rig.host.ui.audio, rig.host.mic), "after")
+    rig.run()
+    assert rig.out["look"]["ok"]
+    assert rig.out["after"] == (False, None)
+    assert fake_mic.opened == 0
+
+
 # ----------------------------------------------------- a call that times out
 
 def test_a_call_that_times_out_is_withdrawn_and_never_lands(rig):
