@@ -81,6 +81,8 @@ FREE_COMMANDS = frozenset({
     "preset.save", "record.toggle", "audio.toggle", "debug.toggle", "app.quit",
     # agents poured in over seconds, not a cut
     "physarum.burst", "physarum.wave", "layer.flock",
+    # hands the controls to the agent: no picture change
+    "pilot.handback",
 })
 SCENE_HINT = "one change every half second - yours lands next"
 SCENE_HINT_DROP = "one change every half second"
@@ -96,6 +98,8 @@ ERR_TOAST_MAX = 3      # ...and at most this many DISTINCT errors per window
 ERR_PRINT_MAX = 20     # ...and at most this many stdout lines per window
 ERR_SEEN_MAX = 64      # ...and the remembered-key map never grows past this
 PANEL_OPEN = "panel.open"   # the HUD chevron and TAB reach the same named command
+HANDBACK = "pilot.handback"     # the person hands the controls to the agent
+HANDBACK_KEY = "t"
 
 # A produce half that fails every frame must idle, not spin. Containment
 # removed the exception that used to end the run, so a permanent failure became
@@ -605,6 +609,16 @@ class Host:
         # argument that leaves it out and nothing that switches it off.
         self.limiter = FlashLimiter()
         self.last_out = None      # the last picture sent (post-FX, pre-overlay)
+        self.frame_count = 0      # loop iterations so far
+        # ----- remote control (dtouch.control) and the pilot lease -----
+        # `control` is a ControlCore when one is attached; the loop drains its
+        # inbox once per frame. Exactly one of three flies at a time (see
+        # `pilot`): a person, the autopilot, or an agent.
+        self.control = None
+        self._human = False              # a person took over, not handed back
+        self.human_last_touch = None     # (clock time, what) of that touch
+        self.handed_back_at = None       # clock time of the last hand-back
+        self._stop = False               # request_stop(): end the loop cleanly
 
     # ----- mode lifecycle (DESIGN.md §2.1) -----
     def _resolve_boot_mode(self):
@@ -688,6 +702,67 @@ class Host:
                 if getattr(r, "attr", None) not in mode_attrs]
         return spec + [rack] + rows
 
+    # ----- who is flying (the pilot lease) -----
+    @property
+    def pilot(self):
+        """Who is flying: ``"auto"`` while the autopilot runs, ``"human"``
+        from a person's scene touch until they hand back, else ``"agent"``.
+
+        The agent never takes the controls from a person: only `hand_back`
+        (the T key, or the hand-back command) returns them."""
+        if self.auto.on:
+            return "auto"
+        return "human" if self._human else "agent"
+
+    def human_touched(self, what="key"):
+        """A person changed the scene (a scene key, a panel click, a menu
+        pick). They have the controls from now until they hand back; an
+        agent's changes are refused meanwhile. Casts and toggles do not
+        count, the same rule the autopilot follows."""
+        first = not self._human
+        self._human = True
+        self.human_last_touch = (self._now(), what)
+        if self.control is not None and self.control.human_touched(what, first):
+            self.hud.toasts.hint("agent paused - you have it (%s hands back)"
+                                 % HANDBACK_KEY.upper())
+
+    def hand_back(self, by="key"):
+        """The person hands the controls to the agent. Returns True when
+        they were holding them."""
+        was = self._human
+        self._human = False
+        self.handed_back_at = self._now()
+        if self.control is not None:
+            self.control.handed_back(by, was)
+            self.hud.toasts.hint("agent has the controls" if not self.auto.on
+                                 else "agent has the controls after auto")
+        else:
+            self.hud.toasts.hint("no agent control running")
+        return was
+
+    def request_stop(self):
+        """End the loop at the end of this frame, window or not."""
+        self._stop = True
+
+    def _scene_input(self, what):
+        """One scene-changing act by a person: it releases the autopilot
+        and takes the controls from the agent."""
+        if self.auto.interrupt():
+            self.hud.toasts.hint("auto off - you took over")
+        self.human_touched(what)
+
+    def _control_pump(self):
+        """Drain the control inbox: once per loop iteration, on the loop
+        thread, contained like the rest of the frame."""
+        if self.control is None:
+            return
+        try:
+            self.control.pump()
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as e:                       # noqa: BLE001 — §6.4
+            self._frame_error(e, internal=True)
+
     # ----- mode switching (DESIGN.md §3 / §8 step 8) -----
     def request_mode(self, mode_id):
         """Post a switch — the loop performs it at the top of the next frame
@@ -717,8 +792,7 @@ class Host:
         # a deliberate pick always lands, and the next full-frame change
         # waits its turn behind it (the shared flash budget)
         self.scene_ready(force=True)
-        if self.auto.interrupt():
-            self.hud.toasts.hint("auto off - you took over")
+        self._scene_input("menu")
         if from_boot:
             # the resume hint is a pointer at Enter, and Enter has just been
             # pressed. Its 4 s ttl outlives that by ~3 s, so without this it
@@ -782,7 +856,7 @@ class Host:
             prev = self._mode_preset.get(mode_id)
             if prev in self.ui.presets:
                 self.ui.preset_idx = self.ui.presets.index(prev)
-        if self.show:
+        if self.show or self.control is not None:
             self._wire_keys()                  # mode-local commands changed
         self.hud.toasts.flash(new.title, new.accent)
         return True
@@ -796,6 +870,9 @@ class Host:
         # this is the named command the HUD chevron posts, so the mouse path
         # and the key path are one implementation (DESIGN.md principle 7)
         self.reg.add(PANEL_OPEN, "Open the panel", None, self._open_panel)
+        # a person's touch pauses the agent; this is how they hand it back
+        self.reg.add(HANDBACK, "Hand the controls to the agent", HANDBACK_KEY,
+                     lambda: self.hand_back("key"))
         for cls in REGISTRY:
             # a mode whose id starts with a taken letter declares its own
             # `key` class attr (Physarum can't have 'p' — Particles owns it)
@@ -860,13 +937,14 @@ class Host:
                     self._toggle_auto()
             return
         if self.ui is not None:
-            if event == cv2.EVENT_LBUTTONDOWN and self.auto.interrupt():
+            if event == cv2.EVENT_LBUTTONDOWN:
                 # The panel is the other half of the instrument's input
                 # surface, and none of it goes through _route_key — a slider
                 # drag or a preset-row click never touched AUTO_RELEASE_KEYS.
                 # dtouch.auto promises ANY scene-changing human input releases
-                # it; a click on the panel is exactly that.
-                self.hud.toasts.hint("auto off - you took over")
+                # it; a click on the panel is exactly that. The same click
+                # takes the controls from an agent.
+                self._scene_input("mouse")
             self.ui.on_mouse(event, x, y, flags, param)
 
     def _route_key(self, key):
@@ -902,8 +980,8 @@ class Host:
         # plus the active mode's own scene keys (Circuit Bender's bend keys)
         scene = key in AUTO_RELEASE_KEYS or (
             0 <= key < 256 and chr(key).lower() in getattr(self.mode, "release_keys", ""))
-        if scene and self.auto.interrupt():
-            self.hud.toasts.hint("auto off - you took over")
+        if scene:
+            self._scene_input("key")
         self.overlay = _perform_key(key, self.overlay, self.ps,
                                     self.reg, self.hud, budget=self.scene_ready)
 
@@ -1753,6 +1831,10 @@ class Host:
             # Key routing goes through the command registry (DESIGN.md
             # principle 7) — the full perform layer, panel shown or not.
             self._wire_keys()
+        elif self.control is not None:
+            # no window, but a control surface: named commands are how it
+            # acts, so the whole registry is wired
+            self._wire_keys()
         else:
             _register_quit(self.reg, self.ps, self.hud.toasts)
 
@@ -1804,6 +1886,10 @@ class Host:
                 # imshow, waitKey, key routing) runs whether or not it
                 # succeeded, so even a failure that repeats every single frame
                 # still leaves a window that explains itself and answers `q`.
+                # remote control: the inbox is drained here, once per
+                # iteration and outside the produce half, so a source that
+                # yields nothing still answers a client
+                self._control_pump()
                 try:
                     if self.pending_mode is not None:
                         mode_id, self.pending_mode = self.pending_mode, None
@@ -1848,7 +1934,7 @@ class Host:
                                 if cv2.getWindowProperty(
                                         self.WIN, cv2.WND_PROP_VISIBLE) < 0:
                                     break
-                            if self.max_frames is not None:
+                            if self.max_frames is not None or self._stop:
                                 break
                             # waiting is not spinning: throttle, and headless
                             # (no card, no key pump, no output at all) give up
@@ -1985,6 +2071,7 @@ class Host:
                 self.last_out = out
 
                 count += 1
+                self.frame_count = count
                 # fps counts PRESENTED frames (DESIGN.md §6.2). Counting loop
                 # iterations meant a failing loop reported its own spin rate:
                 # the HUD and the `i` readout showed 953.5 fps while the
@@ -2034,9 +2121,13 @@ class Host:
                     # NOT quit on minimize.
                     if cv2.getWindowProperty(self.WIN, cv2.WND_PROP_VISIBLE) < 0:
                         break
+                if self._stop:
+                    break
                 if self.max_frames is not None and count >= self.max_frames:
                     break
         finally:
+            if self.control is not None:
+                self.control.shutdown()
             if self.writer is not None:
                 self.writer.close(); print("saved", self.rec_path)
                 self.writer = None

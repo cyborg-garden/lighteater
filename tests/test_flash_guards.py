@@ -88,6 +88,7 @@ EXPECTED_FREE = {
     "param.down.big", "param.up.big",
     "preset.save", "record.toggle", "audio.toggle", "debug.toggle", "app.quit",
     "physarum.burst", "physarum.wave", "layer.flock",
+    "pilot.handback",
 }
 
 
