@@ -64,10 +64,10 @@ def tile_rect(index, tier="full"):
 
 
 def tile_for_age(head, age, slices):
-    """The tile holding the slice `age` slices back from the newest, for a
-    whole age (history.glsl's histSlice picks the same one). Ages outside
-    0..slices-1 stay on the nearest end."""
-    k = int(min(max(math.floor(age), 0), slices - 1))
+    """The tile holding the slice `age` slices back from the newest: `age`
+    held inside 0..slices-1, then rounded to the nearest whole slice, a half
+    going to the older one (history.glsl's histSlice picks the same one)."""
+    k = int(math.floor(min(max(age, 0), slices - 1) + 0.5))
     return (head - 1 - k) % slices
 
 

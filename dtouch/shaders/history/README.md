@@ -54,8 +54,12 @@ Prepend `history.glsl` to the fragment shader and call:
 
 - `vec4 hist(vec2 uv, float age)`: the frame `age` slices ago at `uv`. Age 0
   is the newest slice; a fractional age is `mix()` of the slice either side
-  by the fraction; an age outside `0 .. slices - 1` stays on the nearest end.
-- `vec4 histSlice(vec2 uv, float k)`: one slice, `k` a whole number.
+  by the fraction; an age outside `0 .. slices - 1`, an infinite one
+  included, stays on the nearest end. What a NaN age returns is the GPU's
+  choice.
+- `vec4 histSlice(vec2 uv, float k)`: one slice. `k` is held inside
+  `0 .. slices - 1` and rounded to the nearest whole number, a half going to
+  the older slice.
 
 `uv` is the uv the written texture was sampled with, 0..1; outside that it
 clamps to the edge of the frame. Inside a tile the lookup stays half a texel

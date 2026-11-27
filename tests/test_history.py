@@ -89,6 +89,11 @@ def test_tile_for_age_counts_back_from_the_head_and_wraps():
     # past the oldest slice it stays on the oldest; below zero on the newest
     assert tile_for_age(5, 99, 32) == tile_for_age(5, 31, 32) == 5
     assert tile_for_age(5, -3, 32) == 4
+    # between two whole ages it is the nearer slice, a half going to the older
+    assert tile_for_age(5, 1.4, 32) == tile_for_age(5, 1, 32) == 3
+    assert tile_for_age(5, 1.5, 32) == tile_for_age(5, 1.6, 32) == 2
+    assert tile_for_age(5, float("inf"), 32) == 5
+    assert tile_for_age(5, -float("inf"), 32) == 4
     for head in range(32):
         assert sorted(tile_for_age(head, a, 32) for a in range(32)) == list(range(32))
 
@@ -592,6 +597,54 @@ def test_neighbouring_tiles_never_bleed(ctx, tier):
             f"age {age}: {int((~pure).sum())} purple samples")
         want = _checker_colour(tile_for_age(hist.head, age, n), cols)
         assert (r == (1.0 if want[0] else 0.0)).all(), f"age {age} read another tile"
+    hist.release()
+
+
+def test_hist_slice_rounds_a_fractional_k_to_one_whole_tile(ctx):
+    """On the red and blue chess board: histSlice() with a k between two
+    whole numbers must still return one pure tile, the nearest slice's, and
+    the whole frame of it (a fractional tile index would shift the picture
+    sideways into the next tile)."""
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "low")
+    rd = _Reader(ctx, hist)
+    n, cols = hist.slices, layout("low")["cols"]
+    red, blue = _flat(ctx, (255, 0, 0, 255)), _flat(ctx, (0, 0, 255, 255))
+    for i in range(n):
+        src = red if _checker_colour(i, cols)[0] else blue
+        for _ in range(hist.stride):
+            hist.push(src)
+    size = (hist.tile[0] + 1, hist.tile[1] + 1)
+    nearest = {0.5: 1, 3.5: 4, 2.4: 2, 2.6: 3, 6.999: 7, 7.001: 7, 14.5: 15,
+               14.9: 15, -0.4: 0, 15.4: 15}
+    for k, whole in nearest.items():
+        got = rd.read(size, age=k, whole=True, lo=(-0.25, -0.25), hi=(1.25, 1.25))
+        r, g, b = got[..., 0], got[..., 1], got[..., 2]
+        pure = ((r == 1.0) & (b == 0.0)) | ((r == 0.0) & (b == 1.0))
+        assert pure.all() and (g == 0.0).all(), f"k {k}: {int((~pure).sum())} impure samples"
+        assert tile_for_age(hist.head, k, n) == tile_for_age(hist.head, whole, n)
+        want = _checker_colour(tile_for_age(hist.head, k, n), cols)
+        assert (r == (1.0 if want[0] else 0.0)).all(), f"k {k} read another tile"
+    hist.release()
+
+
+def test_an_infinite_age_stays_on_the_nearest_end(ctx):
+    """inf - floor(inf) is NaN: an age that is not finite must be held to the
+    ring before its fraction is taken, or the NaN lands in a consumer's
+    float feedback buffer and stays there."""
+    from dtouch.history_gl import HistoryGL
+    hist = HistoryGL(ctx, "full")
+    rd = _Reader(ctx, hist)
+    for j in range(hist.slices * hist.stride):
+        src = _flat(ctx, _stamp(j))
+        hist.push(src)
+        src.release()
+    newest = (hist.slices - 1) * hist.stride
+    for age, want in ((float("inf"), 0), (-float("inf"), newest), (1e30, 0), (-1e30, newest)):
+        for whole in (False, True):
+            got = rd.read((2, 2), age=age, whole=whole)
+            assert np.isfinite(got).all(), (age, whole)
+            assert np.rint(got[0, 0] * 255).astype(int).tolist() == list(_stamp(want)), (age, whole)
     hist.release()
 
 
