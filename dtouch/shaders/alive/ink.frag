@@ -58,7 +58,17 @@
 //       quadrant or wedge is the one the performer is in (u_foldSide,
 //       u_foldAngle: the host follows the matte's lit centroid with a
 //       hysteresis and a hold, dtouch.alive.fold_side), so nobody is
-//       folded out of view.
+//       folded out of view;
+//   - the air pen (u_penOn, u_pen: pen.frag at the grid): the line a
+//     fingertip writes joins the strokes as one more tier, cut at its own
+//     edge (r = 0.5) and lit on its own tube, so it is the same ink
+//     (black on paper, chrome on the molten ground); its skirt clears a
+//     margin of ground round the wet line (u_penClear) and glows in the
+//     molten pool (u_penGlow; on paper the margin stays clean, and the
+//     line goes down wet in the paper's accent and sets to black). It
+//     is read at the folded uv like everything else, and pen.frag writes
+//     it already folded. Off (u_penOn 0) is the picture above, pixel for
+//     pixel.
 // Textures are in image space (row 0 at the top); flip once here.
 uniform sampler2D u_lum;      // alive picture: r whole, g veins, b accents
 uniform sampler2D u_fields;   // tonemap_fractal's fields, grid size
@@ -98,6 +108,10 @@ uniform float u_paper;       // 0..1: how much the paper shows (the host fades i
 uniform float u_fold;        // the mirror fold: 0 off, 2, 4, 6 (u_mirror is the camera's)
 uniform vec2 u_foldSide;     // source half per axis: -1 left / top, +1 right / bottom
 uniform float u_foldAngle;   // the 6-fold source wedge's centre, rad (image space, -pi/2 up)
+uniform float u_penOn;       // 1 while the air pen's line is on the page
+uniform sampler2D u_pen;     // the pen's line, grid size: r ink (edge at 0.5), g skirt
+uniform float u_penGlow;     // how much of the pen's skirt reads as heat (off paper)
+uniform float u_penClear;    // how much of the veins the skirt clears round the wet line
 vec2 foldUv(vec2 uv) {
   if (u_fold < 1.5) return uv;
   vec2 s = vec2(u_foldSide.x < 0.0 ? -1.0 : 1.0, u_foldSide.y < 0.0 ? -1.0 : 1.0);
@@ -216,6 +230,25 @@ void main() {
   // the surface of the topmost tier at this pixel
   vec2 g = mix(mix(g2 * u_tierBump.y, g1 * u_tierBump.x, c1), g0 * press, c0);
   float e = max(e0, max(e1, e2));
+  // the air pen's line: one more tier over the others, its own edge and tube
+  vec2 pen = vec2(0.0);
+  float cPen = 0.0;
+  if (u_penOn > 0.0) {
+    pen = texture(u_pen, uv).rg;
+    float eP = 2.0 * pen.r;
+    float wP = max(u_edge.x * fwidth(eP), 1e-4);
+    float cP = smoothstep(1.0 - wP, 1.0 + wP, eP);
+    cPen = cP;
+    vec2 gP = vec2(texture(u_pen, uv + 1.5 * tx).r - texture(u_pen, uv - 1.5 * tx).r,
+                   texture(u_pen, uv + 1.5 * ty).r - texture(u_pen, uv - 1.5 * ty).r) * (2.0 / 3.0);
+    g = mix(g, gP, cP);
+    // a margin of clean ground round the wet line, so it reads as written
+    // and not as one more vein; it closes as the skirt dries, and the
+    // slime grows back into it
+    cover = max(cover * (1.0 - u_penClear * smoothstep(0.2, 0.7, pen.g)), cP);
+    // no bleed past its edge: a clean line on a clean margin
+    e *= 1.0 - smoothstep(0.2, 0.7, pen.g) * u_penClear;
+  }
 
   // the tube: height rises from the outline to the crest
   vec3 n = normalize(vec3(-g * u_sheen.x, 1.0));
@@ -234,6 +267,8 @@ void main() {
   float heat = 0.55 * dot(textureLod(u_fieldsMip, uv, l0).rgb, wv)
              + 0.45 * dot(textureLod(u_fieldsMip, uv, l0 + 1.5).rgb, wv);
   heat = clamp(heat * u_ground.x, 0.0, 1.0);
+  // the skirt glows in the molten pool; on paper the margin stays clean
+  if (u_penOn > 0.0) heat = clamp(heat + u_penGlow * pen.g * (1.0 - clamp(u_paper, 0.0, 1.0)), 0.0, 1.0);
   float halo = smoothstep(0.55, 1.0, e) * (1.0 - cover);
 
   // the ground
@@ -304,6 +339,14 @@ void main() {
     // would have caught the light (no white rims on white paper)
     float il = dot(ink, vec3(0.299, 0.587, 0.114));
     inkP = vec3(0.018, 0.017, 0.022) + vec3(0.16) * smoothstep(0.35, 0.95, il);
+    // the pen's line goes down wet in the paper's one accent and sets to
+    // black as its skirt dries (the first second or so)
+    if (u_penOn > 0.0) {
+      vec3 acP = lut(0.8);
+      float amP = dot(acP, vec3(0.333));
+      acP = clamp(amP + (acP - amP) * 1.8, 0.0, 1.0) * 0.85;
+      inkP = mix(inkP, acP, cPen * smoothstep(0.6, 1.0, pen.g));
+    }
   }
   vec3 col = mix(ground, ink, cover);
   vec3 colP = mix(groundP, inkP, cover);
