@@ -38,7 +38,7 @@ FLOW_DIR = os.path.join(os.path.dirname(__file__), "shaders", "flow")
 GLSL_VERSION_LINE = "#version 330 core\n"
 
 # every fragment program of the unit (one file each in shaders/flow/)
-PASSES = ("luma", "fit", "blur", "grad", "solve", "merge")
+PASSES = ("luma", "fit", "blur", "grad", "solve", "pick", "tensor", "spread", "merge")
 INCLUDE = "flow.glsl"
 
 
@@ -139,7 +139,18 @@ class FlowGL:
         self.t_gradc, self.f_gradc = self._target(coarse, 4)
         self.t_est, self.f_est = self._target(fine, 4)
         self.t_estc, self.f_estc = self._target(coarse, 4)
-        # pass 4: the three published textures, ping-pong, one framebuffer
+        # pass 4: one estimate per texel; passes 5-6, on the fill grid: the
+        # edges' sums (two targets), their row blur (two targets), then the
+        # solved fill
+        self.t_pick, self.f_pick = self._target(fine, 4)
+        fill = (F.FILL_W, F.FILL_H)
+        self.t_edges = (self._tex(fill, 4), self._tex(fill, 4))
+        self.f_edges = self._fbo(*self.t_edges)
+        self.t_rowsum = (self._tex(fill, 4), self._tex(fill, 4))
+        self.f_rowsum = self._fbo(*self.t_rowsum)
+        self.t_fill = self._tex(fill, 4)
+        self.f_fill = self._fbo(self.t_fill, self._tex(fill, 4))
+        # pass 7: the three published textures, ping-pong, one framebuffer
         # per side. Half floats (every WebGL2 host filters those); the
         # working planes above are float32, which the wide scale's small
         # differences need
@@ -160,6 +171,7 @@ class FlowGL:
         P["fit"]["u_band"].value = F.FIT_BAND
         P["fit"]["u_sat"].value = F.SATURATED
         P["fit"]["u_gainLimit"].value = F.GAIN_LIMIT
+        P["fit"]["u_stride"].value = F.FIT_STRIDE
         P["fit"]["u_fitMin"].value = F.FIT_MIN
         P["fit"]["u_fitFloor"].value = F.FIT_FLOOR
         for i, name in enumerate(("u_src", "u_prev", "u_fit")):
@@ -168,10 +180,22 @@ class FlowGL:
         P["grad"]["u_pair"].value = 0
         P["solve"]["u_grad"].value = 0
         P["solve"]["u_window"].value = F.WINDOW
-        for i, name in enumerate(("u_fine", "u_coarse", "u_prevFlow",
+        for i, name in enumerate(("u_fine", "u_coarse")):
+            P["pick"][name].value = i
+        P["pick"]["u_select"].value = (F.SELECT_LO, F.SELECT_HI)
+        for i, name in enumerate(("u_grad", "u_pick", "u_mask")):
+            P["tensor"][name].value = i
+        P["tensor"]["u_structure"].value = F.STRUCTURE
+        for i, name in enumerate(("u_src", "u_more")):
+            P["spread"][name].value = i
+        P["spread"]["u_sigma"].value = F.FILL_SIGMA
+        P["spread"]["u_radius"].value = F.FILL_RADIUS
+        P["spread"]["u_fillShare"].value = F.FILL_SHARE
+        P["spread"]["u_fillReg"].value = F.FILL_REG
+        for i, name in enumerate(("u_pick", "u_fillFlow", "u_prevFlow",
                                   "u_prevEnergy", "u_prevCharge", "u_mask")):
             P["merge"][name].value = i
-        P["merge"]["u_select"].value = (F.SELECT_LO, F.SELECT_HI)
+        P["merge"]["u_evidenceStep"].value = F.EVIDENCE_STEP
         P["merge"]["u_mix"].value = F.MIX
         P["merge"]["u_floor"].value = F.SPEED_FLOOR
         P["merge"]["u_energyFull"].value = F.ENERGY_FULL
@@ -188,6 +212,7 @@ class FlowGL:
         for _, fbo in self.out:
             fbo.clear(0.0, 0.0, 0.0, 0.0)
         self._last = None          # the last luma plane, when the host has it
+        self._matte = False        # this frame came with a matte
         self._primed = False       # a last frame exists to difference against
 
     # ----- one pass -----
@@ -245,8 +270,16 @@ class FlowGL:
             P["solve"]["u_lambda"].value = lam
             P["solve"]["u_maxStep"].value = step
             self._draw("solve", est_fbo, grad_tex)
+        self._draw("pick", self.f_pick, self.t_est, self.t_estc)
+        if self._matte:
+            self._draw("tensor", self.f_edges, self.t_grad, self.t_pick, self.t_mask)
+            P["spread"]["u_stage"].value = 0
+            self._draw("spread", self.f_rowsum, *self.t_edges)
+            P["spread"]["u_stage"].value = 1
+            self._draw("spread", self.f_fill, *self.t_rowsum)
+        P["merge"]["u_fill"].value = int(self._matte)
         P["merge"]["u_dt"].value = dt
-        self._draw("merge", self.out[i][1], self.t_est, self.t_estc,
+        self._draw("merge", self.out[i][1], self.t_pick, self.t_fill,
                    *self.out[j][0], self.t_mask)
         self._i = j
         return self
@@ -269,12 +302,14 @@ class FlowGL:
 
     def step(self, frame_bgr, matte, dt):
         """Advance one frame from a uint8 BGR camera frame and a matte
-        (float 0..1 plane of any size, or None for the whole frame)."""
+        (float 0..1 plane of any size, or None for no matte: charge builds
+        everywhere and nothing is filled)."""
         return self.step_luma(flow_luma(frame_bgr), flow_mask(matte), dt)
 
     def step_luma(self, luma, mask, dt):
         """Advance one frame from a luma plane and an on/off mask already at
-        the flow grid (dtouch.flow.flow_luma / flow_mask)."""
+        the flow grid (dtouch.flow.flow_luma / flow_mask; the mask may be
+        None)."""
         luma = flow_plane(luma)
         last, self._last = self._last, luma
         with self.ctx:
@@ -301,7 +336,9 @@ class FlowGL:
             return self._run(dt)
 
     def _write_mask(self, mask):
-        self.t_mask.write((np.ascontiguousarray(mask, np.uint8) * np.uint8(255)).tobytes())
+        self._matte = mask is not None
+        if mask is not None:
+            self.t_mask.write((np.ascontiguousarray(mask, np.uint8) * np.uint8(255)).tobytes())
 
     def bind(self, program, first_unit=0):
         """Bind the three textures for a consumer program that carries

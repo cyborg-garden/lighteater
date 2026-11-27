@@ -10,7 +10,7 @@
   ],
   "tau": 1.5,
   "deadband": 0.04,
-  "lambda": 0.0025,
+  "lambda": 0.001,
   "speedFloor": 0.04,
   "fitBand": [
    0.15,
@@ -21,6 +21,7 @@
    0.5,
    2.0
   ],
+  "fitStride": 2,
   "fitMin": 64.0,
   "fitFloor": 1e-06,
   "blur": [
@@ -40,7 +41,25 @@
    1.5
   ],
   "mix": 0.6,
+  "fill": [
+   52,
+   29
+  ],
+  "fillBlur": [
+   2.5,
+   8
+  ],
+  "structure": [
+   0.012,
+   0.024
+  ],
+  "fillShare": [
+   0.25,
+   0.5
+  ],
+  "fillReg": 0.01,
   "collapse": 1.0,
+  "evidenceStep": 0.5,
   "energyFull": 3.0,
   "energyDecay": 0.975,
   "energyRefFps": 30.0,

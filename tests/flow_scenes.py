@@ -63,6 +63,16 @@ class DotScene:
         return self.footprint(x, y).astype(np.float32)
 
 
+class BodyScene(DotScene):
+    """A flat body of one shade on a flat wall: nothing inside it to see
+    move, only its edge. `r` in fine flow texels; `shade` and `wall` are
+    grey levels 0..1, so the body's contrast is their difference."""
+
+    def __init__(self, r, shade, wall, cam=CAM):
+        DotScene.__init__(self, cam=cam, r=r, bright=shade)
+        self.bg = np.full((self.h, self.w), wall, np.float32)
+
+
 def figure_on_wall(w, h, figure=0.15, wall=0.75):
     """A dark figure on a bright wall, the high-contrast still scene that
     exposure pumping shows on. Returns the grey plane (float32, 0..1) and

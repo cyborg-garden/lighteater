@@ -11,6 +11,9 @@ and the GLSL passes) through one fixture:
   4. charge reaches 0.9 in 1.5 s +/- 0.2 and falls under 0.1 within 0.2 s of
      movement.
 
+Checks 2 and 4 are also held off the bright dot: on a torso-sized flat body,
+on low-contrast bodies, and at the ends of the working range (section 5).
+
 The twin-against-GLSL parity, the shader lint and the cost live in
 tests/test_flow_gl.py.
 """
@@ -22,8 +25,8 @@ from dtouch import flow as F
 from dtouch.flow import (FLOW_H, FLOW_W, FlowField, flow_luma, flow_pixels,
                          flow_speed)
 
-from flow_scenes import (CAM, DT, DotScene, backdrop, figure_on_wall,
-                         texels_per_frame, to_bgr, window_room)
+from flow_scenes import (CAM, DT, BodyScene, DotScene, backdrop, disc,
+                         figure_on_wall, texels_per_frame, to_bgr, window_room)
 
 
 def _gl_unit():
@@ -331,6 +334,170 @@ def test_charge_only_builds_inside_the_matte_and_drains_outside_it(unit):
     assert not f["charge"].any()
 
 
+# ---------- 5. off the dot: big bodies, low contrast, the range's ends ----------
+
+def _hold_then_move(unit, scene, speed, x0=70.0, y=58.0, noise=0.0, moves=12,
+                    measure_from=6, matte=True):
+    """Hold a body still for 2 s under its own matte, then slide it right
+    at `speed` fine texels a frame. Returns the mean flow over the body's
+    WHOLE footprint (texels a frame, x), the share of the footprint that
+    reports motion, and the charge left where it stood 0.2 s after it
+    started to move."""
+    rng = np.random.default_rng(31)
+
+    def step(x):
+        m = scene.matte(x, y) if matte else None
+        return unit.step(scene.frame(x, y, noise, rng), m, DT).fields()
+
+    for _ in range(60):
+        f = step(x0)
+    held = scene.footprint(x0, y)
+    assert not matte or f["charge"][held].min() > 0.99
+    vx, cover, left = [], [], None
+    for i in range(1, moves + 1):
+        x = x0 + speed * i
+        f = step(x)
+        if i == 6:
+            left = float(f["charge"][held].mean())
+        if i >= measure_from:
+            tp, foot = texels_per_frame(f["flow"]), scene.footprint(x, y)
+            vx.append(float(tp[foot, 0].mean()))
+            cover.append(float(_nonzero(tp)[foot].mean()))
+    return float(np.mean(vx)), float(np.mean(cover)), left
+
+
+@pytest.mark.parametrize("speed", [1.0, 2.0, 8.0])
+def test_a_torso_sized_flat_body_moves_as_one_and_loses_its_charge(unit, speed):
+    """A dark shirt on a bright wall, 60 texels across: only its edge shows
+    the motion, and the matte carries that into the flat inside."""
+    scene = BodyScene(r=30.0, shade=0.08, wall=0.60)
+    vx, cover, left = _hold_then_move(unit, scene, speed, x0=45.0, noise=0.01)
+    assert cover >= 0.95, f"only {cover:.0%} of the body reads as moving"
+    assert abs(vx - speed) <= 0.30 * speed, f"{speed} texels a frame read as {vx:.2f}"
+    assert left < 0.1, f"charge {left:.2f} after 0.2 s at {speed}"
+
+
+@pytest.mark.parametrize("r,contrast,speed", [
+    (30.0, 0.15, 2.0), (7.0, 0.15, 2.0), (30.0, 0.30, 1.0), (7.0, 0.30, 1.0),
+    (30.0, -0.30, 1.0)])
+def test_a_low_contrast_body_reads_once_contrast_times_speed_reaches_0_3(
+        unit, r, contrast, speed):
+    """The change a moving edge makes grows with its contrast and with how
+    far it moves in a frame. From contrast x texels a frame = 0.3 up, a
+    hand-sized and a torso-sized body both read within 30% and discharge."""
+    scene = BodyScene(r=r, shade=0.60 + contrast, wall=0.60)
+    vx, cover, left = _hold_then_move(unit, scene, speed, noise=0.01)
+    assert cover >= 0.95, f"only {cover:.0%} of the body reads as moving"
+    assert abs(vx - speed) <= 0.30 * speed, f"{speed} texels a frame read as {vx:.2f}"
+    assert left < 0.1, f"charge {left:.2f} after 0.2 s"
+
+
+@pytest.mark.parametrize("r", [7.0, 30.0])
+def test_at_contrast_times_speed_0_2_a_body_is_seen_and_reads_low(unit, r):
+    """The soft end of the range: seen on most of the body, read up to half
+    short, and most of the charge gone in 0.2 s."""
+    scene = BodyScene(r=r, shade=0.80, wall=0.60)
+    vx, cover, left = _hold_then_move(unit, scene, 1.0, noise=0.01)
+    assert cover >= 0.6 and 0.45 <= vx <= 1.1, (vx, cover)
+    assert left < 0.4, left
+
+
+@pytest.mark.parametrize("contrast,speed", [(0.15, 1.0), (0.30, 0.5), (0.60, 0.25)])
+def test_under_contrast_times_speed_0_15_a_hand_is_not_seen(unit, contrast, speed):
+    """The floor of the range, held here so tuning cannot move it unseen: the
+    change stays under the deadband that keeps sensor noise out, so the
+    hand reads still and keeps charging while it creeps."""
+    scene = BodyScene(r=7.0, shade=0.60 + contrast, wall=0.60)
+    vx, cover, left = _hold_then_move(unit, scene, speed)
+    assert cover < 0.25 and abs(vx) < 0.05, (vx, cover)
+    assert left > 0.8, left
+
+
+def test_without_a_matte_the_flat_inside_of_a_big_body_is_left_alone(unit):
+    """The fill follows the matte. With none, flow stays where the picture
+    changed: the body's edge."""
+    scene = BodyScene(r=30.0, shade=0.08, wall=0.60)
+    _, cover, _ = _hold_then_move(unit, scene, 1.0, x0=45.0, matte=False)
+    assert 0.3 < cover < 0.9, cover
+
+
+def _pass_by(unit, clear, speed=2.0):
+    """A small mover slides past a still, fully charged body, `clear`
+    texels from its rim, both inside one matte. Returns the lowest charge
+    and the largest flow (texels a frame) the still body shows."""
+    w, h = CAM
+    k = w / float(FLOW_W)
+    room = backdrop(w, h)
+    sx, sy, rs, rm = 104.0, 62.0, 12.0, 5.0
+    still = disc(w, h, sx * k, sy * k, rs * k)
+    body = disc(FLOW_W, FLOW_H, sx, sy, rs, edge=0.01) > 0.5
+    my = sy - rs - clear - rm
+
+    def step(mx):
+        mover = disc(w, h, mx * k, my * k, rm * k)
+        img = room * (1.0 - still) + 0.85 * still
+        img = img * (1.0 - mover) + 0.85 * mover
+        matte = body | (disc(FLOW_W, FLOW_H, mx, my, rm, edge=0.01) > 0.5)
+        return unit.step(to_bgr(img), matte.astype(np.float32), DT).fields()
+
+    for _ in range(60):
+        f = step(40.0)
+    assert f["charge"][body].min() > 0.99
+    low, moved = 1.0, 0.0
+    for i in range(1, 65):
+        f = step(40.0 + speed * i)
+        low = min(low, float(f["charge"][body].min()))
+        moved = max(moved, float(np.abs(texels_per_frame(f["flow"]))[body].max()))
+    return low, moved
+
+
+@pytest.mark.parametrize("clear,speed", [(12.0, 2.0), (14.0, 6.0)])
+def test_a_mover_well_clear_leaves_a_still_body_alone(unit, clear, speed):
+    low, moved = _pass_by(unit, clear, speed)
+    assert moved == 0.0, f"the still body shows {moved:.2f} texels a frame"
+    assert low > 0.99, f"its charge fell to {low:.2f}"
+
+
+def test_a_mover_three_texels_clear_reaches_a_still_body(unit):
+    """The reach, held so tuning cannot move it unseen: flow is solved over
+    windows a few texels wide, so a mover this close moves the still body's
+    near rim and discharges it there. (Measured: it reaches across about 10
+    texels, 12 at 6 texels a frame.)"""
+    low, moved = _pass_by(unit, clear=3.0)
+    assert moved > 0.5 and low < 0.1, (low, moved)
+
+
+def test_an_arm_crossing_a_flat_still_torso_moves_only_the_part_near_it(unit):
+    """A flat torso has nothing inside to say it is still, so the part of
+    it within about 15 texels of a crossing arm goes with the arm. The rest
+    holds still and keeps its charge."""
+    w, h = CAM
+    k = w / float(FLOW_W)
+    torso = disc(w, h, 104.0 * k, 58.0 * k, 30.0 * k)
+    body = disc(FLOW_W, FLOW_H, 104.0, 58.0, 30.0, edge=0.01) > 0.5
+    ay = 66.0                                   # the arm covers rows 60..72
+
+    def step(ax):
+        arm = disc(w, h, ax * k, ay * k, 6.0 * k)
+        img = 0.6 * (1.0 - torso) + 0.1 * torso
+        img = img * (1.0 - arm) + 0.35 * arm
+        matte = body | (disc(FLOW_W, FLOW_H, ax, ay, 6.0, edge=0.01) > 0.5)
+        return unit.step(to_bgr(img), matte.astype(np.float32), DT).fields()
+
+    for _ in range(60):
+        step(59.0)
+    for i in range(1, 31):
+        f = step(59.0 + 1.5 * i)
+    tp = texels_per_frame(f["flow"])
+    arm = disc(FLOW_W, FLOW_H, 104.0, ay, 6.0, edge=0.01) > 0.5
+    assert abs(float(tp[arm, 0].mean()) - 1.5) < 0.3
+    far = body & (np.mgrid[0:FLOW_H, 0:FLOW_W][0] < 44)
+    assert far.sum() > 400
+    assert not _nonzero(tp)[far].any(), "the torso 16 texels from the arm is still"
+    assert f["charge"][far].min() > 0.99
+    assert 0.15 < _nonzero(tp)[body].mean() < 0.5, "the part near the arm goes with it"
+
+
 # ---------- energy: the decaying motion map ----------
 
 def test_energy_marks_where_motion_was_then_returns_to_exactly_zero(unit):
@@ -383,6 +550,16 @@ def test_any_camera_size_lands_on_the_same_grid(unit):
         f = unit.step(frame, np.ones(cam[::-1], np.float32), DT).fields()
         assert f["flow"].shape == (FLOW_H, FLOW_W, 2)
         assert abs(float(f["charge"].mean()) - DT / F.TAU) < 1e-3
+
+
+def test_no_matte_means_no_mask_and_charge_everywhere(unit):
+    from dtouch.flow import flow_mask
+    assert flow_mask(None) is None
+    on = flow_mask(np.pad(np.ones((10, 10), np.float32), 20))
+    assert on.shape == (FLOW_H, FLOW_W) and on.dtype == np.uint8 and 0 < on.mean() < 1
+    luma = flow_luma(to_bgr(backdrop(*CAM, contrast=0.5, level=0.4)))
+    f = unit.step_luma(luma, None, DT).fields()
+    assert np.allclose(f["charge"], DT / F.TAU, atol=1e-3)
 
 
 def test_flow_luma_is_rec601_at_the_flow_grid():

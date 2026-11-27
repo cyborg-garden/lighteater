@@ -1,25 +1,32 @@
 // browser-shared: dtouch/shaders/flow (README there).
-// Pass 4: the three published textures, in one draw to three targets.
+// Pass 7: the three published textures, in one draw to three targets.
 //
-// flow (location 0, r g: uv per second). Per texel: the wide scale's
-// estimate where it reads more than about one fine texel or where the fine
-// scale has no evidence, else the fine scale's; a 5-tap blur of that; a
+// flow (location 0, r g: uv per second). Per texel: pick.frag's estimate;
+// inside the matte, as far as that estimate is unsure, the fill (below); a
 // temporal mix with last frame's flow; exactly zero under the speed floor.
+//
+// The fill, only with a matte (u_fill 1): the least-squares motion of the
+// edges that moved around this texel, taken by the share of the edges
+// around it that moved at all (spread.frag, bilinear from the fill grid).
+// It carries a body's motion from its edge into its flat inside and leaves
+// a still body next to a mover alone.
 //
 // energy (location 1, r: 0..1), a decaying map of where motion was:
 // max(speed / full, energy * decay), exactly zero under u_energyFloor.
 //
 // charge (location 2, r: 0..1), how long each part of the matte has held
-// still. Where nothing moves it fills at 1 / u_tau a second inside the
-// matte and drains at the same rate outside it; where something moves it
-// collapses by exp(-u_collapse * fine texels moved this frame).
-uniform sampler2D u_fine;       // solve.frag at the fine grid
-uniform sampler2D u_coarse;     // solve.frag at the coarse grid
+// still. Where nothing stirs it fills at 1 / u_tau a second inside the
+// matte and drains at the same rate outside it; where something stirs it
+// collapses by exp(-u_collapse * stir). Stir is the fine texels moved this
+// frame, or u_evidenceStep times the evidence of change (the fine scale's,
+// or the fill's share), whichever is more.
+uniform sampler2D u_pick;       // pick.frag
+uniform sampler2D u_fillFlow;   // spread.frag
 uniform sampler2D u_prevFlow;   // location 0, last frame
 uniform sampler2D u_prevEnergy; // location 1, last frame
 uniform sampler2D u_prevCharge; // location 2, last frame
 uniform sampler2D u_mask;       // the matte; on where it is over one half
-uniform vec2 u_select;          // fine texels: the wide scale takes over across this
+uniform int u_fill;             // 1: there is a matte. 0: none, everywhere counts as on
 uniform float u_mix;            // how much of the new estimate each frame
 uniform float u_floor;          // the speed floor, fine texels a frame
 uniform float u_dt;             // seconds
@@ -29,38 +36,33 @@ uniform float u_refFps;         // the reference frame rate
 uniform float u_energyFloor;
 uniform float u_tau;            // seconds for charge to go from 0 to 1
 uniform float u_collapse;
+uniform float u_evidenceStep;   // fine texels: what full evidence of change counts as
 in vec2 v_uv;
 layout(location = 0) out vec4 o_flow;
 layout(location = 1) out vec4 o_energy;
 layout(location = 2) out vec4 o_charge;
 
-// the wide estimate at fine texel q, in fine texels: bilinear over the
-// coarse grid, whose texel (i, j) sits over fine texels (2i..2i+1, 2j..2j+1)
-vec2 wideAt(ivec2 q) {
-  ivec2 n = textureSize(u_coarse, 0) - 1;
-  vec2 c = (vec2(q) + 0.5) * 0.5 - 0.5;
-  ivec2 i0 = ivec2(floor(c));
-  vec2 f = c - vec2(i0);
-  vec2 a = texelFetch(u_coarse, clamp(i0, ivec2(0), n), 0).rg;
-  vec2 b = texelFetch(u_coarse, clamp(i0 + ivec2(1, 0), ivec2(0), n), 0).rg;
-  vec2 d = texelFetch(u_coarse, clamp(i0 + ivec2(0, 1), ivec2(0), n), 0).rg;
-  vec2 e = texelFetch(u_coarse, clamp(i0 + ivec2(1, 1), ivec2(0), n), 0).rg;
-  return 2.0 * mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
-}
-
-vec2 pick(ivec2 q) {
-  q = clamp(q, ivec2(0), textureSize(u_fine, 0) - 1);
-  vec4 fine = texelFetch(u_fine, q, 0);
-  vec2 wide = wideAt(q);
-  float w = max(smoothstep(u_select.x, u_select.y, length(wide)), 1.0 - fine.b);
-  return mix(fine.rg, wide, w);
-}
-
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec2 size = vec2(textureSize(u_fine, 0));
-  vec2 sel = 0.5 * pick(p) + 0.125 * (pick(p + ivec2(1, 0)) + pick(p - ivec2(1, 0))
-                                    + pick(p + ivec2(0, 1)) + pick(p - ivec2(0, 1)));
+  vec2 size = vec2(textureSize(u_pick, 0));
+  vec4 pk = texelFetch(u_pick, p, 0);
+  vec2 sel = pk.rg;
+  float evidence = pk.a;
+  bool on = u_fill == 0 || texture(u_mask, v_uv).r > 0.5;
+  if (u_fill == 1 && on) {
+    // bilinear over the fill grid, whose texel (i, j) sits over fine texels
+    // (4i..4i+3, 4j..4j+3)
+    ivec2 n = textureSize(u_fillFlow, 0) - 1;
+    vec2 c = (vec2(p) + 0.5) * 0.25 - 0.5;
+    ivec2 i0 = ivec2(floor(c));
+    vec2 f = c - vec2(i0);
+    vec3 fill = mix(mix(texelFetch(u_fillFlow, clamp(i0, ivec2(0), n), 0).rgb,
+                        texelFetch(u_fillFlow, clamp(i0 + ivec2(1, 0), ivec2(0), n), 0).rgb, f.x),
+                    mix(texelFetch(u_fillFlow, clamp(i0 + ivec2(0, 1), ivec2(0), n), 0).rgb,
+                        texelFetch(u_fillFlow, clamp(i0 + ivec2(1, 1), ivec2(0), n), 0).rgb, f.x), f.y);
+    sel = mix(sel, fill.rg, (1.0 - pk.b) * fill.b);
+    evidence = max(evidence, fill.b);
+  }
   vec2 mixed = mix(texelFetch(u_prevFlow, p, 0).rg, sel / (size * u_dt), u_mix);
   float gate = smoothstep(u_floor, 2.0 * u_floor,
                           max(length(mixed * size) * u_dt, length(sel)));
@@ -73,8 +75,9 @@ void main() {
   if (e < u_energyFloor) e = 0.0;
   o_energy = vec4(e, 0.0, 0.0, 1.0);
 
-  float still = 1.0 - smoothstep(0.0, 2.0 * u_floor, moved);
-  float rate = (texture(u_mask, v_uv).r > 0.5 ? 1.0 : -1.0) * u_dt / u_tau;
-  float c = texelFetch(u_prevCharge, p, 0).r * exp(-u_collapse * moved) + rate * still;
+  float stir = max(moved, u_evidenceStep * evidence);
+  float still = 1.0 - smoothstep(0.0, 2.0 * u_floor, stir);
+  float rate = (on ? 1.0 : -1.0) * u_dt / u_tau;
+  float c = texelFetch(u_prevCharge, p, 0).r * exp(-u_collapse * stir) + rate * still;
   o_charge = vec4(clamp(c, 0.0, 1.0), 0.0, 0.0, 1.0);
 }

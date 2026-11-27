@@ -2,8 +2,8 @@
 // Pass 0, for a host whose camera is already a texture: the brightness fit,
 // in two draws. It finds the gain and the lift that take the last frame's
 // luma plane to this one's: the ratio of the two planes' spreads and the
-// difference of their means, over the texels that changed by less than
-// u_band and are not saturated in either frame.
+// difference of their means, over the texels (every u_stride-th each way)
+// that changed by less than u_band and are not saturated in either frame.
 //
 // u_stage 0, into a 1 x H target: each texel sums its row.
 //   location 0: weight, weight * last, weight * this, weight * last^2
@@ -18,7 +18,8 @@ uniform int u_stage;
 uniform vec2 u_band;          // luma: weight 1 under x, 0 over y
 uniform float u_sat;          // luma: at or over this a texel is clipped
 uniform vec2 u_gainLimit;
-uniform float u_fitMin;       // texels: with less weight than this, gain 1 and lift 0
+uniform int u_stride;         // read every this-many-th texel each way
+uniform float u_fitMin;       // of those texels: with less weight than this, gain 1 and lift 0
 uniform float u_fitFloor;     // added to both variances
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 o_more;
@@ -28,7 +29,7 @@ void main() {
   float s2 = 0.0;
   if (u_stage == 0) {
     int y = int(gl_FragCoord.y);
-    for (int x = 0; x < size.x; x++) {
+    for (int x = 0; x < size.x; x += u_stride) {
       float c = texelFetch(u_src, ivec2(x, y), 0).r;
       float p = texelFetch(u_prev, ivec2(x, y), 0).r;
       float w = 1.0 - smoothstep(u_band.x, u_band.y, abs(c - p));
@@ -42,7 +43,7 @@ void main() {
     o_more = vec4(s2, 0.0, 0.0, 1.0);
     return;
   }
-  for (int y = 0; y < size.y; y++) {
+  for (int y = 0; y < size.y; y += u_stride) {
     s += texelFetch(u_src, ivec2(0, y), 0);
     s2 += texelFetch(u_prev, ivec2(0, y), 0).r;
   }

@@ -24,9 +24,10 @@ uniform int u_radius;
 uniform int u_box;            // 1: the target is half the source's size
 layout(location = 0) out vec4 o;
 
+vec2 fit;                     // the gain and the lift, read once in main
+
 vec2 pair(ivec2 q) {
   if (u_raw == 0) return texelFetch(u_src, q, 0).rg;
-  vec2 fit = texelFetch(u_fit, ivec2(0), 0).rg;
   float last = texelFetch(u_prev, q, 0).r;
   float shown = fit.x * last + fit.y;
   if (last >= u_sat) shown = max(shown, last);
@@ -44,6 +45,7 @@ vec2 tap(ivec2 q) {
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   ivec2 size = textureSize(u_src, 0);
+  fit = u_raw == 1 ? texelFetch(u_fit, ivec2(0), 0).rg : vec2(1.0, 0.0);
   ivec2 n = (u_box == 1 ? size / 2 : size) - 1;
   float k = -0.5 / (u_sigma * u_sigma);
   vec2 s = vec2(0.0);

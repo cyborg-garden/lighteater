@@ -55,15 +55,19 @@ that draws with v up samples at `vec2(uv.x, 1.0 - uv.y)` and negates `f.y`.
 | `blur.frag`  | pass 1: one axis of a Gaussian blur of two planes at once, this frame's luma and the last frame's fitted to it; mirrored border; `u_box` reads the source through a 2x2 box (the wide scale) |
 | `grad.frag`  | pass 2, per scale: Sobel gradient, the change between the two blurred planes, the evidence weight |
 | `solve.frag` | pass 3, per scale: weighted least-squares flow over a 5x5 window, plus the window's evidence |
-| `merge.frag` | pass 4: picks a scale per texel, blurs, mixes over time, floors; writes flow, energy and charge to three targets |
+| `pick.frag`  | pass 4: one estimate per texel out of the two scales, how sure it is, and the fine scale's evidence; a 5-tap blur |
+| `tensor.frag` | pass 5, only with a matte: the edges inside the matte and the flow of the ones that moved, summed onto the 52x29 fill grid, to two targets |
+| `spread.frag` | pass 6, only with a matte, in two draws: the wide Gaussian over those sums (rows, then columns), and the fill solved per fill texel |
+| `merge.frag` | pass 7: takes the fill inside the matte, mixes over time, floors; writes flow, energy and charge to three targets |
 | `flow.glsl`  | the consumer include: the three samplers and `flowAt`, `flowSpeed`, `flowEnergy`, `flowCharge` |
 | `flow.json`  | the constants, `dtouch.flow.TABLE` key for key, by `python -m dtouch.flow_looks` |
 
-**Pass order**, nine draws a frame: blur rows and columns at 208x117; blur
-rows (through the 2x2 box) and columns at 104x58; grad and solve at 208x117;
-grad and solve at 104x58; merge. This frame's luma plane is kept for the
-next frame. On the first frame after a reset the last frame is this frame,
-so the flow is zero.
+**Pass order**, ten draws a frame and thirteen with a matte: blur rows and
+columns at 208x117; blur rows (through the 2x2 box) and columns at 104x58;
+grad and solve at 208x117; grad and solve at 104x58; pick; with a matte,
+tensor, then spread rows and columns, at 52x29; merge. This frame's luma
+plane is kept for the next frame. On the first frame after a reset the last frame
+is this frame, so the flow is zero.
 
 **Inputs.** The luma plane at 208x117 in a float texture, held inside 0..1,
 for this frame and the last (`u_src` and `u_prev` of the row blur); the
@@ -76,16 +80,44 @@ with the camera in a texture draws them with `luma.frag` and `fit.frag`
 
 **The brightness fit.** Auto-exposure and mains flicker multiply the picture
 and a lift adds to it; neither is motion. `fit.frag` finds the one gain and
-lift that take the last luma plane to this one, over the texels that changed
-by less than `fitBand` and are under `saturated` in both frames, so a mover
-or a blown-out window does not bend it. The row blur then shows the last
+lift that take the last luma plane to this one, over the texels (every
+`fitStride`-th each way) that changed by less than `fitBand` and are under
+`saturated` in both frames, so a mover or a blown-out window does not bend
+it. The row blur then shows the last
 frame at this frame's brightness, texel by texel: gain and lift, held inside
 0..1 the way a sensor clips, and a saturated texel never darker than it was.
 `grad.frag` takes the change against that. What the model cannot know is a
 texel that was only just clipped, when the picture darkens.
 
+**The fill.** Flow is solved where the picture changed, which on a flat
+body (a plain shirt) is its edge only. With a matte (`u_fill` 1), each
+texel inside it also gets the least-squares motion of the edges that moved
+around it, gathered over a wide neighbourhood on the fill grid
+(`tensor.frag`, `spread.frag`), and takes it as far as its own estimate is
+unsure, by the share of the edge energy around it that moved (ramped over
+`fillShare`). So a moving torso moves as one, a still body next to a mover
+stays still because most of its own edges did not move, and a flat region
+goes with the moving edges nearest it when they are most of the edges
+around it. Charge collapses with the flow and with the evidence of change
+itself (`evidenceStep`), so a body whose flow reads low still discharges.
+With no matte (`u_fill` 0) the host skips passes 5 and 6, nothing is
+filled and charge builds everywhere.
+
+**The working range**, held by `tests/test_flow.py` on both hosts:
+
+- Contrast and speed: a moving edge changes the picture by about a third of its
+  contrast for each texel it moves in a frame, and that has to clear the
+  deadband that keeps sensor noise out. Contrast (0..1) times fine texels a
+  frame: from 0.3 up a body reads within 30% and discharges within 0.2 s;
+  at 0.2 it is seen and reads up to half short; under 0.15 it is not seen
+  and keeps charging.
+- Reach: a mover moves and discharges a still body within about 10 texels
+  of it (12 at 6 texels a frame), and leaves one further off alone. A flat
+  still torso goes with an arm crossing it for about 15 texels around the
+  arm.
+
 **Targets.** The working planes (luma, the fit, the blurred scales, grad,
-solve) are float32 (`R32F` / `RG32F` / `RGBA32F`): the wide scale reads differences
+solve, pick, the fill's sums) are float32 (`R32F` / `RG32F` / `RGBA32F`): the wide scale reads differences
 of a few thousandths, which half floats round away. The three published
 textures are half floats. All working reads are `texelFetch`, so nothing
 needs float32 filtering.
@@ -99,15 +131,19 @@ no tuning numbers of their own.
 |------|---------|-------------|
 | luma | `u_src`, `u_texel` (1 / 208, 1 / 117) | `size` |
 | fit | `u_src`, `u_prev`, `u_stage` | |
-| fit | `u_band`, `u_sat`, `u_gainLimit`, `u_fitMin`, `u_fitFloor` | `fitBand`, `saturated`, `gainLimit`, `fitMin`, `fitFloor` |
+| fit | `u_band`, `u_sat`, `u_gainLimit`, `u_stride`, `u_fitMin`, `u_fitFloor` | `fitBand`, `saturated`, `gainLimit`, `fitStride`, `fitMin`, `fitFloor` |
 | blur | `u_src`, `u_prev`, `u_fit`, `u_raw`, `u_dir`, `u_box` | |
 | blur | `u_sigma`, `u_radius`, `u_sat` | `blur` at `size`, `coarseBlur` at `coarse`; `saturated` |
 | grad | `u_pair`, `u_deadband`, `u_sigma` | `deadband` and the `blur` sigma; the wide scale gets `deadband` times `coarseGain` and the `coarseBlur` sigma |
 | solve | `u_grad`, `u_lambda`, `u_maxStep`, `u_window` | `lambda`, `maxStep`, `window`; the wide scale gets `lambda` times `coarseGain` squared, and `coarseMaxStep` |
-| merge | `u_fine`, `u_coarse`, `u_prevFlow`, `u_prevEnergy`, `u_prevCharge`, `u_mask`, `u_dt` | |
-| merge | `u_select`, `u_mix`, `u_floor` | `select`, `mix`, `speedFloor` |
+| pick | `u_fine`, `u_coarse`, `u_select` | `select` |
+| tensor | `u_grad`, `u_pick`, `u_mask`, `u_structure` | `structure`; its target is `fill` in size |
+| spread | `u_src`, `u_more`, `u_stage` | |
+| spread | `u_sigma`, `u_radius`, `u_fillShare`, `u_fillReg` | `fillBlur`, `fillShare`, `fillReg` |
+| merge | `u_pick`, `u_fillFlow`, `u_prevFlow`, `u_prevEnergy`, `u_prevCharge`, `u_mask`, `u_fill`, `u_dt` | |
+| merge | `u_mix`, `u_floor` | `mix`, `speedFloor` |
 | merge | `u_energyFull`, `u_energyDecay`, `u_refFps`, `u_energyFloor` | `energyFull`, `energyDecay`, `energyRefFps`, `energyFloor` |
-| merge | `u_tau`, `u_collapse` | `tau`, `collapse` |
+| merge | `u_tau`, `u_collapse`, `u_evidenceStep` | `tau`, `collapse`, `evidenceStep` |
 
 `u_dt` is the frame time in seconds, clamped to `dt` in `flow.json`.
 

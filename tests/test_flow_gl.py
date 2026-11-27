@@ -18,6 +18,7 @@ tests/test_flow.py.
 """
 import os
 import re
+import time
 
 import numpy as np
 import pytest
@@ -25,9 +26,9 @@ import pytest
 from dtouch import flow as F
 from dtouch.flow import FLOW_H, FLOW_W, FlowField, flow_luma, flow_mask
 
-from conftest import assert_within, best_ms, skip_if_contended
-from flow_scenes import (CAM, DT, DotScene, backdrop, disc, texels_per_frame,
-                         to_bgr, window_room)
+from conftest import assert_within, skip_if_contended
+from flow_scenes import (CAM, DT, BodyScene, DotScene, backdrop, disc,
+                         texels_per_frame, to_bgr, window_room)
 from test_physarum_gl import _lint_es300
 
 moderngl = pytest.importorskip("moderngl")
@@ -137,6 +138,29 @@ def test_the_two_hosts_do_not_drift_apart_over_a_long_hold(gl):
     assert worst["energy"] <= ENERGY_TOL and worst["charge"] <= CHARGE_TOL, worst
 
 
+def test_the_two_hosts_agree_on_a_big_flat_body_under_its_matte(gl):
+    """The fill: a torso-sized flat body holds, slides and stops under its
+    own matte, in sensor noise, so tensor.frag, spread.frag and merge.frag's
+    read of them carry its edge's motion inside on both hosts alike."""
+    scene = BodyScene(r=30.0, shade=0.08, wall=0.60)
+    rng = np.random.default_rng(17)
+    frames, mattes, x = [], [], 50.0
+    for i in range(50):
+        x += 0.0 if i < 10 or i >= 40 else 1.0 + 0.1 * (i - 10)
+        frames.append(scene.frame(x, 58.0, 0.01, rng))
+        mattes.append(scene.matte(x, 58.0))
+    twin, worst, peak = _both(gl, frames, mattes)
+    assert peak["flow"] > 3.0 and peak["charge"] > 0.1, peak
+    assert worst["flow"] <= FAST_FLOW_TOL, worst
+    assert worst["energy"] <= ENERGY_TOL and worst["charge"] <= CHARGE_TOL, worst
+    # and the inside really was filled: the body's centre was moving
+    twin.reset()
+    for frame, matte in zip(frames[:30], mattes[:30]):
+        twin.step(frame, matte, DT)
+    assert texels_per_frame(twin.flow)[58, int(round(50.0 + sum(
+        1.0 + 0.1 * (i - 10) for i in range(10, 30)))), 0] > 1.5
+
+
 def test_the_two_hosts_agree_through_exposure_pumping_on_a_scene_that_clips(gl):
     """A dot sweeps past a blown-out window while the exposure pumps 6% up
     and down: the row blur's clipped, fitted last frame is the twin's."""
@@ -209,16 +233,20 @@ def test_no_em_dashes_in_the_unit():
             assert "—" not in fh.read(), f
 
 
-def test_a_frame_is_nine_draws(gl, monkeypatch):
-    """The README's pass order: nine draws once a last frame exists."""
+def test_a_frame_is_ten_draws_and_thirteen_with_a_matte(gl, monkeypatch):
+    """The README's pass order, once a last frame exists."""
     frame = to_bgr(backdrop(416, 234))
+    matte = np.ones((234, 416), np.float32)
     gl.step(frame, None, DT)                  # the first frame primes both slots
     drawn = []
     real = gl._draw
     monkeypatch.setattr(gl, "_draw", lambda key, *a: (drawn.append(key), real(key, *a)))
     gl.step(frame, None, DT)
-    assert drawn == ["blur", "blur", "blur", "blur", "grad", "solve",
-                     "grad", "solve", "merge"]
+    head = ["blur", "blur", "blur", "blur", "grad", "solve", "grad", "solve", "pick"]
+    assert drawn == head + ["merge"]
+    del drawn[:]
+    gl.step(frame, matte, DT)
+    assert drawn == head + ["tensor", "spread", "spread", "merge"]
 
 
 # ---------- 3. luma.frag: the host-has-a-texture entry ----------
@@ -412,16 +440,34 @@ def test_no_gl_raises_the_units_own_error(monkeypatch):
 
 # ---------- 6. cost ----------
 
-def test_a_frame_of_flow_stays_inside_its_budget(gl, perf_reference):
+def _timed(fn, runs):
+    """Best and median wall-clock ms over *runs* calls."""
+    ts = []
+    for _ in range(runs):
+        t0 = time.perf_counter()
+        fn()
+        ts.append(time.perf_counter() - t0)
+    return 1000.0 * min(ts), 1000.0 * float(np.median(ts))
+
+
+# measured on an M4 Max at load average 5, as (best, median) ms and the
+# best's ratio to the reference pass
+GL_COST = {"matte": (1.24, 1.32, 3.5), "none": (0.82, 0.86, 2.3)}
+TWIN_COST = {"matte": (1.02, 1.08, 2.9), "none": (0.80, 0.86, 2.3)}
+
+
+@pytest.mark.parametrize("with_matte", [True, False], ids=["matte", "none"])
+def test_a_frame_of_flow_stays_inside_its_budget(gl, perf_reference, with_matte):
     """The whole unit for one frame from a 416x234 camera frame (the size
     modes already hold): luma, uploads, every pass, and a finish so the GPU
-    work is inside the timing. Measured 0.45 ms, 1.3x the reference pass,
-    on a quiet M4 Max. The wait for the GPU does not slow down in step with
-    the reference pass on a busy box, so this one declines to measure
-    there."""
+    work is inside the timing. The budget is on the best run; the median
+    sits a few percent over it (GL_COST). The time is mostly the wait for
+    ten (thirteen with a matte) small dependent draws, which tracks the
+    GPU's clock rather than the reference pass, so this one declines to
+    measure on a busy box."""
     skip_if_contended()
     frames = [to_bgr(backdrop(416, 234, seed=s)) for s in range(4)]
-    matte = np.ones((234, 416), np.float32)
+    matte = np.ones((234, 416), np.float32) if with_matte else None
     k = [0]
 
     def frame():
@@ -431,17 +477,19 @@ def test_a_frame_of_flow_stays_inside_its_budget(gl, perf_reference):
 
     for _ in range(30):
         frame()
-    ms = best_ms(frame, runs=100)
-    print(f"\n[flow] one frame of the GLSL unit: {ms:.3f} ms "
-          f"({ms / perf_reference:.2f}x the reference pass)")
-    assert_within(ms, 1.3, perf_reference, "flow unit, one frame")
+    best, median = _timed(frame, 100)
+    print(f"\n[flow] one frame of the GLSL unit: best {best:.3f} ms, median "
+          f"{median:.3f} ms ({best / perf_reference:.2f}x the reference pass)")
+    ratio = GL_COST["matte" if with_matte else "none"][2]
+    assert_within(best, ratio, perf_reference, "flow unit, one frame")
 
 
-def test_a_frame_of_the_numpy_twin_stays_inside_its_budget(perf_reference):
-    """Measured 0.76 ms, 2.2x the reference pass, on a quiet M4 Max."""
+@pytest.mark.parametrize("with_matte", [True, False], ids=["matte", "none"])
+def test_a_frame_of_the_numpy_twin_stays_inside_its_budget(perf_reference, with_matte):
+    """The budget is on the best run; the median is in TWIN_COST."""
     twin = FlowField()
     frames = [to_bgr(backdrop(416, 234, seed=s)) for s in range(4)]
-    matte = np.ones((234, 416), np.float32)
+    matte = np.ones((234, 416), np.float32) if with_matte else None
     k = [0]
 
     def frame():
@@ -450,7 +498,8 @@ def test_a_frame_of_the_numpy_twin_stays_inside_its_budget(perf_reference):
 
     for _ in range(10):
         frame()
-    ms = best_ms(frame, runs=60)
-    print(f"\n[flow] one frame of the numpy twin: {ms:.3f} ms "
-          f"({ms / perf_reference:.2f}x the reference pass)")
-    assert_within(ms, 2.2, perf_reference, "flow twin, one frame")
+    best, median = _timed(frame, 60)
+    print(f"\n[flow] one frame of the numpy twin: best {best:.3f} ms, median "
+          f"{median:.3f} ms ({best / perf_reference:.2f}x the reference pass)")
+    ratio = TWIN_COST["matte" if with_matte else "none"][2]
+    assert_within(best, ratio, perf_reference, "flow twin, one frame")
