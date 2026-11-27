@@ -32,9 +32,11 @@ CHROME = {
     # pouring: the body's height rises at most this much a second (0..1), so
     # a performer who steps in pours in over half a second, never cuts
     "rise_per_s": 2.0,
-    # the source: the body's height is a floor, a pillow (the matte blurred
-    # wide, so limbs come up round like poured metal) and the luma's relief
-    "body_floor": 0.3, "body_pillow": 0.4, "body_luma": 0.3, "pillow_sigma": 7.0,
+    # the source: the body's height is a floor, a pillow (a dome over the
+    # matte's distance to its edge, reaching full height `pillow_reach` sim
+    # texels in, so a limb or a whole torso comes up round like poured
+    # metal) and the luma's relief
+    "body_floor": 0.3, "body_pillow": 0.4, "body_luma": 0.3, "pillow_reach": 45.0,
     # Melt 0 (tight skin) .. 1 (runny metal): what stays off the body a
     # second later, how far the metal slides along its own slope (texels a
     # frame per unit of slope), how much the flow drags it, the pre-blur
@@ -69,17 +71,19 @@ CHROME = {
     "void_lo": 0.05, "void_hi": 0.55, "void_soft": 0.2,
 }
 
-# Metal palettes: chrome tint, the two film colours, and how far the film is
-# a rainbow instead of the two-colour fringe (0..1). Linear RGB, 0..1.
+# Metal palettes: chrome tint, the two film colours, how far the film is a
+# rainbow instead of the two-colour fringe (0..1), and how much of the room
+# the metal shows head on (`room`: low is black chrome, high a polished
+# mirror). Linear RGB, 0..1.
 METALS = {
     "ember":  dict(tint=(0.92, 0.94, 1.00), film_a=(1.00, 0.45, 0.10),
-                   film_b=(0.10, 0.38, 1.00), rainbow=0.0),
+                   film_b=(0.10, 0.38, 1.00), rainbow=0.0, room=0.03),
     "silver": dict(tint=(1.00, 1.00, 1.00), film_a=(0.75, 0.90, 1.00),
-                   film_b=(0.85, 0.75, 1.00), rainbow=0.0),
+                   film_b=(0.85, 0.75, 1.00), rainbow=0.0, room=0.09),
     "slick":  dict(tint=(0.80, 0.78, 0.95), film_a=(1.00, 0.25, 0.70),
-                   film_b=(0.15, 0.70, 1.00), rainbow=1.0),
+                   film_b=(0.15, 0.70, 1.00), rainbow=1.0, room=0.03),
     "gold":   dict(tint=(1.00, 0.76, 0.40), film_a=(0.10, 0.75, 0.70),
-                   film_b=(0.80, 0.20, 0.55), rainbow=0.0),
+                   film_b=(0.80, 0.20, 0.55), rainbow=0.0, room=0.10),
 }
 METAL_NAMES = tuple(METALS)
 
@@ -136,7 +140,10 @@ def body_source(luma, matte, blur, table=None):
     ma = cv2.resize(np.asarray(matte, np.float32), size, interpolation=cv2.INTER_AREA)
     lu = cv2.GaussianBlur(lu, (0, 0), float(blur))
     ma = cv2.GaussianBlur(ma, (0, 0), max(float(blur) * 0.6, 1.0))
-    pillow = cv2.GaussianBlur(ma, (0, 0), t["pillow_sigma"])
+    inside = (ma > 0.5).astype(np.uint8)
+    dist = cv2.distanceTransform(inside, cv2.DIST_L2, 3)
+    pillow = np.sqrt(np.clip(dist / t["pillow_reach"], 0.0, 1.0))
+    pillow = cv2.GaussianBlur(pillow, (0, 0), 2.0)
     src = np.clip(ma, 0.0, 1.0) * (t["body_floor"]
                                    + t["body_pillow"] * np.clip(pillow, 0.0, 1.0)
                                    + t["body_luma"] * np.clip(lu, 0.0, 1.0))

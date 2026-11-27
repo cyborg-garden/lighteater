@@ -266,6 +266,7 @@ class ChromeMode:
                      sheen=float(self._ui("cr_sheen")),
                      tint=metal["tint"], filmA=metal["film_a"],
                      filmB=metal["film_b"], rainbow=metal["rainbow"],
+                     room=metal["room"],
                      drift=T["drift_hz"] * self.t, film=self.film,
                      expo=self.expo)
         out = self.gl.step(src, small, matte, dt, (n, step_s), sim, shade)

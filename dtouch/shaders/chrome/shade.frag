@@ -15,6 +15,7 @@ uniform vec3 u_tint;         // the chrome's colour
 uniform vec3 u_filmA;        // the fringe's two colours
 uniform vec3 u_filmB;
 uniform float u_rainbow;     // 0 two-colour fringe .. 1 rainbow film
+uniform float u_room;        // the room seen head on: 0 black chrome .. a mirror
 uniform float u_drift;       // the light's slow drift, cycles
 uniform float u_film;        // the film's slow drift, cycles
 uniform float u_expo;        // exposure gain
@@ -49,7 +50,8 @@ void main() {
   float lower = 0.45 * band(y, 0.45, 0.25);
   vec3 warm = mix(u_tint, u_filmA, u_sheen);
   vec3 cool = mix(u_tint, u_filmB, u_sheen);
-  vec3 light = 0.025 * u_tint + upper * warm + lower * cool + horizon * u_tint;
+  // the room head on is lit from above, so a polished metal keeps its form
+  vec3 light = u_room * (0.3 + 1.4 * smoothstep(0.7, -0.7, y)) * u_tint + upper * warm + lower * cool + horizon * u_tint;
 
   // thin film: the phase runs with the angle, so the fringes ring the
   // slopes and the silhouette; Sheen spreads them inward from the rim
