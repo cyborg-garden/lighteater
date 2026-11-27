@@ -86,6 +86,37 @@ def test_noise_put_straight_onto_the_flow_grid_gives_zero_flow_up_to_2_percent(u
         assert not _nonzero(f["flow"]).any(), f"flow leaked on frame {i}"
 
 
+@pytest.mark.parametrize("block,sigma", [(4, 0.02), (8, 0.01)])
+def test_noise_shared_by_blocks_of_pixels_gives_zero_flow_up_to_the_stated_limit(
+        unit, block, sigma):
+    """A denoised or compressed webcam's noise is shared by neighbouring
+    pixels, which the downsample does not average away. The stated limit:
+    2% shared over 4x4 camera pixels, 1% over 8x8 (on a 640x360 frame)."""
+    w, h = NOISE_CAM
+    room = backdrop(w, h, contrast=0.5, level=0.4)
+    rng = np.random.default_rng(15)
+    zero = np.zeros((h, w), np.float32)
+    for i in range(300):
+        z = rng.standard_normal((h // block + 1, w // block + 1)).astype(np.float32)
+        z = np.repeat(np.repeat(z, block, 0), block, 1)[:h, :w]
+        f = unit.step(to_bgr(room + z * sigma), zero, DT).fields()
+        assert not _nonzero(f["flow"]).any(), f"flow leaked on frame {i}"
+
+
+def test_past_the_stated_limit_shared_noise_does_move_the_frame():
+    """The other side of the limit, held so tuning cannot move it unseen:
+    2% shared over 8x8 pixels leaks on most frames."""
+    w, h = NOISE_CAM
+    room = backdrop(w, h, contrast=0.5, level=0.4)
+    rng = np.random.default_rng(15)
+    unit, leaked = FlowField(), 0
+    for _ in range(60):
+        z = rng.standard_normal((h // 8 + 1, w // 8 + 1)).astype(np.float32)
+        z = np.repeat(np.repeat(z, 8, 0), 8, 1)[:h, :w]
+        leaked += bool(_nonzero(unit.step(to_bgr(room + z * 0.02), None, DT).flow).any())
+    assert leaked > 30, leaked
+
+
 def test_white_noise_reaches_the_wide_scale_at_a_fifth_of_the_fine_scales_level():
     """COARSE_GAIN's derivation, measured: the wide scale's deadband and
     LAMBDA are scaled by it so both scales keep one noise margin."""
@@ -419,6 +450,35 @@ def test_without_a_matte_the_flat_inside_of_a_big_body_is_left_alone(unit):
     scene = BodyScene(r=30.0, shade=0.08, wall=0.60)
     _, cover, _ = _hold_then_move(unit, scene, 1.0, x0=45.0, matte=False)
     assert 0.3 < cover < 0.9, cover
+
+
+def _dot_speed(unit, speed):
+    """A hand-sized bright dot sliding right at `speed` fine texels a frame:
+    the mean flow over its footprint once the mix has settled."""
+    scene, x, vals = DotScene(r=7.0), 30.0, []
+    for i in range(int(min(40, 140 / speed))):
+        x += speed
+        if x > 190:
+            break
+        f = unit.step(scene.frame(x, 58.0), None, DT).fields()
+        if i >= 6:
+            vals.append(float(texels_per_frame(f["flow"])[scene.footprint(x, 58.0), 0].mean()))
+    return float(np.mean(vals))
+
+
+@pytest.mark.parametrize("speed", [0.5, 10.0])
+def test_the_speed_range_reads_true_from_half_a_texel_to_ten_a_frame(unit, speed):
+    """The ends of the speed range, held so tuning cannot move them unseen.
+    Inside them a mover reads within 20%."""
+    v = _dot_speed(unit, speed)
+    assert abs(v - speed) <= 0.2 * speed, f"{speed} texels a frame read as {v:.2f}"
+
+
+def test_past_the_speed_range_a_fast_mover_reads_short_but_the_right_way(unit):
+    """At 20 texels a frame both windows are outrun: it reads far short of
+    the truth (measured under a tenth of it), still to the right."""
+    v = _dot_speed(unit, 20.0)
+    assert 0.0 < v < 0.3 * 20.0, v
 
 
 def _pass_by(unit, clear, speed=2.0):

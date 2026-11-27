@@ -17,8 +17,12 @@ filter, clamped at the edge:
 | `energy` | R16F   | `u_energy` | 0..1, a decaying map of where motion was |
 | `charge` | R16F   | `u_charge` | 0..1, how long each part of the matte has held still |
 
-A still scene gives exactly zero flow, sensor noise included, so a consumer
-that moves pixels by flow never moves by itself. Exposure pumping, mains
+A still scene gives exactly zero flow under sensor noise up to a stated
+limit, so a consumer that moves pixels by flow does not move by itself:
+noise fresh per pixel up to 3% (2% on a camera frame as small as the grid),
+and noise shared by neighbouring pixels, as a denoised or compressed webcam
+gives, up to 2% over 4x4 pixels and 1% over 8x8. Past that the frame moves
+(`tests/test_flow.py` holds both sides). Exposure pumping, mains
 flicker and a brightness step are not motion either, with or without part
 of the picture clipped.
 
@@ -111,6 +115,9 @@ filled and charge builds everywhere.
   frame: from 0.3 up a body reads within 30% and discharges within 0.2 s;
   at 0.2 it is seen and reads up to half short; under 0.15 it is not seen
   and keeps charging.
+- Speed: from half a fine texel to 10 a frame a mover reads within 20%;
+  past 12 it reads short (a fifth short at 12, half at 16), still the
+  right way.
 - Reach: a mover moves and discharges a still body within about 10 texels
   of it (12 at 6 texels a frame), and leaves one further off alone. A flat
   still torso goes with an arm crossing it for about 15 texels around the

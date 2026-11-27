@@ -31,10 +31,13 @@ form over a 5x5 window, written from the textbook equations):
    distance with the last frame's; exactly zero under the speed floor;
 6. energy and charge from the result.
 
-A still scene gives exactly zero flow: sensor noise stays under the
-deadband, so no texel has evidence and every sum is zero. tests/test_flow.py
-holds that for 300 frames at 3% per-pixel noise on a 640x360 camera frame,
-and at 2% noise put straight onto the 208x117 plane.
+A still scene gives exactly zero flow while sensor noise stays under the
+deadband, so no texel has evidence and every sum is zero. The limit, held
+by tests/test_flow.py over 300 frames: noise fresh per pixel up to 3% on a
+camera frame of 416x234 or more, and up to 2% on one the size of the grid;
+noise shared by neighbouring pixels (a denoised or compressed webcam) up to
+2% over 4x4 pixels and 1% over 8x8 on a 640x360 frame. Past that the frame
+moves: 2% shared over 8x8 pixels leaks on most frames.
 
 The brightness fit. Auto-exposure and mains flicker multiply the picture
 (a gain); a lift adds to it. Each frame the unit fits one gain and one lift
@@ -69,6 +72,9 @@ frame, and that change has to clear the deadband that keeps sensor noise
 out. Contrast (0..1) times fine texels a frame: from 0.3 up a body reads
 within 30% and discharges within 0.2 s; at 0.2 it is seen and reads up to
 half short; under 0.15 it is not seen and keeps charging.
+Speed: from half a fine texel to 10 a frame a mover reads within 20%;
+past 12 it reads short, still the right way. Reach: a mover moves and
+discharges a still body within about 10 texels of it.
 
 The twin works in float32 throughout. The GPU publishes half-float
 textures, and GPUs differ in how they round into one (the development Mac
