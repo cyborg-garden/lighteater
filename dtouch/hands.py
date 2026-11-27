@@ -34,10 +34,24 @@ How the numbers are made
 Landmarks arrive at the tracker's rate (15-20 Hz) with a little jitter. Each
 slot smooths its 21 points with a One-Euro filter (Casiez, Roussel and Vogel,
 CHI 2012: a low-pass whose cutoff rises with speed, so a resting hand is calm
-and a fast one is not late), then `sample` moves the hand along its measured
-velocity to the frame time, so a 60 fps picture does not see 15 Hz steps.
-Only motion that two tracker results in a row agree on is carried forward,
-so one jump (a hard stop, a misread frame) is not continued past the hand.
+and a moving one is smoothed less), then `sample` moves the hand along its
+measured velocity to the frame time, so a 60 fps picture does not see 15 Hz
+steps. Only motion that two tracker results in a row agree on is carried
+forward, so one jump (a hard stop, a misread frame) is not continued past
+the hand.
+
+How late the published hand is depends on how the hand moves. Measured on
+synthetic motion (tests/test_hands.py), 15 Hz results 35 ms old, drawn at
+60 fps, errors in frame heights:
+
+- moving steadily at 1 frame height a second: within 0.015 of the truth;
+- swinging once a second across 0.6 of the frame width: 0.065 on average,
+  where showing the last detection is 0.16 off, and up to 0.25 just after
+  the hand turns round, where the last detection is up to 0.33 off;
+- shaken at 2 Hz: 0.11, against 0.10 for the last detection; at 3 Hz:
+  0.09 against 0.07. No better than the last detection, and a little
+  worse: a velocity carried forward cannot help once the hand has turned
+  round inside the tracker's delay.
 
 Left and right are the screen sides of the mirrored frame, and ids are
 sticky: a hand keeps its slot while it is tracked, wherever it goes.
@@ -203,7 +217,10 @@ def _alpha(cutoff_hz, dt):
 
 class OneEuro:
     """One-Euro filter over an (N, 2) array of points. The cutoff of each
-    point rises with that point's own speed."""
+    point rises with that point's own speed. The speed is smoothed as a
+    magnitude, not per axis: a point that reverses is still fast, and a
+    signed estimate passing through zero would close the cutoff just as the
+    point sets off the other way."""
 
     def __init__(self, min_cutoff=MIN_CUTOFF_HZ, beta=BETA,
                  d_cutoff=D_CUTOFF_HZ):
@@ -211,27 +228,28 @@ class OneEuro:
         self.reset()
 
     def reset(self):
-        self._x = self._dx = self._t = None
+        self._x = self._speed = self._t = None
 
     def scale_x(self, k):
-        """The x unit changed by a factor k: carry the state over."""
+        """The x unit changed by a factor k: carry the points over."""
         if self._x is not None:
             self._x[:, 0] *= k
-            self._dx[:, 0] *= k
 
     def __call__(self, x, t):
         x = np.asarray(x, np.float64)
         if self._x is None:
-            self._x, self._dx, self._t = x.copy(), np.zeros_like(x), t
+            self._x, self._t = x.copy(), t
+            self._speed = np.zeros((x.shape[0], 1))
             return self._x
         dt = t - self._t
         if dt <= 0.0:
             return self._x                 # a repeated or late sample
-        dx = (x - self._x) / dt
-        self._dx += _alpha(self.d_cutoff, dt) * (dx - self._dx)
-        speed = np.linalg.norm(self._dx, axis=-1, keepdims=True)
-        tau = 1.0 / (2.0 * math.pi * (self.min_cutoff + self.beta * speed))
-        self._x += (x - self._x) / (1.0 + tau / dt)
+        d = x - self._x
+        speed = np.sqrt((d * d).sum(axis=-1, keepdims=True)) / dt
+        self._speed += _alpha(self.d_cutoff, dt) * (speed - self._speed)
+        tau = 1.0 / (2.0 * math.pi * (self.min_cutoff
+                                      + self.beta * self._speed))
+        self._x += d / (1.0 + tau / dt)
         self._t = t
         return self._x
 
@@ -427,14 +445,18 @@ class _Slot:
         if self._seen_at is not None and dt > 0.0:
             # What to carry forward to the frame time, from the detector's
             # own palm positions (the smoother's tail after a jump is not
-            # motion). Minmod of the last two steps: per axis the smaller of
-            # the two when they agree in direction, nothing when they do
-            # not. Then a deadband, so a resting hand's jitter is not
-            # turned into movement.
+            # motion). Per axis, nothing unless the last two steps agree in
+            # direction. When they do: the latest step plus half its change
+            # from the one before (a step is the speed half a result ago;
+            # this is the speed now), held between zero and twice the
+            # smaller of the two, so one large step is not carried on.
+            # Then a deadband, so a resting hand's jitter is not turned
+            # into movement.
             step = (centre - self._seen_at) / dt
             agree = step * self._step > 0.0
-            lead = np.where(agree, np.sign(step) * np.minimum(
-                np.abs(step), np.abs(self._step)), 0.0)
+            a, b = np.abs(step), np.abs(self._step)
+            now = np.clip(a + 0.5 * (a - b), 0.0, 2.0 * np.minimum(a, b))
+            lead = np.where(agree, np.sign(step) * now, 0.0)
             speed = float(np.hypot(lead[0], lead[1]))
             k = min(max((speed - LEAD_MIN) / (LEAD_FULL - LEAD_MIN), 0.0), 1.0)
             self.lead = lead * (k * k * (3.0 - 2.0 * k))

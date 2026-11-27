@@ -292,6 +292,64 @@ def test_a_moving_hand_is_extrapolated_to_the_frame_time():
     assert max(err) < 0.015
 
 
+def _swing_error(freq, amp_w, hz=HZ, late=LATE, seconds=6.0, jitter=0.0):
+    """A hand swinging side to side: x = 0.5 +- amp_w frame widths at
+    `freq` Hz. Returns the error of the published palm x against where the
+    hand truly is at each frame, in frame heights, as (mean, max), and the
+    same for simply showing the last detection: (mean, max)."""
+    rng = np.random.default_rng(4)
+
+    def truth(t):
+        return 0.5 + amp_w * np.sin(2.0 * np.pi * freq * t)
+
+    stream = [(i / hz, [hand_points(truth(i / hz), 0.5, jitter=jitter,
+                                    rng=rng)])
+              for i in range(int(seconds * hz))]
+    err, held = [], []
+    for now, hands in _replay(stream, late=late, until=seconds - 0.2):
+        if now < 1.5:
+            continue                           # the filter has settled
+        hand = hands.R if hands.R.on else hands.L
+        last = max(t for t, _d in stream if t <= now - late)
+        err.append(abs(hand.x - truth(now)) * ASPECT)
+        held.append(abs(truth(last) - truth(now)) * ASPECT)
+    return (float(np.mean(err)), float(np.max(err)),
+            float(np.mean(held)), float(np.max(held)))
+
+
+@pytest.mark.parametrize("hz,late,budget", [(15.0, 0.035, 0.08),
+                                            (20.0, 0.030, 0.04)])
+def test_a_swinging_hand_is_nearer_the_truth_than_its_last_detection(
+        hz, late, budget):
+    """A hand swinging once a second across 0.6 of the frame width (it
+    peaks at 3.4 frame heights a second and reverses twice a second). The
+    published hand is on average less than half as far from the truth as
+    the last detection is, and never further than the detection's worst."""
+    for jitter in (0.0, 0.004):
+        mean, worst, held_mean, held_worst = _swing_error(1.0, 0.3, hz, late,
+                                                          jitter=jitter)
+        assert mean < budget, (jitter, mean)
+        assert mean < 0.5 * held_mean, (jitter, mean, held_mean)
+        assert worst < 0.85 * held_worst, (jitter, worst, held_worst)
+
+
+def test_a_slow_swing_is_followed_closely():
+    mean, worst, held_mean, _ = _swing_error(0.25, 0.3)
+    assert mean < 0.015 and worst < 0.03 and mean < 0.35 * held_mean
+
+
+def test_a_fast_shake_is_no_better_than_the_last_detection():
+    """The limit, measured so the docstring can state it: a hand that
+    reverses four or more times a second (a 2 Hz shake) is published about
+    as far from the truth as its last detection. Carrying a velocity
+    forward does not help once the hand has turned round within the
+    tracker's delay. It does not make things much worse either."""
+    for freq, amp in ((2.0, 0.1), (3.0, 0.05)):
+        mean, worst, held_mean, held_worst = _swing_error(freq, amp)
+        assert 0.8 * held_mean < mean < 1.3 * held_mean, (freq, mean)
+        assert worst < 1.5 * held_worst, (freq, worst, held_worst)
+
+
 def test_one_jump_is_not_carried_past_the_hand():
     """A hand that jumps (a hard stop, a misread frame) lands where it was
     seen. Its one-step velocity is not extrapolated into an overshoot."""
