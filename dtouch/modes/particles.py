@@ -55,6 +55,11 @@ class ParticlesMode:
     accent = ACC                 # keeps the shipped ACC green (DESIGN.md §5 continuity)
     accepts_still = False
     blurb = "webcam-matte\ninstrument"   # home-menu card copy (DESIGN.md §3)
+    # The mode-local commands as data, name -> (key, help): what `commands()`
+    # registers once the mode has started, listable before it has (the
+    # control core's describe). A test holds the two equal.
+    COMMAND_HELP = {"layer.flock": ("f", "Flock"),
+                    "video_bg.toggle": ("v", "Video background")}
 
     # Built-in looks stay in code, per mode (DESIGN.md §7) — immune to
     # rename/delete, bankable. Today's dict, owned here.

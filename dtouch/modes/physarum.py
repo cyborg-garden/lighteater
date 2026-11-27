@@ -292,6 +292,16 @@ class PhysarumMode:
     accent = ACCENT
     accepts_still = False
     blurb = "slime-mold veins\neat the light"
+    # the commands as data, name -> (key, help); see ParticlesMode.COMMAND_HELP
+    COMMAND_HELP = {
+        "physarum.swap": ("x", "Swap body/field points"),
+        "physarum.burst": ("b", "Spawn burst on the subject"),
+        "physarum.wave": ("w", "Radial wave"),
+        "physarum.random": ("z", "Random regime (always pays)"),
+        "physarum.depth": ("h", "Depth: flat / relief / fractal"),
+        "physarum.ink_paper": ("k", "Ink on paper"),
+        "physarum.ink_fold": ("y", "Ink mirror fold: off / 2 / 4 / 6"),
+    }
 
     # option lists the shell's panel walker needs
     palettes = list(PALETTES_PH)
@@ -799,6 +809,35 @@ class PhysarumMode:
                 "physarum.ink_fold": Command("physarum.ink_fold",
                                              "Ink mirror fold: off / 2 / 4 / 6", "y",
                                              _fold)}
+
+    def agent_params(self):
+        """State the panel draws no row for, addressable by id through the
+        control core (dtouch.params.AgentParam): the ink's paper and its
+        mirror fold, which K and Y step and a look can carry."""
+        from ..params import AgentParam
+
+        def set_paper(v):
+            self.ink_paper = bool(v)
+
+        def set_fold(v):
+            v = int(v)
+            if v != self.ink_fold:
+                self._fold_fresh = bool(v)     # a new fold snaps to the performer
+            self.ink_fold = v
+
+        on_ink = ("Acts on the fractal ink only: physarum.fractal above 0 on "
+                  "the GPU engine.")
+        return [
+            AgentParam("ink_paper", "toggle", "Ink on paper",
+                       "Draw the ink on white paper instead of black. " + on_ink,
+                       get=lambda: bool(self.ink_paper), set=set_paper,
+                       default=False, scene_change=True),
+            AgentParam("ink_fold", "cycle", "Ink mirror fold",
+                       "Mirror the ink into 2, 4 or 6 folds that follow the "
+                       "performer; 0 is off. " + on_ink,
+                       get=lambda: int(self.ink_fold), set=set_fold,
+                       options=list(MIRRORS), default=0, scene_change=True),
+        ]
 
     def safe_look(self):
         return "veinwork"

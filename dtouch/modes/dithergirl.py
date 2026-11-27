@@ -377,6 +377,7 @@ class DitherGirlMode:
     accent = ACCENT
     accepts_still = True
     blurb = "live + still\ndithering"      # home-menu card copy (DESIGN.md §3)
+    COMMAND_HELP = {}            # no mode-local commands (see ParticlesMode)
     # §2.4: the rack hides what we own — Dither owns ALL dither quality
     # controls (dither row + Pixel/Bits/Gamma/Bias), not just the dither
     # cycle; two visible dither subsystems in one panel is the

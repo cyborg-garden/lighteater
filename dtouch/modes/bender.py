@@ -198,6 +198,15 @@ class BenderMode:
     accepts_still = False
     blurb = "live jpeg\ndatabending"
     release_keys = "".join(COMMAND_KEYS.values())   # see COMMAND_KEYS
+    # the commands as data, name -> (key, help); see ParticlesMode.COMMAND_HELP
+    COMMAND_HELP = {
+        "bender.effect": (COMMAND_KEYS["bender.effect"], "Next bend"),
+        "bender.amount": (COMMAND_KEYS["bender.amount"], "Bend amount 25-100%"),
+        "bender.split": (COMMAND_KEYS["bender.split"], "Split (aberration)"),
+        "bender.copy": (COMMAND_KEYS["bender.copy"], "Copy runs"),
+        "bender.sort": (COMMAND_KEYS["bender.sort"], "Pixel sort"),
+        "bender.long": (COMMAND_KEYS["bender.long"], "Long exposure"),
+    }
 
     # Built-in looks (DESIGN.md §7): one per effect, in E's order, from the
     # shared table (dtouch.bender.LOOKS). The first, BENT CAM, is where the
