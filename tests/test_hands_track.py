@@ -393,6 +393,93 @@ def test_check_reports_what_is_missing(monkeypatch, capsys, tmp_path):
     assert "python -m dtouch.hands_model" in capsys.readouterr().out
 
 
+GOOD = b"the pinned hand model, byte for byte"
+
+
+@pytest.fixture
+def model_at(monkeypatch, tmp_path):
+    """Point the model path at a temp file and pin GOOD's hash. Returns
+    (path, calls): `calls` lists every URL main() opens through `opener`."""
+    target = tmp_path / "assets" / "hand_landmarker.task"
+    monkeypatch.setenv(T.MODEL_ENV, str(target))
+    monkeypatch.setattr(T, "_has_mediapipe", lambda: True)
+    monkeypatch.setattr(M, "MODEL_SHA256", hashlib.sha256(GOOD).hexdigest())
+    _no_downloads(monkeypatch)
+    return target
+
+
+def _serving(body, calls):
+    def opener(url):
+        calls.append(url)
+        return _Resp(body)
+    return opener
+
+
+def test_the_command_installs_a_missing_model(model_at, capsys):
+    calls = []
+    assert M.main([], opener=_serving(GOOD, calls)) == 0
+    assert model_at.read_bytes() == GOOD and calls == [M.MODEL_URL]
+    assert "installed" in capsys.readouterr().out
+
+
+def test_the_command_leaves_a_good_model_alone(model_at, capsys):
+    model_at.parent.mkdir()
+    model_at.write_bytes(GOOD)
+    calls = []
+    assert M.main([], opener=_serving(GOOD, calls)) == 0
+    assert calls == [] and "already installed" in capsys.readouterr().out
+
+
+def test_the_command_replaces_a_damaged_model(model_at, capsys):
+    """A junk file where the model should be: the show's toast names this
+    command, so this command has to notice and fetch the model again."""
+    model_at.parent.mkdir()
+    model_at.write_bytes(b"\x00" * 11000)
+    calls = []
+    assert M.main([], opener=_serving(GOOD, calls)) == 0
+    assert calls == [M.MODEL_URL]
+    assert model_at.read_bytes() == GOOD
+    out = capsys.readouterr().out
+    assert "already installed" not in out
+    assert "not the pinned model" in out and "installed" in out
+
+
+def test_a_failed_refetch_says_so_and_keeps_what_was_there(model_at, capsys):
+    model_at.parent.mkdir()
+    junk = b"\x00" * 11000
+    model_at.write_bytes(junk)
+
+    def offline(url):
+        raise OSError("no route to host")
+
+    assert M.main([], opener=offline) == 1
+    assert model_at.read_bytes() == junk
+    assert sorted(p.name for p in model_at.parent.iterdir()) == [
+        "hand_landmarker.task"]
+    assert "could not fetch" in capsys.readouterr().out
+
+
+def test_check_hashes_the_model_and_downloads_nothing(model_at, capsys):
+    model_at.parent.mkdir()
+    model_at.write_bytes(b"\x00" * 11000)
+    assert M.main(["--check"]) == 1
+    out = capsys.readouterr().out
+    assert "ready" not in out
+    assert "not the pinned model" in out
+    assert "python -m dtouch.hands_model" in out
+    model_at.write_bytes(GOOD)
+    assert M.main(["--check"]) == 0
+    assert "hands: ready" in capsys.readouterr().out
+
+
+def test_verify_reads_the_file_against_the_pin(tmp_path):
+    f = tmp_path / "m.task"
+    f.write_bytes(GOOD)
+    assert M.verify(str(f), hashlib.sha256(GOOD).hexdigest())
+    assert not M.verify(str(f), "0" * 64)
+    assert not M.verify(str(tmp_path / "missing.task"), "0" * 64)
+
+
 # ----- the real thing, when it is installed -------------------------------------------
 
 def test_mediapipe_on_an_empty_frame_finds_no_hands():

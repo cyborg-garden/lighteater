@@ -11,7 +11,10 @@ command, run once, by a person:
 
 The download is pinned to one published version and checked against its
 sha256 before it is moved into place, so a truncated or altered file is
-refused. The model is the float16 hand landmarker Google publishes with
+refused. A file already in place is checked against the same sha256: when
+it does not match (damaged, partial, or another model) the command fetches
+the model again and replaces it, and `--check` reports it instead of
+"ready". The model is the float16 hand landmarker Google publishes with
 MediaPipe (its licence is on that model card). It lands in
 `dtouch/assets/`, which git ignores, or at `$LIGHTEATER_HAND_MODEL` when
 that is set.
@@ -64,7 +67,24 @@ def fetch(dest=None, url=MODEL_URL, sha256=MODEL_SHA256, opener=None):
     return dest
 
 
-def main(argv=None):
+def verify(path, sha256=None):
+    """Whether the file at `path` is the pinned model (default: its sha256
+    is `MODEL_SHA256`). False for a missing or unreadable file."""
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 16), b""):
+                digest.update(chunk)
+    except OSError:
+        return False
+    return digest.hexdigest() == (sha256 or MODEL_SHA256)
+
+
+NOT_PINNED = "the file there is not the pinned model (damaged or partial)"
+
+
+def main(argv=None, opener=None):
+    """The command. `opener` is passed to `fetch` (tests serve the bytes)."""
     ap = argparse.ArgumentParser(
         prog="python -m dtouch.hands_model",
         description="Fetch the MediaPipe hand model that Hands needs.")
@@ -79,15 +99,19 @@ def main(argv=None):
         return 0
     if args.check:
         why = hands_track.availability()
+        if why is None and not verify(path):
+            why = "%s - run: %s" % (NOT_PINNED, hands_track.FETCH_COMMAND)
         print("hands: ready (%s)" % path if why is None else "hands: " + why)
         return 0 if why is None else 1
     if os.path.isfile(path):
-        print("already installed:", path)
-        return 0
+        if verify(path):
+            print("already installed:", path)
+            return 0
+        print("%s: %s" % (NOT_PINNED, path))
     print("fetching %s\n  (%.1f MB) -> %s" % (MODEL_URL, MODEL_BYTES / 1e6,
                                               path))
     try:
-        fetch(path)
+        fetch(path, sha256=MODEL_SHA256, opener=opener)
     except (FetchError, OSError) as e:
         print("could not fetch the hand model:", e)
         return 1
