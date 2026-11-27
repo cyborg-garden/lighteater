@@ -30,6 +30,9 @@ lighteater run --headless --source synthetic --mode physarum &
 lighteater run --headless --source clip.mp4 &      # a video file, looped
 ```
 
+`--mode` takes the same ids as everything else: `particles`, `dithergirl`,
+`physarum`, `bender`.
+
 Stop a session you started with `lighteater stop`. Leave other people's
 running.
 
@@ -45,6 +48,11 @@ verb for the full reply.
 | `gliding: ... lands in 2.0 s` | A slider is on its way. Wait that long before you judge it. |
 | `deferred: ... lands in about 0.4 s` | A full-frame change is waiting its turn. It lands by itself. |
 | `refused: ...` | It did not happen. The sentence says why and what to do. |
+
+A request the instrument does not answer in time comes back as `no answer`.
+When it adds `nothing was changed` the request was withdrawn, so asking
+again is safe. When it says the request `may still land`, check `status`
+before you ask again.
 
 ```bash
 lighteater status            # mode, look, fps, pilot, brightness, motion
@@ -70,18 +78,37 @@ index. A wrong id or option is refused with the nearest ones.
 
 **A person wins.** When someone touches a scene control (a look key, a
 slider, a mode pick), you are paused: your changes are refused with
-`a person is flying` until they hand back. They hand back with the `T` key in
-the window, or by running `lighteater handback`. Do not run `handback`
-yourself. Check `lighteater status`: `pilot` is `human`, `auto` or `agent`,
-and you may write only when it says `agent`. While paused, wait and watch;
-tell the person you are ready and how to hand back.
+`a person is flying` until they hand back. Your glides stop where they are
+and your changes still waiting their turn are dropped. They hand back with
+the `T` key in the window, or by running `lighteater handback`. Do not run
+`handback` yourself. Check `lighteater status`: `pilot` is `human`, `auto`
+or `agent`, and you may write only when it says `agent`. While paused, wait
+and watch; tell the person you are ready and how to hand back.
+
+A person at a terminal can also drive from the command line: `--as human` on
+`set`, `do`, `mode`, `look` or `cue` asks as the person. It is never refused
+by this rule, it moves without the slew limit, and it takes the controls.
+`handback` and `--as human` use a credential of the person's own, and the
+command sends it only from a terminal or with `LIGHTEATER_AS_PERSON=1`. From
+your shell they are refused before anything is sent. The only time you set
+`LIGHTEATER_AS_PERSON=1` is to rehearse this rule on a session you started
+yourself: `--as human` plays the person, `status` shows `human flying`, your
+plain writes are refused, and `handback` returns the controls. Never use it
+on a session somebody else is running.
 
 The autopilot is a pilot too. While `global.autopilot` is on, turn it off
-before you set anything else.
+before you set anything else. Turning it on stops your glides and drops
+your waiting changes, the same as a person's touch.
+
+A look wins over a glide. Recalling a look stops any glide still steering a
+control that look sets, so the look's values hold.
 
 **The flash floor.** The output is limited to three flashes a second
-(WCAG 2.3.1). It is measured on the frame that leaves and it cannot be turned
-off. Two things follow from it:
+(WCAG 2.3.1), general flashes and red flashes both. It is measured on the
+frame that leaves, every pixel of it, and it cannot be turned off. A pattern
+does not get round it by keeping the picture's average steady: checks or
+bars that swap light for dark are measured where they are. A recording holds
+the same floor at the speed the file plays. Two things follow from it:
 
 - Full-frame changes (a look, a mode, a palette, any toggle) land at most one
   per half second. Ask for several and they queue; the reply tells you when
@@ -91,26 +118,44 @@ off. Two things follow from it:
 
 So do not try to strobe, and do not swing a slider back and forth quickly: it
 will be slowed, and if the picture still flashes the output is held. Slow
-moves read better anyway.
+moves read better anyway. A coarse error-diffusion dither over a moving
+picture (`dithergirl.scale` under about 70 with Floyd-Steinberg, under about
+80 with Riemersma) redraws big cells every frame, and that is held too:
+raise the scale or pick an ordered algorithm (Bayer, Blue noise).
 
 **Never open the camera unasked.** Launching with a camera needs a person: an
 interactive terminal, or `LIGHTEATER_ALLOW_CAMERA=1` set because the owner
 said yes. `LIGHTEATER_ALLOW_CAMERA=0` is a hard no that nothing overrides.
 From an agent's shell a camera launch is refused with a message. Use
 `--source synthetic` or `--source FILE`. The microphone follows the same rule
-(`LIGHTEATER_ALLOW_MIC`): you cannot turn on `global.audio`.
+(`LIGHTEATER_ALLOW_MIC`). Without that consent `global.audio` cannot be
+turned on over the control surface, by you or with `--as human`, and a look
+saved with sound react on recalls everything else and leaves the microphone
+closed. Sound react comes on by a person pressing `A` in the window, or in a
+launch the owner allowed. `LIGHTEATER_ALLOW_MIC=0` is a no for everyone,
+the `A` key included.
 
 **You are slow and the picture is fast.** A reply from you takes seconds; the
 loop runs thirty times a second. Anything that must land on time goes in a
 cue list (below), not in a live call.
 
-**Black is always allowed.** `lighteater set global.blackout on` cuts the
-output to black at once. Prefer it to `do output.blackout`, which is a toggle
-and cannot tell you which way it went.
+**Black is never delayed.** `lighteater set global.blackout on` cuts the
+output to black at once: the flash floor never holds a frame back for getting
+darker, and blackout-on takes no turn in the flash budget. It is still a
+write, so it obeys the pilot rule: while a person or the autopilot is flying
+it is refused like any other. Prefer it to `do output.blackout`, which is a
+toggle and cannot tell you which way it went.
 
 **Do not change what is not yours.** Output size (`global.res`) is locked.
 Quitting, saving looks and the hand-back key are a person's. `describe` marks
-these `[not for agents]` or `[locked]`.
+these, and two more things worth knowing:
+
+| Tag | Meaning |
+|---|---|
+| `[not for agents]` | A command only a person runs. |
+| `[locked]` | A parameter you can read. Changing it is a person's call. |
+| `[agent-only]` | A parameter with no row on the panel. It is set by id, by you or by a person at the command line. |
+| `[idle now]` | A set is accepted and does nothing until the control it waits on is on. The reply to the set says which. |
 
 ## Recipes
 
@@ -157,7 +202,8 @@ A slime mold grows veins toward the light and toward movement.
   `physarum.point_bg` the style in the rest of the room.
 - Brighter veins: `physarum.exposure`. Raised tubes: `physarum.depth`.
 - The ink: raise `physarum.fractal` above 0, then `physarum.ink_paper on`
-  draws it on white paper and `physarum.ink_fold 4` mirrors it. The `inkblot`
+  draws it on white paper and `physarum.ink_fold 4` mirrors it. While the
+  fractal is at 0 both show `[idle now]` and a set says so. The `inkblot`
   look sets all three.
 - A gesture: `do physarum.burst` pours mold onto the subject, `do
   physarum.wave` sends a ripple out.
@@ -220,12 +266,21 @@ lighteater cue - < set.json        # or from standard input
 lighteater cue --stop
 ```
 
-A list with any problem is refused whole, and every problem is listed, so it
-fails in rehearsal and not mid-show. A cue goes through the same doors as a
-live call: the flash budget, the slew limit and the pilot rule. If a person
-takes over while cues play, the cues that fire meanwhile are refused and the
-clock keeps running; they resume landing after the hand-back. `lighteater
-watch` shows each cue as it fires and what happened to it.
+A list with any problem is refused whole, and every problem is listed in one
+pass, so it fails in rehearsal and not mid-show. The check follows the list:
+it starts in the mode that is running, a `mode` cue or a `look` from another
+mode moves it, and a parameter or command of a mode the list is not in at
+that cue is a problem. Leave a second after a switch before the first cue
+for the new mode, so the switch has landed. Switching `global.audio` on is a
+problem wherever the microphone may not be opened.
+
+A cue goes through the same doors as a live call: the flash budget, the slew
+limit and the pilot rule. If a person takes over while cues play, the cues
+that fire meanwhile are refused and the clock keeps running; they resume
+landing after the hand-back. One list plays at a time: playing another
+replaces the one in progress, and the reply says where it was cut
+(`replaced a list at 3.3 s, 3 of 6 fired`). `lighteater watch` shows each cue
+as it fires and what happened to it.
 
 ## Under the command
 
@@ -236,6 +291,10 @@ watch` shows each cue as it fires and what happened to it.
   `/snapshot.jpg`, `/watch`; `POST /set`, `/do`, `/mode`, `/look`, `/cue`,
   `/handback`, `/stop`), described in `dtouch/server.py`. The command is the
   easy way in.
+- Who is asking is the credential, not anything in the request. The session
+  file's `token` is yours: every request that carries it is the agent. The
+  person has a separate one (`person_token`), which `/handback` requires. A
+  body that says `"actor": "human"` under your token is refused.
 - `lighteater run` starts the server by default. `--no-control` leaves it off.
 - `lighteater doctor` checks the install. `lighteater run --smoke` draws a few
   frames of every mode with no window and no camera and exits 0 if all drew.

@@ -67,12 +67,12 @@ these; **[docs/AGENT.md](docs/AGENT.md)** is the guide for an agent using it):
 | `params.py`        | a public id per control (`<mode\|signal\|global>.<key>`), read/write by value, `AgentParam` for state with no panel row |
 | `control.py`       | `ControlCore`: describe/get/set/do/mode/look/status/snapshot/cue over a `Host`; an inbox the loop drains once per frame; no network |
 | `cue.py`           | the cue file format + `Scheduler` (a timeline played on the loop thread) |
-| `flashguard.py`    | `FlashLimiter`: the output flash floor (WCAG 2.3.1); always on, no switch |
+| `flashguard.py`    | `FlashLimiter`: the output flash floor (WCAG 2.3.1, general and red flashes, every pixel on overlapping tiles); always on, no switch |
 | `server.py`        | the loopback HTTP server over `ControlCore` (127.0.0.1, bearer token) |
-| `session.py`       | the session registry (pid, port, token per running instrument)      |
+| `session.py`       | the session registry (pid, port, session token and person's token per running instrument), written and read only in a private folder |
 | `cli.py`           | the `lighteater` command: the launcher and every client verb        |
 | `framesource.py`   | camera-free frame sources: `SyntheticSource`, `FileSource`          |
-| `consent.py`       | camera and microphone consent (a terminal, or `LIGHTEATER_ALLOW_CAMERA=1`) |
+| `consent.py`       | camera and microphone consent (a terminal, or `LIGHTEATER_ALLOW_CAMERA=1` / `LIGHTEATER_ALLOW_MIC=1`), and the rule for a command acting as the person (`LIGHTEATER_AS_PERSON=1`) |
 | `paths.py`         | the per-user data and runtime folders                               |
 
 Rendering is **headless moderngl** (`create_standalone_context`) → renders to an offscreen FBO,
@@ -190,4 +190,11 @@ and the goldens must run rather than skip.
   frame. A new control op is a `_op_*` method on `ControlCore`, never a direct write from the
   server thread.
 - **The flash floor has no switch.** `FlashLimiter` runs on every outgoing frame; do not add a
-  flag, a setting or an environment variable that skips it.
+  flag, a setting or an environment variable that skips it. Anything written to a take goes
+  through `Host._record`, which holds the same floor on the take's own clock.
+- **Who is asking is the credential.** The server sets a request's actor from the token it
+  carries (`dtouch/server.py`); a field in the body never makes a request the person's. Do not
+  add a path that takes identity from the request.
+- **The microphone is opened in one place.** `Host._open_mic` checks consent; a new way to
+  switch Sound react on (a flag, a look key, a control op) needs no check of its own and must
+  not open the device itself.

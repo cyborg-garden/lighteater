@@ -761,23 +761,49 @@ the panel.
   and pauses the agent, whose changes are then refused with the reason. The
   person hands back with `t` or the hand-back command. The agent never takes
   the controls itself. Casts and toggles do not take them, the same rule
-  AUTO follows.
+  AUTO follows. When a person or the autopilot takes over, the agent's
+  glides stop where they are and its queued changes are dropped. A look
+  recalled by anyone stops a glide on a control that look sets.
+- **Who is asking is a credential.** A session has two tokens: the session
+  token, whose holder is the agent, and the person's. The server takes the
+  actor from the token a request carries and never from the request body;
+  the hand-back needs the person's. The `lighteater` command reaches for
+  the person's token only for `handback` and `--as human`, and only from a
+  terminal or with `LIGHTEATER_AS_PERSON=1`. Both tokens sit in one file
+  that one OS user can read, so this separates a careless or scripted
+  caller from the person; it does not defend against a process that
+  deliberately reads the person's token as that same user.
 - **One flash budget, in order.** A remote look, mode, cycle, toggle or
   gated command takes the same one-change-per-half-second budget a key
   does. A change that finds it busy waits its turn and the reply says when
   it lands. Remote slider moves are slew-limited: the whole range takes two
   seconds.
 - **The flash floor.** The frame that leaves is measured
-  (`dtouch/flashguard.py`): at most three general flashes a second
-  (WCAG 2.3.1), whoever asked for the change. It sits after blackout and
+  (`dtouch/flashguard.py`): at most three flashes a second (WCAG 2.3.1),
+  general and red, whoever asked for the change. It sits after blackout and
   before the recorder and the window. It has no switch. A frame that does
-  not flash passes as the same bytes.
+  not flash passes as the same bytes. Every pixel is measured, on tiles
+  that overlap by half, so a pattern that keeps a region's mean steady
+  (checks or bars swapping light for dark) is still seen. Tile size is a
+  trade between resolving small checks and reading a dither's grain as a
+  flash: general flashes are counted on tiles a fifteenth of the frame
+  height, strong swings on tiles half that, red on tiles twice it. The
+  module docstring states what that resolves and what it does not. A take
+  is held a second time on its own clock (`Host._record`), because the file
+  plays at a fixed rate whatever the loop's pace was.
 - **Seeing.** `snapshot` returns the post-FX, pre-overlay frame: the
   recorder's picture, never the panel or the HUD (principle 2).
 - **Consent.** The camera opens only for a launch with a terminal or
   `LIGHTEATER_ALLOW_CAMERA=1`; `=0` is a hard no. The microphone follows the
-  same rule for a launch flag and for anything an agent asks.
+  same rule, and the check sits where the device is opened
+  (`Host._open_mic`), so it holds for a launch flag, a saved look and every
+  request over the control surface, whichever credential it carries. A
+  person's A key or click on the Sound react row in the window is their own
+  consent. `LIGHTEATER_ALLOW_MIC=0` is a no for that as well.
 - **Local only.** The server binds 127.0.0.1 on a random port and needs the
-  token from a session file only the user can read.
+  token from a session file only the user can read. The file is created new
+  and private, never through a link, in a folder that is checked to be a
+  real directory this user owns; a client reads sessions only from such a
+  folder. An idle connection is dropped after ten seconds.
 
 `docs/AGENT.md` is the guide for an agent using it.
