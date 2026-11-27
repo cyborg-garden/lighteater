@@ -145,3 +145,29 @@ def test_the_host_writes_takes_where_it_is_told(tmp_path, monkeypatch):
     assert made and os.path.dirname(made[0]) == str(rec)
     host.ui.record = False
     host._sync_host_state()
+
+
+# ---------- when the data folder cannot be made ----------
+
+def test_a_checkout_falls_back_to_the_launch_folder(tmp_path):
+    assert paths.fallback_dir(str(tmp_path), frozen=False) == str(tmp_path)
+
+
+def test_the_installed_app_never_falls_back_to_its_launch_folder(tmp_path):
+    """The Finder starts an app in `/`; an AppImage sits in a read-only
+    image. Neither is a place to save looks."""
+    import tempfile
+    got = paths.fallback_dir(str(tmp_path), frozen=True)
+    assert got != str(tmp_path)
+    assert got.startswith(tempfile.gettempdir())
+    assert "lighteater-data" in os.path.basename(got)
+
+
+def test_a_launch_folder_that_cannot_be_written_is_not_used(tmp_path):
+    import tempfile
+    got = paths.fallback_dir(str(tmp_path / "absent"), frozen=False)
+    assert got.startswith(tempfile.gettempdir())
+
+
+def test_models_live_in_the_user_data_folder():
+    assert paths.models_dir() == os.path.join(paths.data_dir(), "models")

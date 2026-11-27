@@ -19,17 +19,36 @@ All return the same (H, W) shape as the input frame.
 """
 from __future__ import annotations
 
+import hashlib
 import os
-import urllib.request
 
 import cv2
 import numpy as np
 
+from . import oscompat
 from .hud import AMBER
 
-_MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/image_segmenter/"
-              "selfie_segmenter/float16/latest/selfie_segmenter.tflite")
-_MODEL_PATH = os.path.join(os.path.dirname(__file__), "assets", "selfie_segmenter.tflite")
+MODEL_NAME = "selfie_segmenter.tflite"
+# A numbered release, not "latest": the file behind this address does not
+# change, so its checksum can be pinned.
+MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/image_segmenter/"
+             "selfie_segmenter/float16/1/" + MODEL_NAME)
+MODEL_SHA256 = "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b"
+
+
+def person_model_path():
+    """Where the person-matte model is read from.
+
+    A copy that ships with the app (beside the package's other assets) is
+    used as it is. Otherwise the model lives in the user data folder
+    (``models/`` under `dtouch.paths.data_dir`), and that is where it is
+    fetched to. The package folder is never written: inside an installed
+    app it is read-only, or sealed by a signature."""
+    shipped = oscompat.bundled("assets", MODEL_NAME)
+    if os.path.isfile(shipped):
+        return shipped
+    from . import paths
+    return os.path.join(paths.models_dir(), MODEL_NAME)
 
 
 def _norm(a: np.ndarray) -> np.ndarray:
@@ -94,8 +113,8 @@ class LumaMatte:
 class PersonMatte:
     """MediaPipe selfie segmentation (multi-person). Optional, person-specific."""
 
-    def __init__(self, model_path: str = _MODEL_PATH):
-        ensure_person_model(model_path)
+    def __init__(self, model_path: str = None):
+        model_path = ensure_person_model(model_path)
         import mediapipe as mp
         from mediapipe.tasks import python
         from mediapipe.tasks.python import vision
@@ -127,10 +146,38 @@ class AutoMatte:
         return np.clip(np.maximum(mot, 0.6 * sal), 0.0, 1.0)
 
 
-def ensure_person_model(path: str = _MODEL_PATH):
-    if not os.path.exists(path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        urllib.request.urlretrieve(_MODEL_URL, path)
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def ensure_person_model(path: str = None, fetch=None):
+    """The path of the person-matte model, fetching it first if it is not
+    there. `path` defaults to `person_model_path()`. A download lands under
+    a temporary name, is checked against `MODEL_SHA256`, and only then takes
+    its place, so a broken download is never loaded. Raises OSError when it
+    cannot be fetched or does not match."""
+    path = person_model_path() if path is None else path
+    if os.path.exists(path):
+        return path
+    if fetch is None:
+        import urllib.request
+        fetch = urllib.request.urlretrieve
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    part = "%s.part-%d" % (path, os.getpid())
+    try:
+        fetch(MODEL_URL, part)
+        got = _sha256(part)
+        if got != MODEL_SHA256:
+            raise OSError("the person-matte model did not download whole "
+                          "(checksum %s)" % got[:12])
+        os.replace(part, path)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
     return path
 
 
@@ -143,6 +190,10 @@ KINDS = {
 # summary, never a traceback). Only `person` has a dependency beyond cv2.
 UNAVAILABLE_HINT = {
     "person": "person matte needs the [person] extra",
+}
+# ...and when the extra is there but its model could not be fetched
+UNFETCHED_HINT = {
+    "person": "person matte needs to download its model once - go online",
 }
 
 
@@ -161,9 +212,13 @@ def make_matte(kind: str = "auto"):
     factory = KINDS[kind]                       # unknown kind stays a KeyError
     try:
         return factory()
-    except (ImportError, OSError) as e:         # missing extra / model fetch
+    except ImportError as e:                    # missing extra
         raise MatteUnavailable(
             UNAVAILABLE_HINT.get(kind, f"{kind} matte is not available here")
+        ) from e
+    except OSError as e:                        # model fetch
+        raise MatteUnavailable(
+            UNFETCHED_HINT.get(kind, f"{kind} matte is not available here")
         ) from e
 
 
