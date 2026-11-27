@@ -223,6 +223,37 @@ def test_set_uniforms_skips_a_uniform_the_shader_dropped():
         ctx.release()
 
 
+PARTIAL_BODIES = {
+    # a body that indexes an array below its last element: the compiler may
+    # keep a shorter array than the include declares
+    "uHand[0]": "void main() { o = uHand[0]; }\n",
+    "uTip[1]": "void main() { o = vec4(uTip[1], 0.0, 1.0); }\n",
+    "uTip[0] and uHand[0]": "void main() { o = vec4(uTip[0], uHand[0].zw); }\n",
+    "uTip[7]": "void main() { o = vec4(uTip[7], 0.0, 1.0); }\n",
+}
+
+
+@pytest.mark.parametrize("which", sorted(PARTIAL_BODIES))
+def test_set_uniforms_writes_a_shader_that_reads_part_of_an_array(which):
+    """Reading uHand[0] or uTip[1] directly, not through the helpers, is
+    allowed. The write fits whatever length the program kept, and the
+    element the shader reads arrives."""
+    ctx = _ctx()
+    try:
+        hands = _two_hands()
+        body = "layout(location = 0) out vec4 o;\n" + PARTIAL_BODIES[which]
+        px = _render(ctx, body, hands, (1, 1))[0, 0]
+        u_hand, u_tip = hands.uniforms()
+        want = {"uHand[0]": u_hand[0],
+                "uTip[1]": (u_tip[1][0], u_tip[1][1], 0.0, 1.0),
+                "uTip[0] and uHand[0]": (u_tip[0][0], u_tip[0][1],
+                                         u_hand[0][2], u_hand[0][3]),
+                "uTip[7]": (u_tip[7][0], u_tip[7][1], 0.0, 1.0)}[which]
+        assert px == pytest.approx(np.array(want, np.float32), abs=1e-6)
+    finally:
+        ctx.release()
+
+
 # ----- the table ---------------------------------------------------------------------
 
 def test_hands_json_is_the_generated_text():

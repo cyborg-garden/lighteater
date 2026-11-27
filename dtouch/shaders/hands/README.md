@@ -58,7 +58,8 @@ hands.set_uniforms(prog, hands.of(self.host))    # once a frame, before the draw
 
 `hands.fragment_source` puts the version line, this include and the body
 together, each under its own `#line 1`. `hands.set_uniforms` writes both
-arrays and skips one the shader never reads (the compiler drops it). With
+arrays, skips one the shader never reads (the compiler drops it) and fits
+one the compiler kept shorter (a shader that reads only `uHand[0]`). With
 Hands off, or with no hands in view, both spans are 0 and `handOn`,
 `handDisc` and `handsDisc` return 0, so a consumer needs no branch for
 "no hands".

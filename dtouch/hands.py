@@ -324,14 +324,16 @@ def fragment_source(body, version_line="#version 330 core\n"):
 
 def set_uniforms(prog, hands):
     """Write `uHand` and `uTip` into a moderngl program that includes
-    hands.glsl. A uniform the shader does not use (the GLSL compiler drops
-    it) is skipped."""
+    hands.glsl. The GLSL compiler keeps only what the shader reads: a
+    uniform it never uses is gone (skipped here), and an array read only
+    below its last element may be kept shorter than declared (the leading
+    elements it kept are written)."""
     for name, arr in zip(("uHand", "uTip"), hands.uniforms()):
         try:
             uniform = prog[name]
         except KeyError:
             continue
-        uniform.write(arr.tobytes())
+        uniform.write(arr[:uniform.array_length].tobytes())
 
 
 # The last published hands, for consumers built with no host to ask (a matte
