@@ -65,7 +65,7 @@
 //     (black on paper, chrome on the molten ground); its skirt clears a
 //     margin of ground round the wet line (u_penClear) and glows in the
 //     molten pool (u_penGlow; on paper the margin stays clean, and the
-//     line goes down wet in the paper's accent and sets to black). It
+//     line is the paper's accent while it lives, deepening as it dries). It
 //     is read at the folded uv like everything else, and pen.frag writes
 //     it already folded. Off (u_penOn 0) is the picture above, pixel for
 //     pixel.
@@ -339,13 +339,14 @@ void main() {
     // would have caught the light (no white rims on white paper)
     float il = dot(ink, vec3(0.299, 0.587, 0.114));
     inkP = vec3(0.018, 0.017, 0.022) + vec3(0.16) * smoothstep(0.35, 0.95, il);
-    // the pen's line goes down wet in the paper's one accent and sets to
-    // black as its skirt dries (the first second or so)
+    // the pen's line is the paper's one accent for as long as it lives,
+    // so it never reads as one more vein: bright while wet, deepening as
+    // it dries (pen.r falls from 1 toward its edge at 0.5)
     if (u_penOn > 0.0) {
       vec3 acP = lut(0.8);
       float amP = dot(acP, vec3(0.333));
       acP = clamp(amP + (acP - amP) * 1.8, 0.0, 1.0) * 0.85;
-      inkP = mix(inkP, acP, cPen * smoothstep(0.6, 1.0, pen.g));
+      inkP = mix(inkP, acP * mix(0.6, 1.0, smoothstep(0.55, 0.9, pen.r)), cPen);
     }
   }
   vec3 col = mix(ground, ink, cover);

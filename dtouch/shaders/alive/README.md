@@ -87,7 +87,7 @@ a trail eats it (Feed). The update reads the line as food and its skirt as
 a landing site (`u_penOn`, `u_pen`, `u_penFood`, `u_penLand`), and the ink
 draws it as one more tier (`u_penOn`, `u_pen`): a clean margin round the
 wet line (`u_penClear`), a glow in the molten pool (`u_penGlow`), and on
-paper the line goes down in the accent and sets to black. With no pen and
+paper the line is the accent while it lives, deepening as it dries. With no pen and
 no wet line the pass does not run and `u_penOn` is 0: the ink and the
 update are the shipped ones, pixel for pixel (tests/test_air_sigil.py
 holds them against frozen copies). A host without hands never sets it.

@@ -11,8 +11,9 @@ Holds:
      the pre-pen ink.frag and update.frag), and so is the pen on with no
      hands;
   3. a scripted pinch path leaves a visible line, four-fold symmetric under
-     fold 4; the slime's trail near the line rises within 2 s; the line is
-     gone after Dry;
+     fold 4; on paper the line keeps the accent while it lives, a dancer's
+     fast gesture included; the slime's trail near the line rises within
+     2 s; the line is gone after Dry;
   4. the performer: a moving hand writes far more than a still one, and a
      still scene stays calm;
   5. flash: fast scribbles, a flickering pinch, a hand that comes and goes
@@ -112,6 +113,19 @@ def test_slow_is_fat_fast_is_a_hairline():
     assert fast < 0.4 * slow and fast >= P["rMin"] - 1e-9
     held = settled(0.0)
     assert held <= P["rMax"] + 1e-9                     # a held pen is a dot, never a blob
+
+
+def test_a_dancers_fast_gesture_still_draws_a_line_the_ink_can_show():
+    """A big gesture (3.5 frame heights a second) at the slightest Weight
+    is a hairline, but one at least P["rFloor"] wide: over 1.5 texels of
+    radius on the smallest sim grid (736 rows), so the ink can draw it."""
+    path = [_hand(0.1 + 0.033 * i, 0.5) for i in range(25)]      # 60 fps
+    _, segs = _run_pen(path, weight=0.0)
+    r = segs[-1][5]
+    assert r == pytest.approx(P["rFloor"], rel=0.01)
+    assert r * 736 > 1.5
+    _, segs = _run_pen(path, weight=0.5)
+    assert segs[-1][5] >= P["rFloor"] and segs[-1][5] < 0.5 * P["rMax"]
 
 
 def test_weight_scales_the_line():
@@ -421,6 +435,34 @@ def test_the_alive_step_stays_inside_its_governor_with_the_pen():
 
 
 # ---------- 4. the performer ----------
+
+def _accent(img):
+    """The paper's accent (violet's hot end, a magenta) in an RGB frame."""
+    o = img.astype(np.int16)
+    return (o[..., 0] - o[..., 1] > 50) & (o[..., 2] - o[..., 1] > 30)
+
+
+def test_the_paper_line_keeps_its_accent_while_it_lives():
+    """On paper the pen's line is the accent, not one more black vein: it
+    still shows in the accent most of the way to Dry, fast strokes too
+    (a big, quick figure eight at the perform grid)."""
+    f = _field(n=60_000, gw=1280, gh=736, seed=4)
+    try:
+        f.fractal, f.out_size, f.alive = 1.0, (640, 360), True
+        f.ink_style = {"paper": 1.0, "fold": 4, "side": (-1.0, -1.0), "angle": -math.pi / 2}
+        a0 = _accent(_drive(f, [], 30, pen_on=False)).mean()
+        # 3.5 frame heights a second round a figure eight, 1 s at 60 fps
+        fig8 = [_hand(0.5 + 0.22 * math.sin(8.0 * i / 60), 0.5 + 0.16 * math.sin(16.0 * i / 60))
+                for i in range(60)]
+        fresh = _accent(_drive(f, fig8, 60, dry=6.0, feed=0.0)).mean()
+        later = _accent(_drive(f, [], 3 * 60, dry=6.0, feed=0.0)).mean()
+        line = (_pen_buffer(f)[..., 0] > 0.5).mean()
+    finally:
+        f.release()
+    assert line > 0.004                                 # the line is there, 3 s on
+    assert fresh > a0 + 0.004, (a0, fresh)
+    assert later > a0 + 0.5 * (fresh - a0), (a0, fresh, later)
+
 
 def test_a_moving_hand_writes_far_more_than_a_still_one():
     moving = [_hand(0.15 + 0.005 * i, 0.3 + 0.002 * i, pinch=0.0) for i in range(60)]

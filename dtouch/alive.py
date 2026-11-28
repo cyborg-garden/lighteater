@@ -122,7 +122,9 @@ ALIVE = {
     # index tip of any hand in view) writes a tapering brush line. Lengths
     # are frame heights, times seconds. The pinch puts the pen down at
     # `down` and lifts it under `up`. The line's radius is k / tip speed
-    # between rMin and rMax (slow is fat, fast is a hairline), eased over
+    # between rMin and rMax (slow is fat, fast is a hairline), times the
+    # Weight, never under `rFloor` (1.6 texels on the smallest sim grid, so
+    # the ink can still draw a dancer's quickest gesture), eased over
     # `ease`, grown in from nothing over `start` at a pen-down, and a lift
     # flicks the last `flick` s of motion out to a point (at most
     # `flickMax` long). A tip that moves more than `jump` in one frame
@@ -133,9 +135,9 @@ ALIVE = {
     # how fast a full trail eats the line (per second, x Feed), `glow` how
     # much of the skirt the ink adds to its heat off paper, `clear` how much
     # of the veins the skirt clears round the wet line.
-    "pen": {"down": 0.75, "up": 0.45, "rMin": 0.0016, "rMax": 0.009, "k": 0.004,
-            "ease": 0.05, "start": 0.15, "flick": 0.06, "flickMax": 0.04,
-            "jump": 0.2, "skirt": 0.018, "food": [0.4, 1.4, 2.4], "land": 0.8,
+    "pen": {"down": 0.75, "up": 0.45, "rMin": 0.003, "rMax": 0.011, "k": 0.006,
+            "rFloor": 0.0022, "ease": 0.05, "start": 0.15, "flick": 0.06,
+            "flickMax": 0.04, "jump": 0.3, "skirt": 0.018, "food": [0.4, 1.4, 2.4], "land": 0.8,
             "eat": 0.5, "glow": 0.45, "clear": 0.85},
 }
 
@@ -287,6 +289,7 @@ def pen_step(state, hand, mode, dt, aspect, weight=0.5, table=None):
     vy += ((ny - y) / dt - vy) * k
     speed = math.hypot(vx * aspect, vy)
     target = min(max(t["k"] / max(speed, 1e-6), t["rMin"]), t["rMax"]) * pen_weight(weight)
+    target = max(target, t["rFloor"])
     age += dt
     target *= min(age / max(t["start"], 1e-4), 1.0)
     nr = r + (target - r) * k
