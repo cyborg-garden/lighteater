@@ -310,12 +310,16 @@ export class LightEater {
   }
 
   async _follow() {
-    let wait = 500;
+    let wait = 500, refused = 0;
     while (this._watching) {
       const t0 = Date.now();
       const ended = await this._stream();
       if (!this._watching || ended === 'signed-out') return;
-      if (ended === 'stopped') { this._setLink('stopped'); return; }
+      // nothing listens on the port any more: on the loopback that means
+      // the instrument has ended (a new one is on a new port, with a new
+      // sign-in), so twice in a row is enough to say so
+      refused = ended === 'refused' ? refused + 1 : 0;
+      if (ended === 'stopped' || refused >= 2) { this._setLink('stopped'); return; }
       this._setLink('offline');
       // a stream that ran for a while earns a quick retry; one that fails
       // at once backs off, up to five seconds
@@ -330,7 +334,7 @@ export class LightEater {
     try {
       r = await fetch(`${this.base}/watch?every=${this.every}&since=${this._seq}`, {
         cache: 'no-store', credentials: 'same-origin', signal: this._abort.signal });
-    } catch (e) { return 'lost'; }
+    } catch (e) { return 'refused'; }
     if (r.status === 401) { this._setLink('signed-out'); return 'signed-out'; }
     if (r.status === 503) return 'stopped';
     if (!r.ok || !r.body) return 'lost';
@@ -483,7 +487,11 @@ export class LightEater {
   cueStop() { return this._write('cue', '/cue', { action: 'stop' }); }
 
   /** End the instrument. The page stays, and says it has stopped. */
-  stop() { return this._write('stop', '/stop', {}); }
+  async stop() {
+    const reply = await this._write('stop', '/stop', {});
+    if (reply.ok) { this.unwatch(); this._setLink('stopped'); }
+    return reply;
+  }
 
   // ----- the picture -----
 
