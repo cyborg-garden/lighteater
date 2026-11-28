@@ -32,7 +32,7 @@ lighteater run --headless --source clip.mp4 &      # a video file, looped
 ```
 
 `--mode` takes the same ids as everything else: `particles`, `dithergirl`,
-`physarum`, `bender`.
+`physarum`, `bender`, `chrome`, `lag`, `sand`.
 
 Stop a session you started with `lighteater stop`. Leave other people's
 running.
@@ -242,10 +242,49 @@ The camera frame is bent as data: JPEG bytes and sensor signals.
   `flash_limiter.active` is true the output is being held, so lower
   `bender.amount`.
 
+### Chrome (`chrome`)
+
+The performer's body poured as liquid metal; the metal exists only where
+the matte finds them.
+
+- Runny or tight: `chrome.melt`. A coloured film on the slopes:
+  `chrome.sheen`. More black, only the thickest metal: `chrome.void`.
+- Spines and tendrils growing out of the body: raise `chrome.grow`. They
+  reach further the longer the performer stays.
+- Mirror it: `chrome.fold` (`off`, `2`, `4`). Colour: `chrome.metal`.
+- Looks to start from: `moth`, `thorn`, `tendril`.
+
+### Lag (`lag`)
+
+Moving parts arrive late, in colour ghosts; still parts stay live.
+
+- How late, in seconds: `lag.depth`. Colours pulled apart in time:
+  `lag.prism`.
+- The shape of the delay: `lag.shape`. `lag.flip on` makes the still
+  parts lag instead.
+- One layer over the picture: `lag.layer` (`chrome`, `web`, `lines`).
+- Looks to start from: `time tiles`, `liquid chrome`, `tracking web`.
+
+### Sand (`sand`)
+
+Sand on a ringing plate: a still body gathers sand, motion and sound ring
+the plate into figures.
+
+- How hard the plate rings: `sand.ring`. Grain size: `sand.grain`.
+- `sand.plate` is `square` or `round`; `sand.paper on` is black sand on
+  paper; `sand.fold` mirrors it.
+- With `global.audio` on, the music's pitch picks the figure too.
+- Looks to start from: `white sand`, `round plate`, `paper`.
+
 ### The glitch rack (`signal`, every mode)
 
-`set signal.glitch on` first: every other `signal.*` control does nothing
-until it is on, and the reply tells you so.
+`signal.mosh` works with the rack on or off: `tear` or `shatter` rips the
+picture along the motion and it heals block by block once the performer
+holds still. `signal.melt` is how far it drags, `signal.hold` the seconds
+of stillness before it heals.
+
+For everything else, `set signal.glitch on` first: the other `signal.*`
+controls do nothing until it is on, and the reply tells you so.
 
 - Colour bleed: `signal.chroma`. Torn scan lines: `signal.drift`.
 - Crushed colour: `signal.crush` in whole bits.
@@ -326,6 +365,9 @@ lighteater recipe calm-paper-ink --print     # the cue list it becomes
 | `ember-shoal` | particles | loose embers gather and swim as one shoal |
 | `phosphor-coarsen` | dithergirl | green phosphor dots grow chunky, then drain to two tones |
 | `bend-and-heal` | bender | the frame bends hard and splits, then eases back |
+| `grow-a-chrome-creature` | chrome | silver metal grows spines and folds into an insect |
+| `arrive-late` | lag | moving parts arrive later, pour as chrome, then settle |
+| `ring-the-plate` | sand | the plate rings into finer figures, then the sand gathers |
 
 A recipe switches to its mode, switches the glitch rack off (a look leaves
 the rack as it was), recalls its look and then plays its timeline. It is
