@@ -1,0 +1,50 @@
+{
+ "about": "Stills of the built-in looks, drawn headless from the synthetic source by scripts/make_look_thumbs.py.",
+ "looks": {
+  "bender": {
+   "adc bits": "bender/adc-bits.jpg",
+   "bent cam": "bender/bent-cam.jpg",
+   "chroma amp": "bender/chroma-amp.jpg",
+   "dht remap": "bender/dht-remap.jpg",
+   "dqt erosion": "bender/dqt-erosion.jpg",
+   "h clock": "bender/h-clock.jpg",
+   "prism": "bender/prism.jpg",
+   "scan swap": "bender/scan-swap.jpg",
+   "stack": "bender/stack.jpg",
+   "thermal": "bender/thermal.jpg",
+   "v clock": "bender/v-clock.jpg",
+   "zigzag perm": "bender/zigzag-perm.jpg"
+  },
+  "dithergirl": {
+   "CCCCCC": "dithergirl/cccccc.jpg",
+   "ascii": "dithergirl/ascii.jpg",
+   "ascii stream": "dithergirl/ascii-stream.jpg",
+   "classic": "dithergirl/classic.jpg",
+   "menu": "dithergirl/menu.jpg",
+   "newsprint": "dithergirl/newsprint.jpg",
+   "phosphor": "dithergirl/phosphor.jpg",
+   "riemersma still": "dithergirl/riemersma-still.jpg",
+   "stream-safe": "dithergirl/stream-safe.jpg"
+  },
+  "particles": {
+   "abstract": "particles/abstract.jpg",
+   "aurora": "particles/aurora.jpg",
+   "embers": "particles/embers.jpg",
+   "portrait": "particles/portrait.jpg",
+   "sigil": "particles/sigil.jpg",
+   "textured": "particles/textured.jpg"
+  },
+  "physarum": {
+   "amoeba": "physarum/amoeba.jpg",
+   "breath": "physarum/breath.jpg",
+   "ghost": "physarum/ghost.jpg",
+   "inkblot": "physarum/inkblot.jpg",
+   "lightning": "physarum/lightning.jpg",
+   "veinwork": "physarum/veinwork.jpg"
+  }
+ },
+ "size": [
+  320,
+  180
+ ]
+}

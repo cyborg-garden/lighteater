@@ -805,5 +805,15 @@ the panel.
   and private, never through a link, in a folder that is checked to be a
   real directory this user owns; a client reads sessions only from such a
   folder. An idle connection is dropped after ten seconds.
+- **The control page.** The controls can also live in a browser tab: the
+  server serves `dtouch/gui_static/` under `/gui/`, and the page is one
+  more client of the routes above (`dtouch/gui_static/shared/le.js`). The
+  output window stays a clean picture. A browser cannot send a token, so
+  `lighteater gui` asks with the person's credential for a nonce that
+  works once, opens the browser at it, and the server trades it for an
+  HttpOnly, SameSite=Strict cookie that stands for the person. A request
+  with that cookie must carry this server's own Origin on a POST, and every
+  page goes out under a policy that allows this origin and nothing else.
 
-`docs/AGENT.md` is the guide for an agent using it.
+`docs/AGENT.md` is the guide for an agent using it. `docs/GUI.md` is the
+guide for writing a skin for the control page.

@@ -742,8 +742,11 @@ class ControlCore:
         if id is None:
             params, _ = self._table()
             values = {p.id: _num(read_param(ui, p)) for p in params}
+            # which of them act right now: a view keeps its gated rows in
+            # step with one read, without describing the surface again
+            acts = {p.id: is_visible(ui, p) for p in params}
             return _ok("read", "%d values" % len(values), values=values,
-                       mode=self.host.mode.id)
+                       visible=acts, mode=self.host.mode.id)
         p, err = self._resolve(id)
         if err is not None:
             return err

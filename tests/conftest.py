@@ -150,7 +150,7 @@ def _private_user_folders(tmp_path_factory, monkeypatch):
     real ones, so both are pointed at a fresh temporary folder for every
     test, and the consent switches for the camera, the microphone and
     acting as the person are cleared: no test opens a device or stands in
-    for the person unless it says so.
+    for the person unless it says so. Opening a browser is switched off.
     """
     base = tmp_path_factory.mktemp("lighteater")
     monkeypatch.setenv("LIGHTEATER_HOME", str(base / "home"))
@@ -159,4 +159,7 @@ def _private_user_folders(tmp_path_factory, monkeypatch):
     monkeypatch.delenv("LIGHTEATER_ALLOW_CAMERA", raising=False)
     monkeypatch.delenv("LIGHTEATER_ALLOW_MIC", raising=False)
     monkeypatch.delenv("LIGHTEATER_AS_PERSON", raising=False)
+    # a test never opens a real browser, and neither does a process it
+    # starts (which does not carry PYTEST_CURRENT_TEST)
+    monkeypatch.setenv("LIGHTEATER_OPEN_BROWSER", "0")
     yield

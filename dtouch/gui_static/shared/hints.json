@@ -1,0 +1,30 @@
+{
+  "about": "What a page needs to know that the instrument's own description does not say. le.js reads this file; tests/test_gui_static.py checks every id in it against the instrument. hero: the few controls that matter most in each mode, in order. labels: a plainer name where the panel's row name is terse. sections: where a control with no panel row sits. options: plainer names for option values.",
+  "hero": {
+    "particles": ["particles.fade", "particles.exposure", "particles.curl_amp", "particles.spark", "particles.count"],
+    "dithergirl": ["dithergirl.algorithm", "dithergirl.scale", "dithergirl.contrast", "dithergirl.palette"],
+    "physarum": ["physarum.gain", "physarum.weave", "physarum.react", "physarum.exposure", "physarum.evolve"],
+    "bender": ["bender.effect", "bender.amount", "bender.sort", "bender.long"]
+  },
+  "labels": {
+    "particles.palette": "Colour",
+    "particles.attract_speed": "Attract speed",
+    "physarum.palette": "Colour",
+    "physarum.point_fg": "Body",
+    "physarum.point_bg": "Field",
+    "physarum.ink_fold": "Mirror fold",
+    "global.res": "Output size",
+    "global.audio": "Sound react",
+    "global.sens": "Sound sensitivity",
+    "global.record": "Record",
+    "global.overlay": "Window overlay"
+  },
+  "sections": {
+    "physarum.ink_paper": "LOOK",
+    "physarum.ink_fold": "LOOK"
+  },
+  "options": {
+    "physarum.ink_fold": {"0": "off"},
+    "signal.dither": {"fs": "Floyd-Steinberg", "blue": "blue noise"}
+  }
+}

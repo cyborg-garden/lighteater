@@ -14,6 +14,7 @@
     lighteater watch                  NDJSON: status and events as they happen
     lighteater cue FILE|-             play a cue list (docs/AGENT.md)
     lighteater handback               the person hands the controls to the agent
+    lighteater gui [--skin NAME]      open the control page in the browser
     lighteater stop                   end a running instrument
     lighteater doctor                 check this install
 
@@ -26,9 +27,10 @@ a token in a session file only this user can read); ``--no-control`` leaves
 it off. The legacy launcher (experiments/05-live-webcam/run.py) is a shim
 over `run_instrument` with control off unless ``--control`` is given.
 
-Every verb asks as the agent, with the session token. Two things ask as the
-person, with the person's credential: `handback`, and ``--as human`` on a
-write. Both need a terminal or ``LIGHTEATER_AS_PERSON=1``
+Every verb asks as the agent, with the session token. Three things ask as
+the person, with the person's credential: `handback`, ``--as human`` on a
+write, and `gui` (the control page acts as the person at the desk). They
+need a terminal or ``LIGHTEATER_AS_PERSON=1``
 (`dtouch.consent.person_allowed`).
 
 The client verbs talk to the server with the standard library only.
@@ -42,6 +44,7 @@ import os
 import sys
 import time
 
+from . import gui as _gui
 from . import presets as _presets
 from . import session as _session
 from .camera import list_cameras
@@ -54,7 +57,7 @@ from .modes.physarum import PhysarumMode
 from .shell import Host
 
 VERBS = ("run", "sessions", "describe", "status", "get", "set", "do", "mode",
-         "look", "snap", "watch", "cue", "handback", "stop", "doctor")
+         "look", "snap", "watch", "cue", "handback", "gui", "stop", "doctor")
 HEADLESS_FPS = 30.0
 
 
@@ -222,6 +225,14 @@ def build_run_parser(prog="lighteater run", control_default=True):
     ap.add_argument("--rec-dir", default=None, metavar="DIR",
                     help="where recordings go (default: recordings/ in the "
                          "user data folder)")
+    ap.add_argument("--gui", action="store_true",
+                    help="open the control page in the browser once the "
+                         "instrument is running (the page acts as the "
+                         "person, so this needs a terminal or "
+                         "LIGHTEATER_AS_PERSON=1)")
+    ap.add_argument("--skin", default=None, metavar="NAME",
+                    help="with --gui: the skin to open, remembered for next "
+                         "time (`lighteater gui --list` names them)")
     ap.add_argument("--json", action="store_true",
                     help="print the session (pid, port) as one JSON line at start")
     return ap
@@ -352,6 +363,9 @@ def run_instrument(argv=None, deps=None, control_default=True,
                 print("control: 127.0.0.1:%d  (pid %d; `lighteater describe` "
                       "from another terminal)" % (server.port, os.getpid()),
                       flush=True)
+    if args.gui:
+        _open_gui_at_launch(server, core if server is not None else None,
+                            args.skin)
     try:
         host.run()
     except NotAllowed as e:
@@ -363,6 +377,41 @@ def run_instrument(argv=None, deps=None, control_default=True,
         if server is not None:
             server.close()
     return 0
+
+
+def _open_gui_at_launch(server, core, skin):
+    """`run --gui`: open the control page once the loop is answering.
+
+    The page acts as the person, so the launch has to be a person's: a
+    terminal, or LIGHTEATER_AS_PERSON=1. The link is made in this process
+    and handed straight to the browser; it is never printed."""
+    import threading
+    from .consent import person_allowed
+    if server is None:
+        print("note: --gui ignored - the control page needs the control "
+              "server (drop --no-control)")
+        return
+    ok, why = person_allowed()
+    if not ok:
+        print("note: --gui ignored - the control page acts as the person, "
+              "and %s" % why)
+        return
+    if skin is not None:
+        try:
+            _gui.choose_skin(skin)
+        except (ValueError, OSError) as e:
+            print("note: --skin ignored - %s" % e)
+
+    def open_when_ready():
+        # the page's first request waits on the loop, so wait for the loop
+        if not core.ready.wait(120) or core.closed.is_set():
+            return
+        if not _gui.open_browser(server.gui_url()):
+            print("note: no browser was opened here; run `lighteater gui` "
+                  "from a terminal", flush=True)
+
+    threading.Thread(target=open_when_ready, name="lighteater-gui",
+                     daemon=True).start()
 
 
 def smoke(as_json=False, frames=5, size=(320, 180)):
@@ -704,6 +753,57 @@ def cmd_handback(args):
     return _finish(_request(sess, "POST", "/handback", {}, person=True), args)
 
 
+def cmd_gui(args):
+    """Open the control page for the running instrument. Starts nothing."""
+    skins = _gui.list_skins()
+    if args.list:
+        current = _gui.chosen_skin()
+        if args.json:
+            print(json.dumps({"ok": True, "skins": skins, "current": current}))
+            return 0
+        for s in skins:
+            print("%s %-12s %s" % ("*" if s["name"] == current else " ",
+                                   s["name"], s["about"] or s["title"]))
+        if not skins:
+            print("this install has no skins")
+        return 0
+    if args.skin is not None:
+        try:
+            _gui.choose_skin(args.skin)
+        except ValueError as e:
+            raise ClientError(str(e))
+        except OSError as e:
+            raise ClientError("the skin choice could not be saved (%s)" % e)
+    skin = _gui.chosen_skin()
+    try:
+        sess = _session_for(args)
+    except ClientError as e:
+        if args.skin is not None:
+            raise ClientError("the %s skin is chosen for next time. %s"
+                              % (skin, e))
+        raise
+    _as_person(sess)
+    r = _request(sess, "POST", "/gui/nonce", {}, person=True)
+    if not r.get("ok") or not r.get("url"):
+        return _finish(r, args)
+    reply = {"ok": True, "result": "opened", "skin": r.get("skin") or skin,
+             "pid": sess["pid"]}
+    if args.print_url:
+        # a link that works once: for a script, or a browser of your choice
+        reply.update(result="minted", url=r["url"], message=r["url"],
+                     expires_in_s=r.get("expires_in_s"))
+        return _finish(reply, args)
+    if _gui.open_browser(r["url"]):
+        reply["message"] = ("opened the control page in your browser "
+                            "(skin: %s)" % reply["skin"])
+        return _finish(reply, args)
+    reply.update(ok=False, result="refused", error="no_browser", url=r["url"],
+                 message="no browser was opened here. Open this link "
+                         "yourself within a minute (it works once): %s"
+                         % r["url"])
+    return _finish(reply, args)
+
+
 def cmd_stop(args):
     return _finish(_request(_session_for(args), "POST", "/stop", {}), args)
 
@@ -970,6 +1070,21 @@ def build_parser():
                    help="the person hands the controls to the agent (needs "
                         "a terminal or LIGHTEATER_AS_PERSON=1)"
                    ).set_defaults(fn=cmd_handback)
+    p = sub.add_parser("gui", parents=[common],
+                       help="open the control page in the browser (needs a "
+                            "terminal or LIGHTEATER_AS_PERSON=1)",
+                       description="Open the control page for the running "
+                                   "instrument in the default browser. It "
+                                   "starts nothing: `lighteater run --gui` "
+                                   "starts the instrument and opens the "
+                                   "page.")
+    p.add_argument("--skin", default=None, metavar="NAME",
+                   help="open with this skin, and remember it")
+    p.add_argument("--list", action="store_true",
+                   help="list the skins and exit (* marks the chosen one)")
+    p.add_argument("--print-url", action="store_true",
+                   help="print the one-time link and open nothing")
+    p.set_defaults(fn=cmd_gui)
     sub.add_parser("stop", parents=[common],
                    help="end a running instrument").set_defaults(fn=cmd_stop)
     sub.add_parser("doctor", parents=[common],

@@ -1,0 +1,8 @@
+/* The two bundled typefaces, for a skin that wants them:
+     <link rel="stylesheet" href="/gui/shared/fonts/fonts.css">
+   Both are under the SIL Open Font License (the LICENSE files beside this
+   one). Fonts are files in this folder; a skin never loads one from
+   another origin, and the page's Content-Security-Policy would refuse it. */
+@font-face { font-family: "Schibsted Grotesk"; font-weight: 400; font-display: swap; src: url("schibsted-grotesk-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Schibsted Grotesk"; font-weight: 500; font-display: swap; src: url("schibsted-grotesk-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "DM Mono"; font-weight: 400; font-display: swap; src: url("dm-mono-latin-400-normal.woff2") format("woff2"); }
