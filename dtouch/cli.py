@@ -13,6 +13,8 @@
     lighteater snap [PATH]            save the clean output frame, print its path
     lighteater watch                  NDJSON: status and events as they happen
     lighteater cue FILE|-             play a cue list (docs/AGENT.md)
+    lighteater recipes                the named, tested cue lists that ship
+    lighteater recipe NAME [--over S] play one, stretched to S seconds
     lighteater handback               the person hands the controls to the agent
     lighteater stop                   end a running instrument
     lighteater doctor                 check this install
@@ -54,7 +56,8 @@ from .modes.physarum import PhysarumMode
 from .shell import Host
 
 VERBS = ("run", "sessions", "describe", "status", "get", "set", "do", "mode",
-         "look", "snap", "watch", "cue", "handback", "stop", "doctor")
+         "look", "snap", "watch", "cue", "recipes", "recipe",
+         "handback", "stop", "doctor")
 HEADLESS_FPS = 30.0
 
 
@@ -860,6 +863,71 @@ def cmd_cue(args):
     return _finish(r, args)
 
 
+def _recipe_or_nearest(name):
+    """The recipe `name` means, or a ClientError naming the nearest."""
+    from . import assist
+    from . import recipes
+    found, _ = recipes.load_all()
+    real = assist.match_name(name, list(found),
+                             {n: r["title"] for n, r in found.items()})
+    if real is None:
+        raise ClientError("no recipe %s; nearest: %s (`lighteater recipes` "
+                          "lists them)" % (name, ", ".join(
+                              assist.nearest(name, list(found))) or "none"))
+    return found[real]
+
+
+def cmd_recipes(args):
+    """List the recipes: name, mode, usual length, what each does."""
+    from . import recipes
+    found, problems = recipes.load_all()
+    rows = sorted((r for r in found.values()
+                   if not args.mode or r["mode"] == args.mode),
+                  key=lambda r: (r["mode"], r["name"]))
+    if args.json:
+        print(json.dumps({"ok": True, "recipes": rows, "problems": problems}))
+        return 0
+    if not rows:
+        print("no recipes%s" % (" for mode %s" % args.mode if args.mode
+                                else ""))
+    for r in rows:
+        print(recipes.summary(r))
+    for p in problems:
+        print("left out: %s" % p, file=sys.stderr)
+    if rows:
+        print("play one: lighteater recipe NAME [--over SECONDS]")
+    return 0
+
+
+def cmd_recipe(args):
+    """Play a recipe, stretched to --over seconds; --check rehearses it,
+    --print shows the cue list it becomes."""
+    from . import recipes
+    recipe = _recipe_or_nearest(args.name)
+    try:
+        plan = recipes.expand(recipe, args.over)
+    except recipes.RecipeError as e:
+        raise ClientError(str(e))
+    if args.print_cues:
+        print(json.dumps(plan, indent=2))
+        return 0
+    body = dict(plan, action="check" if args.check else "play")
+    sess = _session_for(args)
+    person = getattr(args, "actor", None) == "human" and not args.check
+    if person:
+        _as_person(sess)
+    r = _request(sess, "POST", "/cue", body, person=person)
+    if not args.json and not r.get("ok") and r.get("problems"):
+        print("refused: recipe %s has problems" % recipe["name"])
+        for p in r["problems"]:
+            print("  " + p)
+        return 1
+    if args.json or not r.get("ok"):
+        return _finish(r, args)
+    return _finish(r, args, "%s (recipe %s: %s)"
+                   % (r.get("message"), recipe["name"], recipe["title"]))
+
+
 def cmd_doctor(args):
     """Check this install without opening a window, a camera or a mic."""
     import importlib.util
@@ -1007,6 +1075,21 @@ def build_parser():
                    help="check every id, value, look and command; play nothing")
     p.add_argument("--stop", action="store_true", help="stop the cues playing")
     p.set_defaults(fn=cmd_cue)
+    p = sub.add_parser("recipes", parents=[common],
+                       help="list the recipes: named, tested cue lists")
+    p.add_argument("--mode", default=None, help="only this mode")
+    p.set_defaults(fn=cmd_recipes)
+    p = sub.add_parser("recipe", parents=[common, actor],
+                       help="play a recipe, stretched to --over seconds")
+    p.add_argument("name", metavar="NAME")
+    p.add_argument("--over", type=float, default=None, metavar="SECONDS",
+                   help="the whole length, from now to its last move "
+                        "(default: the recipe's own)")
+    p.add_argument("--check", action="store_true",
+                   help="check it against the instrument; play nothing")
+    p.add_argument("--print", dest="print_cues", action="store_true",
+                   help="print the cue list it becomes; ask nothing")
+    p.set_defaults(fn=cmd_recipe)
     sub.add_parser("handback", parents=[common],
                    help="the person hands the controls to the agent (needs "
                         "a terminal or LIGHTEATER_AS_PERSON=1)"

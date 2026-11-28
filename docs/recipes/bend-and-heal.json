@@ -1,0 +1,18 @@
+{
+  "title": "Bend and heal",
+  "description": "The frame bends harder and splits into colour fringes, then eases back to a gentle bend.",
+  "mode": "bender",
+  "look": "bent cam",
+  "duration_s": 45,
+  "min_duration_s": 8,
+  "tags": ["glitch"],
+  "timeline": [
+    {"at": 0.0, "set": {"bender.amount": 0.15}, "note": "start gentle"},
+    {"at": 0.05, "ramp": {"bender.amount": 0.7}, "over": 0.4,
+     "note": "it bites"},
+    {"at": 0.45, "set": {"bender.split": "4 px"}, "note": "colour fringes"},
+    {"at": 0.5, "ramp": {"bender.amount": 0.2}, "over": 0.4,
+     "note": "it heals"},
+    {"at": 0.85, "set": {"bender.split": "off"}, "note": "clean edges again"}
+  ]
+}

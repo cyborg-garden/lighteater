@@ -1,0 +1,21 @@
+{
+  "title": "Creepy",
+  "description": "A pale mold slows down and lingers while the picture loses sync: scan lines, colour bleed and rows that slip sideways.",
+  "mode": "physarum",
+  "look": "ghost",
+  "duration_s": 60,
+  "min_duration_s": 10,
+  "tags": ["dark", "glitch"],
+  "timeline": [
+    {"at": 0.0, "ramp": {"physarum.gain": 0.5, "physarum.exposure": 2.2,
+                         "physarum.decay": 0.985},
+     "over": 0.4, "note": "slow and dim, trails that will not fade"},
+    {"at": 0.15, "set": {"signal.glitch": true, "signal.dither": "off",
+                         "signal.scanlines": true, "signal.chroma": 4,
+                         "signal.drift": 2},
+     "note": "the rack comes on quietly"},
+    {"at": 0.4, "ramp": {"signal.drift": 18, "signal.chroma": 24},
+     "over": 0.5, "note": "the sync goes"},
+    {"at": 0.7, "do": "physarum.wave", "note": "something passes through"}
+  ]
+}

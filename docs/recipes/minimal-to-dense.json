@@ -1,0 +1,23 @@
+{
+  "title": "Minimal to dense",
+  "description": "Physarum starts as a few dim canals and grows into a bright, dense net by the end. Give it the whole length of the build: --over 300 is five minutes.",
+  "mode": "physarum",
+  "look": "veinwork",
+  "duration_s": 120,
+  "min_duration_s": 12,
+  "tags": ["build", "slow"],
+  "timeline": [
+    {"at": 0.0, "set": {"physarum.weave": 0.1, "physarum.fractal": 0.2,
+                        "physarum.gain": 0.6, "physarum.exposure": 1.2,
+                        "physarum.evolve": 0.2, "physarum.grain": 0.0},
+     "glide": 0.06, "note": "strip it back to a few canals"},
+    {"at": 0.1, "ramp": {"physarum.weave": 1.0, "physarum.fractal": 1.0,
+                         "physarum.evolve": 0.85},
+     "over": 0.8, "note": "the net fills in"},
+    {"at": 0.1, "ramp": {"physarum.gain": 1.8, "physarum.exposure": 5.5},
+     "over": 0.88, "note": "and gets faster and brighter"},
+    {"at": 0.55, "do": "physarum.wave", "note": "a ripple at the halfway mark"},
+    {"at": 0.75, "ramp": {"physarum.grain": 0.5}, "over": 0.23,
+     "note": "dust over the last stretch"}
+  ]
+}
