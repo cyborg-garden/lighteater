@@ -73,6 +73,8 @@ class ChromeMode:
     id = "chrome"
     title = "Chrome"
     key = "u"                     # c is Circuit Bender's copy key; u is free
+    # the commands as data, name -> (key, help); see ParticlesMode.COMMAND_HELP
+    COMMAND_HELP = {"chrome.fold": ("y", "Fold off/2/4")}
     accent = ACCENT
     accepts_still = False
     blurb = "your body poured\nas liquid metal"
@@ -93,6 +95,9 @@ class ChromeMode:
     def __init__(self, matte=None):
         self._defaulted = matte is None
         self.matte_kind = matte if matte is not None else default_matte()
+        # the matte this instance starts on, so describe names it as the default
+        self._UI_DEFAULTS = dict(ChromeMode._UI_DEFAULTS, cr_matte_idx=(
+            MATTES.index(self.matte_kind) if self.matte_kind in MATTES else 0))
         self.host = None
         self.gl = None
         self.mat = None
