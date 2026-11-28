@@ -583,7 +583,12 @@ def test_the_tear_heals_once_the_dancer_holds_still(mode_id, tmp_path, monkeypat
 def test_mosh_adds_no_flash(mode_id, tmp_path, monkeypatch):
     """A dancer under a light that pulses at 7.5 Hz: MOSH adds no
     full-frame jump the mode did not already show, and the picture stays
-    under the rack's floor of 3 flashes a second."""
+    under the rack's floor of 3 flashes a second. The shell's output
+    limiter (dtouch.flashguard) is passed through here, so what is measured
+    is MOSH itself: the limiter holds the two runs by its own tile measure,
+    which is not this test's whole-frame mean."""
+    from dtouch.flashguard import FlashLimiter
+    monkeypatch.setattr(FlashLimiter, "process", lambda self, frame, now=None: frame)
     scene = DancerScene(cam=DANCER_CAM)
     frames = []
     for i in range(90):
