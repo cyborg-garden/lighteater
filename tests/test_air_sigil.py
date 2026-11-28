@@ -17,7 +17,8 @@ Holds:
      still scene stays calm;
   5. flash: fast scribbles, a flickering pinch, a hand that comes and goes
      and the Pen knob cycled fast never jump the frame's mean luminance by
-     10%;
+     10%, on the paper and on the molten ground (fold 6), whose glow stays
+     round the line and whose six-fold pen line holds the fold's symmetry;
   6. the mode: the looks, the knobs (GPU only, shown with Hands on), the
      toast when Hands is off, the existing looks and the landing untouched.
 
@@ -190,6 +191,17 @@ def _paper_field(seed=5, fold=4):
     return f
 
 
+def _molten_field(seed=5, fold=6):
+    """molten sigil's ground: the molten ink, no paper, folded six ways."""
+    f = _field(seed=seed)
+    f.fractal, f.out_size, f.alive = 1.0, (256, 144), True
+    f.ink_style = {"paper": 0.0, "fold": fold, "side": (-1.0, -1.0), "angle": -math.pi / 2}
+    return f
+
+
+GROUNDS = {"paper": _paper_field, "molten": _molten_field}
+
+
 def _pen(segs, dry=6.0, feed=0.5, fold=4):
     return {"segs": segs, "dry": dry, "feed": feed, "fold": fold,
             "angle": -math.pi / 2, "aspect": ASPECT}
@@ -281,6 +293,52 @@ def test_a_pinch_path_leaves_a_visible_four_fold_line():
             assert dark[qy, qx].mean() > 0.002
 
 
+def _d3_maps(w, h, angle, aspect=ASPECT):
+    """For every texel centre of a w x h buffer, where it lands under the
+    six-fold's turns of 120 and 240 degrees and its mirror across the
+    source wedge's edge (pen.frag image(), ink.frag foldUv): pixel maps
+    for cv2.remap, and whether each lands inside the frame."""
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    px = ((xx + 0.5) / w - 0.5) * aspect
+    py = (yy + 0.5) / h - 0.5
+    r, th = np.hypot(px, py), np.arctan2(py, px)
+    edge = angle + math.pi / 6
+    out = []
+    for a in (th + 2 * math.pi / 3, th + 4 * math.pi / 3, 2 * edge - th):
+        u = r * np.cos(a) / aspect + 0.5
+        v = r * np.sin(a) + 0.5
+        inside = (u > 0.02) & (u < 0.98) & (v > 0.02) & (v < 0.98)
+        out.append(((u * w - 0.5).astype(np.float32), (v * h - 0.5).astype(np.float32), inside))
+    return out
+
+
+def test_a_six_fold_pen_line_is_the_same_in_every_wedge():
+    """molten sigil's fold: the pen buffer under fold 6 holds the D3
+    symmetry of the ink's kaleidoscope, so each of the six images of a
+    stroke is where the ink's fold reads it."""
+    import cv2
+    f = _field(seed=3, gw=320, gh=180)
+    try:
+        f.fractal, f.out_size, f.alive = 1.0, (320, 180), True
+        f.ink_style = {"paper": 0.0, "fold": 6, "side": (-1.0, -1.0), "angle": -math.pi / 2}
+        # a slow stroke in the wedge above the centre
+        path = [_hand(0.44 + 0.12 * i / 39, 0.22 + 0.04 * math.sin(i / 6)) for i in range(40)]
+        _drive(f, path, 40, fold=6, feed=0.0)
+        buf = _pen_buffer(f)[..., 0]
+    finally:
+        f.release()
+    h, w = buf.shape
+    assert (buf > 0.5).mean() > 0.004
+    soft = cv2.GaussianBlur(buf, (0, 0), 1.5)
+    for mx, my, inside in _d3_maps(w, h, -math.pi / 2):
+        moved = cv2.remap(soft, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                          borderValue=0.0)
+        both = inside & ((soft > 0.05) | (moved > 0.05))
+        assert both.mean() > 0.004
+        err = float(np.abs(soft - moved)[both].sum() / max(soft[both].sum(), 1e-6))
+        assert err < 0.25, err
+
+
 def test_the_slime_follows_the_line_within_two_seconds():
     """Trail mass in a band round the line, 2 s after it was written, is
     well above the same band in a run without the pen."""
@@ -312,11 +370,13 @@ def test_the_line_is_gone_after_dry():
         f.release()
 
 
-def test_feed_makes_the_slime_eat_the_line_faster():
-    fed, unfed = _paper_field(seed=8), _paper_field(seed=8)
+@pytest.mark.parametrize("ground", sorted(GROUNDS))
+def test_feed_makes_the_slime_eat_the_line_faster(ground):
+    fold = 4 if ground == "paper" else 6
+    fed, unfed = GROUNDS[ground](seed=8), GROUNDS[ground](seed=8)
     try:
-        _drive(fed, _stroke_path(), 150, dry=20.0, feed=1.0)
-        _drive(unfed, _stroke_path(), 150, dry=20.0, feed=0.0)
+        _drive(fed, _stroke_path(), 150, dry=20.0, feed=1.0, fold=fold)
+        _drive(unfed, _stroke_path(), 150, dry=20.0, feed=0.0, fold=fold)
         left_fed = (_pen_buffer(fed)[..., 0] > 0.5).mean()
         left = (_pen_buffer(unfed)[..., 0] > 0.5).mean()
     finally:
@@ -384,11 +444,12 @@ def _lum(img):
 
 def _lums(f, hand_at, frames, mode="finger", weight=1.0, mode_at=None):
     matte, gray = _scene(f)
+    fold = (f.ink_style or {}).get("fold", 4)
     st, lums = PEN_UP, []
     for i in range(frames):
         m = mode_at(i) if mode_at else mode
         st, seg = pen_step(st, hand_at(i), m, 1 / 60, ASPECT, weight)
-        f.pen = _pen([seg] if seg else [])
+        f.pen = _pen([seg] if seg else [], fold=fold)
         f.update(matte, gray)
         lums.append(_lum(f.ink_frame(ROWS, ROW)))
     return lums
@@ -410,11 +471,13 @@ def test_a_still_scene_stays_calm():
 
 # ---------- 5. flash: the 3 a second floor, by design ----------
 
+@pytest.mark.parametrize("ground", sorted(GROUNDS))
 @pytest.mark.parametrize("case", ["scribble", "flicker", "come-and-go", "knob"])
-def test_the_pen_cannot_flash_the_frame(case):
-    f = _paper_field(seed=13)
+def test_the_pen_cannot_flash_the_frame(case, ground):
+    fold = 4 if ground == "paper" else 6
+    f = GROUNDS[ground](seed=13)
     try:
-        _drive(f, [], 30, pen_on=False)
+        _drive(f, [], 30, pen_on=False, fold=fold)
         if case == "scribble":
             # a fast zigzag at 3 Hz across most of the frame, weight full
             def at(i):
@@ -593,3 +656,23 @@ def test_the_autopilot_skips_the_air_looks_while_they_cannot_write(tmp_path):
         assert set(on) & set(AIR_LOOKS), sorted(set(on))
     else:
         assert not set(on) & set(AIR_LOOKS)
+
+
+def test_the_pen_shows_on_the_molten_ground_and_glows_only_round_its_line():
+    """molten sigil: the pen's line reads on the molten pool (the
+    perceptibility floor), folded six ways, and its glow stays a glow
+    round the line: what it lifts is a narrower band than its skirt, never
+    a pool across the frame (ALIVE pen `glow`)."""
+    base, pen = _molten_field(seed=3), _molten_field(seed=3)
+    try:
+        a = _drive(base, [], 50, pen_on=False, fold=6).astype(np.float32)
+        b = _drive(pen, _stroke_path(x0=0.42, y0=0.14), 50, feed=0.0, fold=6).astype(np.float32)
+        skirt = float((_pen_buffer(pen)[..., 1] > 0.3).mean())
+    finally:
+        base.release()
+        pen.release()
+    assert float(np.abs(a - b).mean()) > 0.75
+    w = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    lift = ((b - a) * w).sum(-1) / 255.0
+    assert skirt > 0.02
+    assert float((lift > 0.15).mean()) < 0.8 * skirt
