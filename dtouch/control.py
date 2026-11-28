@@ -129,6 +129,14 @@ def _num(v):
     return round(v, 6) if isinstance(v, float) else v
 
 
+def _look_glitch(cfg):
+    """Does this stored look turn the glitch rack on? A look keeps the rack
+    under "signal" (DESIGN.md §7) and reads it the way applying it does
+    (`bool`); a look with no such block says no."""
+    signal = cfg.get("signal") if isinstance(cfg, dict) else None
+    return isinstance(signal, dict) and bool(signal.get("glitch"))
+
+
 class Ticket:
     """One request waiting in the inbox; `reply` is set when the loop has
     handled it."""
@@ -591,12 +599,17 @@ class ControlCore:
     def _looks(self, cls):
         host = self.host
         if host.mode is not None and cls.id == host.mode.id and host.all_presets:
-            names = list(host.all_presets.keys())
+            looks = host.all_presets
         else:
-            names = list(_presets.load(host.presets_path, mode=cls.id,
-                                       builtin=getattr(cls, "BUILTIN", {})))
+            looks = _presets.load(host.presets_path, mode=cls.id,
+                                  builtin=getattr(cls, "BUILTIN", {}))
         builtin = set(getattr(cls, "BUILTIN", {}))
-        return [{"name": n, "builtin": n in builtin} for n in names]
+        # `glitch`: the look turns the glitch rack on. The rack is shared,
+        # and a look that does not name it leaves it as it is, so a page
+        # that picks looks reads this to say, or decide, whether the rack
+        # belongs on the look it picked.
+        return [{"name": n, "builtin": n in builtin,
+                 "glitch": _look_glitch(cfg)} for n, cfg in looks.items()]
 
     def _command_rows(self, cls, live_reg=None):
         rows = {}
