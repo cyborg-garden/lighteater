@@ -28,7 +28,7 @@ from dtouch.lag import (LAG, PRISM_MAX, SHAPES, activity, cover_crop, keep_step,
                         step_delay, step_prism)
 from dtouch.modes import REGISTRY, mode_by_id
 from dtouch.modes.lag import COMMAND_KEYS, LAYER_OPTIONS, LagMode
-from dtouch.panelspec import walk_spec
+from dtouch.panelspec import Section, walk_spec
 from dtouch.shell import AUTO_RELEASE_KEYS, FREE_COMMANDS, Host
 
 W, HH = 320, 180
@@ -219,6 +219,11 @@ def test_panel_has_five_knobs_and_says_how_it_differs():
              if getattr(w, "attr", "").startswith("lg_")]
     assert [w.label for w in knobs] == ["Depth", "Spread", "shape", "Flip", "layer"]
     assert [w.hand for w in knobs[:2]] == ["R", "L"]
+    # every knob sits inside a section, the five in LAG
+    spec = m.panel_spec()
+    assert all(isinstance(sec, Section) for sec in spec)
+    lag = next(sec for sec in spec if sec.title == "LAG")
+    assert [w.label for w in lag.widgets] == ["Depth", "Spread", "shape", "Flip", "layer"]
     doc = sys.modules[LagMode.__module__].__doc__
     assert "long exposure" in doc and "Echo" in doc and "BLEND" in doc
     for w in knobs:

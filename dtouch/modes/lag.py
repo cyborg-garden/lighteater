@@ -186,9 +186,9 @@ class LagMode:
                       status=str, show_when=_depth_on, tip=SHAPE_HELP),
                 Toggle("Flip", "lg_flip", on_text="on", save_key="flip",
                        apply="reset", show_when=_depth_on, tip=FLIP_HELP),
-            ]),
                 Cycle("layer", "lg_layer_idx", list(LAYER_OPTIONS), save_key="layer",
                       status=str, show_when=_depth_on, tip=LAYER_HELP),
+            ]),
         ]
 
     def commands(self):
