@@ -519,7 +519,10 @@ def test_the_air_looks_are_ink_looks_and_the_old_ones_are_untouched():
         assert name in INK_LOOKS and cfg["pen"] in ("pinch", "finger")
         assert cfg["fractal"] == cfg["fractal_on"] == LOOK_FRACTAL[name] > 0
     sigil = PhysarumMode.BUILTIN["air sigil"]
-    assert {k: v for k, v in sigil.items() if not k.startswith("pen")} == ink
+    assert {k: v for k, v in sigil.items()
+            if not k.startswith("pen") and k != "video_calm"} == ink
+    assert all(PhysarumMode.BUILTIN[n]["video_calm"] is True for n in AIR_LOOKS)
+    assert not any("video_calm" in PhysarumMode.BUILTIN[n] for n in names[:6])
     assert sigil["pen"] == "pinch" and sigil["pen_dry"] == 6.0
     assert PhysarumMode().safe_look() == "veinwork"
 
@@ -620,7 +623,7 @@ def test_the_air_looks_stay_off_the_web():
     assert d["defaults"] == {k: v for k, v in PhysarumMode.DEFAULTS.items()
                              if not k.startswith("pen")}
     for look in d["builtin"].values():
-        assert not [k for k in look if k.startswith("pen") or k.startswith("video_ease")]
+        assert not [k for k in look if k.startswith("pen") or k == "video_calm"]
 
 
 def _auto_posts(host, clock, n):
@@ -676,3 +679,60 @@ def test_the_pen_shows_on_the_molten_ground_and_glows_only_round_its_line():
     lift = ((b - a) * w).sum(-1) / 255.0
     assert skirt > 0.02
     assert float((lift > 0.15).mean()) < 0.8 * skirt
+
+
+# ---------- 8. a strobing room, through each air look's own ground ----------
+
+def _transitions(lums, step=0.1):
+    """Frames where the mean luminance has moved `step` against the way it
+    went last (WCAG 2.3.1: a flash is a pair of opposing changes of 10%)."""
+    out, lo, hi, d = [], lums[0], lums[0], 0
+    for i, v in enumerate(lums):
+        lo, hi = min(lo, v), max(hi, v)
+        if d >= 0 and hi - v >= step:
+            out.append(i)
+            d, lo, hi = -1, v, v
+        elif d <= 0 and v - lo >= step:
+            out.append(i)
+            d, lo, hi = 1, v, v
+    return out
+
+
+def _strobe_room(tmp_path, look, period=3, frames=180):
+    """The running mode on `look` with Hands on and a hand writing, while
+    the camera cuts black / white every `period` frames at 30 fps (5 a
+    second at 3). Mean luminance of each output frame (no limiter)."""
+    host, _ = _booted(tmp_path)
+    m = host.mode
+    try:
+        if m.engine != "gl":
+            pytest.skip("no GL context available (CI)")
+        host.ui.hands = True
+        assert host._apply_look(look, PhysarumMode.BUILTIN[look])
+        grey = np.full((108, 192, 3), 128, np.uint8)
+        for _ in range(45):                     # the paper fades in, the mold grows
+            m.step(grey, None, 1 / 30)
+        lums = []
+        for i in range(frames):
+            t = i / 30.0
+            host.hands = Hands(right=_hand(0.5 + 0.3 * math.sin(2.1 * t),
+                                           0.5 + 0.25 * math.sin(4.2 * t)), enabled=True)
+            cam = np.full((108, 192, 3), 255 if (i // period) % 2 else 0, np.uint8)
+            o = m.step(cam, None, 1 / 30)
+            lums.append(_lum(o[..., ::-1]))
+        return lums
+    finally:
+        m.really_stop()
+
+
+@pytest.mark.parametrize("look", AIR_LOOKS)
+def test_a_strobing_room_does_not_strobe_an_air_look(tmp_path, look):
+    """Calm by design, not by the shell's limiter: a camera that strobes 5
+    times a second moves no air look's frame by 10% in a frame, and makes
+    at most 2 flashes in any second (under the 3 a second floor)."""
+    lums = _strobe_room(tmp_path, look)
+    steps = [abs(b - a) for a, b in zip(lums, lums[1:])]
+    assert max(steps) < 0.1, (look, max(steps))
+    tr = _transitions(lums)
+    worst = max((sum(1 for k in tr if s <= k < s + 30) for s in range(len(lums))), default=0)
+    assert worst <= 4, (look, worst, tr)

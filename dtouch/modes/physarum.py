@@ -41,7 +41,8 @@ sigil looks) puts a pen in the ink: a pinched fingertip (or any index
 fingertip, as "finger") writes a tapering brush line, the ink's fold makes
 it a sigil, and the slime grows along it and eats it (dtouch.alive
 pen_step, shaders/alive/pen.frag). With no hands, or the pen off, the ink is
-exactly the look without it.
+exactly the look without it. Their camera ground is eased (VIDEO_CALM), so a
+strobing room cannot flash through them.
 
 Two engines run the same model behind the same contract: the GPU field
 (dtouch.physarum_gl — millions of agents on the full grid, moderngl
@@ -196,6 +197,13 @@ INK_LOOKS = ("inkblot",) + AIR_LOOKS
 # with one of WEB_SKIP_KEYS, out of the looks.json the site vendors; and
 # the autopilot leaves them out while they cannot write (auto_skip).
 WEB_SKIP_KEYS = ("pen",)
+# A look with video_calm (the air looks) shows the camera ground calm, by
+# design and not by the shell's limiter: the feed eases toward each new
+# frame over `ease` seconds, so a strobing room or a cut in the light
+# moves the ground a little each frame and never flashes it, and on the
+# molten pool the veil is `mix` times as bright as the Video mix slider
+# says. The paper's grey print reads the same eased feed.
+VIDEO_CALM = {"ease": 0.5, "mix": 0.7}
 # The CPU fallback does not run the fractal veins (fractal_available() is
 # the GPU engine only). Its budget is already spent (~21 ms/frame for 100k
 # agents on the 576 grid), and the look is carried by passes numpy cannot
@@ -366,7 +374,8 @@ class PhysarumMode:
                           weave=0.7, evolve=0.5, react=0.7, depth=LOOK_DEPTH["air sigil"],
                           fractal=LOOK_FRACTAL["air sigil"], fractal_on=LOOK_FRACTAL["air sigil"],
                           video_bg=True, ink_paper=True, ink_fold=4,
-                          pen="pinch", pen_weight=0.5, pen_dry=6.0, pen_feed=0.5),
+                          pen="pinch", pen_weight=0.5, pen_dry=6.0, pen_feed=0.5,
+                          video_calm=True),
         # any fingertip in view writes, thin and quick, mirrored once: a
         # trace of how the hands moved, for a dancer who never pinches
         "air trace": dict(point_bg="veins", point_fg="fingers", palette="violet",
@@ -374,7 +383,8 @@ class PhysarumMode:
                           weave=0.7, evolve=0.5, react=0.7, depth=LOOK_DEPTH["air trace"],
                           fractal=LOOK_FRACTAL["air trace"], fractal_on=LOOK_FRACTAL["air trace"],
                           video_bg=True, ink_paper=True, ink_fold=2,
-                          pen="finger", pen_weight=0.3, pen_dry=3.0, pen_feed=0.3),
+                          pen="finger", pen_weight=0.3, pen_dry=3.0, pen_feed=0.3,
+                          video_calm=True),
         # the molten ink, folded six ways over the camera: a fingertip lays
         # chrome lines that glow in the pool and are eaten fast
         "molten sigil": dict(point_bg="veins", point_fg="fingers", palette="violet",
@@ -383,7 +393,8 @@ class PhysarumMode:
                              fractal=LOOK_FRACTAL["molten sigil"],
                              fractal_on=LOOK_FRACTAL["molten sigil"],
                              video_bg=True, ink_fold=6,
-                             pen="finger", pen_weight=0.6, pen_dry=8.0, pen_feed=0.7),
+                             pen="finger", pen_weight=0.6, pen_dry=8.0, pen_feed=0.7,
+                             video_calm=True),
     }
 
     # The autopilot may re-cast onto the ink looks too (the owner's call,
@@ -529,6 +540,10 @@ class PhysarumMode:
         # follows the performer (fold_side).
         self.ink_paper = False
         self.ink_fold = 0
+        # the camera ground eased (VIDEO_CALM) while a look asks for it
+        self.video_calm = False
+        self._calm_cam = None
+        self._frame_dt = 1.0 / 30.0
         self._fold = FOLD_START
         self._fold_fresh = False     # a fold just turned on: snap to the performer
         # flash safety (ALIVE["style"]): what the paper shows flips at most
@@ -946,6 +961,8 @@ class PhysarumMode:
         if fold and fold != self.ink_fold:
             self._fold_fresh = True
         self.ink_fold = fold
+        # the calm camera ground rides the look too (the air looks)
+        self.video_calm = cfg.get("video_calm") is True
         # a look of the performer's own: no ink landing to undo or still to do
         self._ink_landed = None
         self._land_wanted = False
@@ -1120,6 +1137,7 @@ class PhysarumMode:
         # network's CHARACTER (vein width, mesh scale) never changed.
         # Our own design: this mode's own parameters, no external tables.
         self._t += dt
+        self._frame_dt = dt
         self._orbit_t += dt
         weave_base = weave
         extra_jitter = 0.0
@@ -1569,6 +1587,12 @@ class PhysarumMode:
             # the desktop's one video toggle reads as the browser's veil:
             # the feed through the palette, as bright as the mix slider says
             bg = "veil"
+            if self.video_calm:
+                cam = self._calm_ground(cam)
+                if not self.ink_paper:
+                    mix *= VIDEO_CALM["mix"]
+        if cam is None or not self.video_calm:
+            self._calm_cam = None
         if self._rack_gl_ok and self.host is not None and bool(self._ui("glitch", False)):
             self._ink_none = False
             out = self._ink_gpu_rack(pf, rows, row, cam, bg, mix, rw, rh)
@@ -1580,6 +1604,18 @@ class PhysarumMode:
         if img is not None:
             self.ink_frames += 1
         return img
+
+    def _calm_ground(self, cam):
+        """The camera ground eased toward this frame over VIDEO_CALM's
+        `ease` (VIDEO_CALM above): a first frame, or a new size, starts
+        from itself."""
+        held = self._calm_cam
+        if held is None or held.shape != cam.shape:
+            self._calm_cam = cam.astype(np.float32)
+            return cam
+        k = 1.0 - float(np.exp(-max(self._frame_dt, 0.0) / VIDEO_CALM["ease"]))
+        cv2.accumulateWeighted(cam, held, k)
+        return held.astype(np.uint8)
 
     def _ink_gpu_rack(self, pf, rows, row, cam, bg, mix, rw, rh):
         """SIGNAL over the ink without leaving the GPU: the ink lands in the
