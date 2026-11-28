@@ -287,6 +287,36 @@ def test_a_still_body_in_sensor_noise_settles_and_stays_calm():
     assert np.mean(steps) < 0.25, np.mean(steps)
 
 
+class _FlickerMatte:
+    """A person matte on a noisy camera: the body is steady, but along its
+    edge the confidence jumps by up to 0.35 either way every frame (what
+    the selfie segmenter does under sensor noise)."""
+
+    def __init__(self, mask, seed=2):
+        self.soft = cv2.GaussianBlur(mask, (0, 0), 3.0)
+        self.edge = (self.soft > 0.05) & (self.soft < 0.95)
+        self.rng = np.random.default_rng(seed)
+
+    def compute(self, frame_bgr):
+        j = self.rng.uniform(-0.35, 0.35, self.soft.shape).astype(np.float32)
+        return np.clip(self.soft + j * self.edge, 0.0, 1.0)[..., None]
+
+
+def test_a_still_body_holds_still_while_the_person_matte_flickers():
+    rng = np.random.default_rng(1)
+    m = _mode()
+    _as_person(m)
+    m.mat = _FlickerMatte(_figure_mask())
+    still = _still_frame()
+    frames = _run(m, 240, lambda i: _noisy(still, 3.0, rng))
+    tail = frames[-60:]
+    steps = [_mad(a, b) for a, b in zip(tail, tail[1:])]
+    assert np.mean(steps) < 0.25, np.mean(steps)
+    # and it is still a sand body, not a matte eased away to nothing (the
+    # stub's edge is soft, so the bar is under the crisp matte's 0.5)
+    assert _corr(frames[-1], _figure_mask()) > 0.4
+
+
 # ----- 4. with sound it never settles --------------------------------------
 
 STEADY = {"amp": 0.5, "bass": 0.5, "mid": 0.4, "treble": 0.3}

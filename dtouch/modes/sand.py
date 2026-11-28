@@ -74,6 +74,14 @@ DARK_MOVE = 0.005
 DARK_HOLD = 0.7
 DARK_HINT = "too dark for the person matte: following motion"
 
+# The person matte's confidence jumps along the body's edge from frame to
+# frame under sensor noise. Sand reads a steadied copy: it follows a change
+# past STEADY_BAND over STEADY_FAST s, and the rest of the way over
+# STEADY_SLOW s, so a flicker barely moves it and a real step lands fully.
+STEADY_BAND = 0.2
+STEADY_FAST = 0.1
+STEADY_SLOW = 2.0
+
 
 class SandMode:
     """Sand on a vibrating plate as a shell plugin (Mode protocol)."""
@@ -126,6 +134,7 @@ class SandMode:
         self.dark_said = False        # the hint shows once a run
         self.backup = None            # the motion matte behind the person one
         self.matte_area = 0.0         # the share of the frame the matte used covers
+        self.steady = None            # the steadied person matte
 
     # ----- lifecycle -----
     def start(self, host):
@@ -288,6 +297,23 @@ class SandMode:
                                               self.t, fold)
         return (self.fold_state[0], self.fold_state[1])
 
+    def _steady_person(self, m, dt):
+        """The person matte, steadied (STEADY_BAND); any other matte as is."""
+        if self.matte_kind != "person":
+            self.steady = None
+            return m
+        if self.steady is None or self.steady.shape != m.shape:
+            self.steady = m.copy()
+            return self.steady
+        dt = max(dt, 0.0)
+        kf = np.float32(1.0 - np.exp(-dt / STEADY_FAST))
+        ks = np.float32(1.0 - np.exp(-dt / STEADY_SLOW))
+        band = np.float32(STEADY_BAND)
+        diff = m - self.steady
+        near = np.clip(diff, -band, band)
+        self.steady = self.steady + (diff - near) * kf + near * ks
+        return self.steady
+
     def _light_check(self, small, m, dt):
         """The matte to use this frame. With the person matte, a motion
         matte runs behind it; when the person matte has lost the performer
@@ -330,6 +356,7 @@ class SandMode:
         m = np.asarray(self.mat.compute(small), np.float32)
         if m.ndim == 3:               # the person matte is (h, w, 1)
             m = m[..., 0]
+        m = self._steady_person(m, dt)
         m = self._light_check(small, m, dt)
         self.matte_area = float(m.mean())
         f = self.flow
