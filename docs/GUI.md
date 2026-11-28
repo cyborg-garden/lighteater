@@ -3,17 +3,13 @@
 The controls can live in a browser tab while the output window shows only
 the picture. The page is a client of the control server, like the
 `lighteater` command (docs/AGENT.md), and it acts as the person at the desk,
-so opening it needs a terminal or `LIGHTEATER_AS_PERSON=1`.
+so it opens from a terminal, with `LIGHTEATER_AS_PERSON=1`, or from the app.
 
     lighteater run --gui              start the instrument and open the page
     lighteater gui                    open the page for a running instrument
     lighteater gui --skin NAME        open with this skin, and remember it
     lighteater gui --list             the skins (* marks the chosen one)
     lighteater gui --print-url        a one-time link, for a browser you pick
-
-The installed app opens the page by itself when it is opened with a double
-click: that launch is the person's own. The skin is Stage, the performance
-face, until another one is chosen with `--skin`.
 
 ## Addresses
 
