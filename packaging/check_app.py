@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Check a built LightEater app the way a person and an agent would use it.
+
+    python packaging/check_app.py dist/LightEater.app      (macOS)
+    python packaging/check_app.py dist/LightEater          (Windows, Linux)
+    python packaging/check_app.py LightEater-x86_64.AppImage
+
+It never opens a window, a camera or a microphone: every run is headless on
+the built-in synthetic picture, and the camera and microphone are switched
+off outright for the check (``LIGHTEATER_ALLOW_CAMERA=0``,
+``LIGHTEATER_ALLOW_MIC=0``). The user data and runtime folders are
+temporary ones, so a person's real looks are never touched.
+
+What it proves about the built app:
+
+1. ``LightEater --smoke`` draws a few frames of every mode and exits 0.
+2. ``lighteater-cli --smoke`` and ``doctor`` do the same with a console.
+3. A headless session started from the installed command answers every
+   verb an agent uses: sessions, status, describe, get, set, look, mode,
+   snap, stop.
+4. Circuit Bender's worker starts as a worker, not as a second instrument.
+5. A look saved by the person lands in the per-user data folder, beside
+   the autosaved state.
+6. The person-matte model is read from inside the app (when it ships one).
+
+Standard library only. Exit status 0 when everything held.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def programs(target):
+    """(app, cli) command lists for a built folder, a .app or an AppImage."""
+    target = os.path.abspath(target)
+    if target.endswith(".AppImage"):
+        # FUSE is not there on every CI box: unpack-and-run needs none
+        base = [target, "--appimage-extract-and-run"]
+        return base, base
+    if target.endswith(".app"):
+        folder = os.path.join(target, "Contents", "MacOS")
+    else:
+        folder = target
+    exe = ".exe" if os.name == "nt" else ""
+    return ([os.path.join(folder, "LightEater" + exe)],
+            [os.path.join(folder, "lighteater-cli" + exe)])
+
+
+class Check:
+    def __init__(self, target):
+        self.app, self.cli = programs(target)
+        self.tmp = tempfile.mkdtemp(prefix="lighteater-check-")
+        self.home = os.path.join(self.tmp, "home")
+        self.env = dict(os.environ)
+        self.env.update(
+            LIGHTEATER_HOME=self.home,
+            LIGHTEATER_RUNTIME=os.path.join(self.tmp, "run"),
+            LIGHTEATER_ALLOW_CAMERA="0", LIGHTEATER_ALLOW_MIC="0")
+        self.env.pop("LIGHTEATER_SESSION", None)
+        self.rows = []
+        self.session = None
+
+    def note(self, name, ok, detail=""):
+        self.rows.append({"check": name, "ok": bool(ok), "detail": str(detail)})
+        print("%s  %-34s %s" % ("ok  " if ok else "FAIL", name, detail),
+              flush=True)
+        return ok
+
+    def run(self, cmd, timeout=300, person=False):
+        env = dict(self.env)
+        if person:
+            env["LIGHTEATER_AS_PERSON"] = "1"
+        return subprocess.run(cmd, env=env, capture_output=True, text=True,
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+
+    def verb(self, *words, **kw):
+        """Run a client verb with --json; returns (exit status, reply)."""
+        done = self.run(self.cli + list(words) + ["--json"], timeout=60, **kw)
+        try:
+            return done.returncode, json.loads(done.stdout.strip() or "{}")
+        except ValueError:
+            return done.returncode, {"raw": done.stdout, "err": done.stderr}
+
+    # ----- 1 and 2: the smoke runs -----
+    def smoke(self):
+        done = self.run(self.app + ["--smoke"])
+        log = os.path.join(self.home, "lighteater.log")
+        said = done.stdout.strip() or (open(log, encoding="utf-8").read().strip()
+                                       if os.path.isfile(log) else "")
+        self.note("app --smoke", done.returncode == 0,
+                  said.splitlines()[-1] if said else "exit %d" % done.returncode)
+        if done.returncode != 0:
+            print(done.stdout, done.stderr, said, sep="\n")
+
+        done = self.run(self.cli + ["--smoke", "--json"])
+        try:
+            body = json.loads(done.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            body = {"ok": False, "modes": []}
+        drew = [m["mode"] for m in body.get("modes", []) if m.get("ok")]
+        self.note("cli --smoke", done.returncode == 0 and body.get("ok"),
+                  "drew: " + ", ".join(drew))
+        if not body.get("ok"):
+            print(done.stdout, done.stderr, sep="\n")
+
+        code, body = self.verb("doctor")
+        failed = [c["check"] for c in body.get("checks", [])
+                  if c.get("required") and not c.get("ok")]
+        gl = next((c["detail"] for c in body.get("checks", [])
+                   if c["check"] == "gl context"), "?")
+        self.note("cli doctor", code == 0 and not failed,
+                  "missing: %s" % failed if failed else "graphics: %s" % gl)
+        person = next((c for c in body.get("checks", [])
+                       if c["check"] == "mediapipe"), None)
+        if person is not None:
+            self.note("person matte packaged", True, person["detail"])
+
+    # ----- 3 to 5: a session driven through the command -----
+    def start(self, mode="dithergirl"):
+        self.session = subprocess.Popen(
+            self.cli + ["run", "--headless", "--source", "synthetic", "--mode",
+                        mode, "--res", "640x360", "--json"],
+            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, text=True)
+        line = self.session.stdout.readline()
+        try:
+            info = json.loads(line)
+        except ValueError:
+            info = {}
+        self.note("headless session starts", "port" in info,
+                  "pid %s, port %s" % (info.get("pid"), info.get("port"))
+                  if info else line.strip())
+        return bool(info)
+
+    def wait_for(self, what, test, timeout=30.0):
+        end = time.time() + timeout
+        last = None
+        while time.time() < end:
+            code, last = self.verb("status")
+            if code == 0 and test(last):
+                return True, last
+            time.sleep(0.5)
+        return False, last
+
+    def drive(self):
+        ok, st = self.wait_for("frames", lambda s: s.get("frame", 0) > 5)
+        self.note("status", ok, st.get("message", st))
+
+        code, body = self.verb("sessions")
+        self.note("sessions", code == 0 and len(body.get("sessions", [])) == 1,
+                  "%d running" % len(body.get("sessions", [])))
+
+        code, body = self.verb("describe")
+        modes = list(body.get("modes", {}))
+        self.note("describe", code == 0 and len(modes) >= 4,
+                  "modes: " + ", ".join(modes))
+        looks = [l["name"] for l in
+                 body.get("modes", {}).get("dithergirl", {}).get("looks", [])]
+
+        code, body = self.verb("get", "signal.chroma")
+        before = body.get("value")
+        code, body = self.verb("set", "signal.chroma", "14")
+        code2, after = self.verb("get", "signal.chroma")
+        self.note("set and get", code == 0 and after.get("value") == 14.0,
+                  "signal.chroma %s -> %s (%s)" % (before, after.get("value"),
+                                                   body.get("result")))
+
+        if len(looks) > 1:
+            code, body = self.verb("look", looks[1])
+            self.note("look", code == 0, body.get("message", body))
+
+        snap = os.path.join(self.tmp, "snap.png")
+        done = self.run(self.cli + ["snap", snap], timeout=60)
+        head = open(snap, "rb").read(8) if os.path.isfile(snap) else b""
+        size = os.path.getsize(snap) if os.path.isfile(snap) else 0
+        self.note("snap", done.returncode == 0 and head == PNG and size > 2000,
+                  "%d bytes of PNG" % size)
+
+        # the person saves a look: the panel is where saving happens, and
+        # saving is the person's to do, so both carry the person's credential
+        self.verb("set", "global.overlay", "panel", "--as", "human",
+                  person=True)
+        code, body = self.verb("do", "preset.save", "--as", "human",
+                               person=True)
+        presets = os.path.join(self.home, "presets.json")
+        saved = []
+        end = time.time() + 15
+        while time.time() < end and not saved:
+            try:
+                with open(presets, encoding="utf-8") as f:
+                    store = json.load(f)
+                saved = [name for m in store.get("modes", {}).values()
+                         for name in m.get("looks", {})]
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.3)
+        self.note("a saved look is in the user folder", bool(saved),
+                  "%s in %s" % (", ".join(saved) or "nothing", presets))
+        self.note("state is autosaved there too",
+                  os.path.isfile(os.path.join(self.home, "state.json")),
+                  os.path.join(self.home, "state.json"))
+        code, body = self.verb("do", "preset.save")
+        self.note("an agent cannot save a look", code == 1,
+                  body.get("reason", body.get("message", body)))
+
+        # the person's writes above took the controls; they hand back, as
+        # the rule says, before the agent moves again
+        code, body = self.verb("handback", person=True)
+        ok, st = self.wait_for("handback", lambda s: s.get("pilot") == "agent",
+                               timeout=10.0)
+        self.note("the person hands back", code == 0 and ok,
+                  "pilot: %s" % st.get("pilot"))
+
+        # Circuit Bender bends in a spawned worker: the frozen program is
+        # started a second time and must become the worker, not an app
+        code, body = self.verb("mode", "bender")
+        if code != 0:
+            print("mode bender:", body)
+        ok, st = self.wait_for("bender", lambda s: s.get("mode") == "bender")
+        time.sleep(4.0)
+        code, body = self.verb("sessions")
+        code2, st = self.verb("status")
+        self.note("bender runs, one instrument",
+                  ok and len(body.get("sessions", [])) == 1
+                  and st.get("mode") == "bender" and st.get("fps", 0) > 1,
+                  "%s, %d session(s)" % (st.get("message", st),
+                                         len(body.get("sessions", []))))
+
+    def stop(self):
+        if self.session is None:
+            return
+        code, body = self.verb("stop")
+        try:
+            rc = self.session.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            rc = None
+        self.note("stop ends the session", code == 0 and rc == 0,
+                  "exit %s" % rc)
+        self.kill()
+
+    def kill(self):
+        if self.session is not None and self.session.poll() is None:
+            self.session.kill()
+            self.session.wait(timeout=10)
+        self.session = None
+
+    def person_matte(self):
+        """The person matte from inside the app: mediapipe loads and reads
+        the model that ships in the app, with nothing downloaded."""
+        code, body = self.verb("doctor")
+        has = any(c["check"] == "mediapipe" and c["ok"]
+                  for c in body.get("checks", []))
+        if not has:
+            self.note("person matte", True, "not packaged (optional)")
+            return
+        done = self.run(self.cli + ["run", "--headless", "--source",
+                                    "synthetic", "--mode", "particles",
+                                    "--matte", "person", "--frames", "6",
+                                    "--res", "640x360", "--no-control"],
+                        timeout=180)
+        fetched = os.path.isdir(os.path.join(self.home, "models"))
+        said = (done.stdout + done.stderr).strip()
+        bad = "unavailable" in said or "Traceback" in said
+        self.note("person matte runs from the app's own model",
+                  done.returncode == 0 and not bad and not fetched,
+                  "exit %d%s" % (done.returncode,
+                                 ", downloaded a model" if fetched else ""))
+        if done.returncode != 0 or bad:
+            print(said)
+
+    def main(self):
+        try:
+            self.smoke()
+            if self.start():
+                self.drive()
+            self.stop()
+            self.person_matte()
+        finally:
+            self.kill()
+        ok = all(r["ok"] for r in self.rows)
+        print("check: %s (%d of %d)" % (
+            "the built app works" if ok else "FAILED",
+            sum(r["ok"] for r in self.rows), len(self.rows)))
+        return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    sys.exit(Check(sys.argv[1]).main())
