@@ -15,6 +15,14 @@
    "v clock": "bender/v-clock.jpg",
    "zigzag perm": "bender/zigzag-perm.jpg"
   },
+  "chrome": {
+   "gilt": "chrome/gilt.jpg",
+   "mercury": "chrome/mercury.jpg",
+   "moth": "chrome/moth.jpg",
+   "slick": "chrome/slick.jpg",
+   "tendril": "chrome/tendril.jpg",
+   "thorn": "chrome/thorn.jpg"
+  },
   "dithergirl": {
    "CCCCCC": "dithergirl/cccccc.jpg",
    "ascii": "dithergirl/ascii.jpg",
@@ -25,6 +33,15 @@
    "phosphor": "dithergirl/phosphor.jpg",
    "riemersma still": "dithergirl/riemersma-still.jpg",
    "stream-safe": "dithergirl/stream-safe.jpg"
+  },
+  "lag": {
+   "late self": "lag/late-self.jpg",
+   "liquid chrome": "lag/liquid-chrome.jpg",
+   "only now": "lag/only-now.jpg",
+   "roots": "lag/roots.jpg",
+   "slit rows": "lag/slit-rows.jpg",
+   "time tiles": "lag/time-tiles.jpg",
+   "tracking web": "lag/tracking-web.jpg"
   },
   "particles": {
    "abstract": "particles/abstract.jpg",
@@ -44,6 +61,12 @@
    "lightning": "physarum/lightning.jpg",
    "molten sigil": "physarum/molten-sigil.jpg",
    "veinwork": "physarum/veinwork.jpg"
+  },
+  "sand": {
+   "dune": "sand/dune.jpg",
+   "paper": "sand/paper.jpg",
+   "round plate": "sand/round-plate.jpg",
+   "white sand": "sand/white-sand.jpg"
   }
  },
  "size": [
