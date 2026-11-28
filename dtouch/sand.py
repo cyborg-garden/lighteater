@@ -184,9 +184,10 @@ PLATES = ("square", "round")
 # The square plate's figures, lowest pitch first: a real plate rings a
 # higher mode at a higher frequency, about as n^2 + m^2. Each is (n, m),
 # n < m; |f(n, m)| is the same figure as |f(m, n)|. Chosen by eye from a
-# contact sheet of the classic figures: each reads as its own figure at
-# 16:9, none is a plain grid, and none piles sand into a blob.
-PAIRS = ((1, 2), (2, 3), (1, 4), (3, 4), (2, 5), (4, 5), (2, 7), (5, 6), (6, 7))
+# contact sheet of the classic figures with a body in the middle: each
+# reads as its own figure at 16:9, none is a plain grid or a bulging
+# checkerboard (as (5, 6) and (6, 7) are), and none piles sand into a blob.
+PAIRS = ((1, 2), (2, 3), (1, 4), (3, 4), (2, 5), (4, 5), (2, 7), (3, 8))
 
 # The rung an untouched plate shows: the sand starts gathered on it, so an
 # empty room shows a quiet classic figure. Its lines are fine enough that a
@@ -202,7 +203,7 @@ LANDING = 4
 # strongest lines where they were.
 FORMS = {
     (1, 2): 1, (2, 3): -1, (1, 4): 1, (3, 4): -1, (2, 5): 1,
-    (4, 5): -1, (2, 7): 1, (5, 6): -1, (6, 7): 1,
+    (4, 5): -1, (2, 7): 1, (3, 8): -1,
 }
 
 # The round plate's figures, lowest pitch first, one for each square one
@@ -210,7 +211,7 @@ FORMS = {
 # zero of the Bessel function J_n on the plate's rim, so k - 1 nodal
 # circles inside it (k with n = 0). Ordered by that zero, which sets the
 # frequency.
-ROUND = ((2, 1), (0, 2), (3, 1), (4, 1), (2, 2), (3, 2), (4, 2), (2, 3), (3, 3))
+ROUND = ((2, 1), (0, 2), (3, 1), (4, 1), (2, 2), (3, 2), (4, 2), (2, 3))
 
 # The brightest a lit grain gets, as a multiple of its ink colour.
 SHADE_MAX = 1.6

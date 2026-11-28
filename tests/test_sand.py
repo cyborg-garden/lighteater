@@ -902,3 +902,13 @@ def test_the_round_plate_rings_its_own_figures():
         on_round = -np.corrcoef(d, S.round_figure(n, k, f.w, f.h).ravel())[0, 1]
         on_square = -np.corrcoef(d, S.chladni(pair[0], pair[1], f.w, f.h).ravel())[0, 1]
         assert on_round > 0.3 and on_round > on_square + 0.2, (rung, on_round, on_square)
+
+
+def test_every_rung_has_a_form_and_a_round_figure_and_the_forms_alternate():
+    """The ladder's tables agree: each square figure has its form, each
+    rung its round figure, and neighbours alternate form so a change of
+    figure moves the strongest lines."""
+    assert set(S.FORMS) == set(S.PAIRS)
+    assert len(S.ROUND) == len(S.PAIRS)
+    forms = [S.FORMS[p] for p in S.PAIRS]
+    assert all(a == -b for a, b in zip(forms, forms[1:])), forms
