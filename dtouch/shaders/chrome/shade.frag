@@ -45,13 +45,13 @@ void main() {
   // toward film A and cools the lower toward film B.
   vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
   float y = r.y + 0.3 * r.x * r.x + 0.08 * sin(TAU * u_drift);
-  float upper = 0.5 * smoothstep(0.1, -0.9, y) + 2.2 * band(y, -0.5, 0.12);
+  float upper = 0.5 * (1.0 - smoothstep(-0.9, 0.1, y)) + 2.2 * band(y, -0.5, 0.12);
   float horizon = 3.0 * band(y, -0.05, 0.03);
   float lower = 0.45 * band(y, 0.45, 0.25);
   vec3 warm = mix(u_tint, u_filmA, u_sheen);
   vec3 cool = mix(u_tint, u_filmB, u_sheen);
   // the room head on is lit from above, so a polished metal keeps its form
-  vec3 light = u_room * (0.3 + 1.4 * smoothstep(0.7, -0.7, y)) * u_tint + upper * warm + lower * cool + horizon * u_tint;
+  vec3 light = u_room * (0.3 + 1.4 * (1.0 - smoothstep(-0.7, 0.7, y))) * u_tint + upper * warm + lower * cool + horizon * u_tint;
 
   // thin film: the phase runs with the angle, so the fringes ring the
   // slopes and the silhouette; Sheen spreads them inward from the rim

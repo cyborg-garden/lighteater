@@ -19,6 +19,7 @@ mode's wiring.
 """
 import json
 import math
+import re
 from types import SimpleNamespace
 
 import cv2
@@ -209,7 +210,25 @@ def test_shaders_stay_inside_the_shared_subset(name):
     assert "browser-shared: dtouch/shaders/chrome" in body_src
     assert "#version" not in body_src and "precision " not in body_src
     assert "—" not in body_src
-    _lint_es300(name, body_src)
+    code = _lint_es300(name, body_src)
+    # smoothstep with edge0 >= edge1 is undefined in GLSL 3.30 and ES 3.00:
+    # write a falling ramp as 1.0 - smoothstep(lo, hi, x)
+    for m in re.finditer(r"smoothstep\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,", code):
+        assert float(m.group(1)) < float(m.group(2)), \
+            "%s: %s has reversed edges" % (name, m.group(0))
+
+
+def test_shader_readme_lists_every_uniform():
+    """The README's uniform lists are the browser page's contract: each one
+    names every uniform its file declares."""
+    with open("%s/README.md" % CHROME_DIR, encoding="utf-8") as fh:
+        readme = fh.read()
+    for name in ("height.frag", "fold.frag", "shade.frag"):
+        with open("%s/%s" % (CHROME_DIR, name), encoding="utf-8") as fh:
+            declared = set(re.findall(r"^uniform \w+ (u_\w+);", fh.read(), re.M))
+        line = re.search(r"`%s`: (.*?)\n\n" % re.escape(name), readme, re.S).group(1)
+        listed = set(re.findall(r"`(u_\w+)`", line))
+        assert declared <= listed, (name, sorted(declared - listed))
 
 
 def test_registered_on_a_free_key():

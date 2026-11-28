@@ -58,8 +58,8 @@ flow unit (float targets) needs too.
 `fold.frag`: `u_state`, `u_seam`, `u_foldW`, `u_crease`, `u_ripple`.
 
 `shade.frag`: `u_surf`, `u_texel`, `u_relief`, `u_void`, `u_voidSoft`,
-`u_sheen`, `u_tint`, `u_filmA`, `u_filmB`, `u_rainbow`, `u_drift`, `u_film`,
-`u_expo`.
+`u_sheen`, `u_tint`, `u_filmA`, `u_filmB`, `u_rainbow`, `u_room`, `u_drift`,
+`u_film`, `u_expo`.
 
 Changing a uniform name, a target's layout or the JSON's shape is an API
 change for the page.
