@@ -263,6 +263,7 @@
   "bleed": [0.0,0.5],
   "spread_s": 1.2,
   "reach": 1,
+  "jump": [0.08,0.04],
   "tick_hz": 30,
   "timer_max": 255,
   "off": {

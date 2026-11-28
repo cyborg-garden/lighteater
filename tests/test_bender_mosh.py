@@ -26,7 +26,7 @@ from dtouch.modes import bender as M
 from dtouch.modes.bender import BenderMode
 
 from conftest import assert_within, best_ms
-from flow_scenes import DancerScene, DotScene, backdrop, to_bgr
+from flow_scenes import DancerScene, DotScene, backdrop, to_bgr, window_room
 
 DT = 1.0 / 30.0
 W, H = 320, 180                     # the working size these tests bend at
@@ -250,6 +250,41 @@ def test_a_strobing_subject_is_not_turned_into_flashes():
     for melt, hold, block in ((1.2, 1.5, 16), (3.0, 6.0, 32), (0.2, 0.3, 8)):
         outs, bents, _ = _run(frames, melt, hold, block)
         assert _jumps([_lum(o) for o in outs]) <= _jumps([_lum(b) for b in bents])
+
+
+def _torn(out, bent):
+    """Share of pixels MOSH shows differently from the bend."""
+    return float((np.abs(out.astype(int) - bent.astype(int)).sum(-1) > 30).mean())
+
+
+@pytest.mark.parametrize("level", [0.6, 1.0])
+def test_a_pulsing_light_does_not_tear_a_still_room(level):
+    """A 25% brightness pulse at 7.5 Hz on a still room with a window
+    that clips: the flow's brightness fit cannot explain a texel that only
+    just clipped, so it reads motion there. MOSH starts its flow again on
+    a frame whose brightness jumps, so nothing tears."""
+    light, _ = window_room(*CAM)
+    m = Mosh()
+    for i in range(120):
+        k = 1.25 if (i // 2) % 2 == 0 else 1.0
+        cam = to_bgr(light * level * k)
+        b = _bent(cam)
+        out = m.step(b, cam, DT, 2.0, 1.5, 32, bleed=0.05)
+        assert _torn(out, b) == 0.0, (i, _torn(out, b))
+
+
+def test_a_slow_exposure_drift_still_lets_the_dancer_tear():
+    """Auto-exposure creeping half a percent a frame is no jump: a moving
+    dancer under it still tears the picture."""
+    scene = DancerScene(cam=CAM)
+    m = Mosh()
+    torn = []
+    for i in range(60):
+        g = scene.frame(i * DT).astype(np.float32) * (1.0 - 0.005 * i)
+        cam = np.clip(g + 0.5, 0, 255).astype(np.uint8)
+        b = _bent(cam)
+        torn.append(_torn(m.step(b, cam, DT, 2.0, 1.5, 16, bleed=0.05), b))
+    assert np.median(torn[15:]) > 0.05, np.median(torn[15:])
 
 
 def test_the_rebuild_never_jumps_the_frames_brightness():

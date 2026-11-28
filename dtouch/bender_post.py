@@ -34,7 +34,7 @@ import cv2
 import numpy as np
 
 from . import bender as B
-from .flow import FlowField, clamp_dt
+from .flow import FlowField, clamp_dt, fit_brightness, flow_luma
 
 
 def _luma(rgb):
@@ -338,6 +338,16 @@ def mosh(prev, timer, bent, flow, dt, ticks, melt, hold, block,
     return out, timer
 
 
+def jumped(luma, last):
+    """Whether the brightness jumps between two flow luma planes: the
+    flow's own fit (dtouch.flow.fit_brightness) finds a gain off 1 by more
+    than B.MOSH_JUMP[0] (either way, as a ratio) or a lift off 0 by more
+    than B.MOSH_JUMP[1]."""
+    gain, lift = fit_brightness(luma, last)
+    return (abs(math.log(gain)) > math.log1p(B.MOSH_JUMP[0])
+            or abs(lift) > B.MOSH_JUMP[1])
+
+
 class Mosh:
     """MOSH from frame to frame: the last output, the block timers, the
     shared flow over the camera, and the tick count.
@@ -347,7 +357,13 @@ class Mosh:
 
     `camera_bgr` is the camera cropped to the bend's aspect. The first frame,
     a new size or a new block size starts clean: every block healed, so
-    turning MOSH on never shows a frozen picture."""
+    turning MOSH on never shows a frozen picture.
+
+    A frame whose brightness jumps from the last (`jumped`, B.MOSH_JUMP)
+    starts the flow again, so it reads no motion that frame. The flow's
+    brightness fit cannot explain a texel that only just clipped, and a
+    pulsing light on blown highlights would otherwise read as motion and
+    leave a lasting tear on a performer who stands still."""
 
     def __init__(self):
         self.flow = FlowField()
@@ -355,6 +371,7 @@ class Mosh:
 
     def reset(self):
         self.flow.reset()
+        self.luma = None          # the last camera frame's luma plane
         self.prev = None
         self.timer = None
         self.block = None
@@ -363,7 +380,11 @@ class Mosh:
     def step(self, bent, camera_bgr, dt, melt, hold, block, freeze=False,
              wipe=None, bleed=0.0):
         dt = clamp_dt(dt)
-        self.flow.step(camera_bgr, None, dt)
+        luma = flow_luma(camera_bgr)
+        if self.luma is not None and jumped(luma, self.luma):
+            self.flow.reset()
+        self.luma = luma
+        self.flow.step_luma(luma, None, dt)
         h, w = bent.shape[:2]
         if (self.prev is None or self.prev.shape != bent.shape
                 or self.block != block):

@@ -77,6 +77,10 @@ MOSH_HOLD = (0.3, 6.0)                # seconds still before blocks return
 MOSH_BLEED = (0.0, 0.5)               # share of the live bend a moving block takes a frame
 MOSH_SPREAD_S = 1.2                   # each block waits up to this much longer
 MOSH_REACH = 1                        # blocks: a block takes the longest drag this near
+# A frame whose brightness jumps (the flow's fitted gain off 1 by more than
+# this share, or its lift off 0 by more than this luma) starts MOSH's flow
+# again, so a strobe or a pulsing light on clipped highlights is not motion.
+MOSH_JUMP = (0.08, 0.04)
 MOSH_TICK_HZ = 30                     # the stillness timer counts these
 MOSH_TIMER_MAX = 255                  # ticks: the timer saturates here (8.5 s)
 # The mosh looks, the default first. Each rides a whole sensor look, so the
