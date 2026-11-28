@@ -129,6 +129,17 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+# Linux: the C++ runtime stays the host's. glcontext loads the host's
+# libGL or libEGL, and Mesa's drivers behind them are built with the
+# host's compiler; a copy from the older build machine, loaded first,
+# makes them fail with "GLIBCXX_3.4.3x not found". The wheels that need
+# it link the system copy, and every glibc 2.35 desktop has one at least
+# that new.
+HOST_LIBS = ("libstdc++.so", "libgcc_s.so")
+if sys.platform.startswith("linux"):
+    a.binaries = [b for b in a.binaries
+                  if not os.path.basename(b[0]).startswith(HOST_LIBS)]
+
 
 def scripts_without(name):
     """The run-time hooks and one of the two entry scripts: a program runs

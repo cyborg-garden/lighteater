@@ -162,6 +162,25 @@ jobs:
           LIGHTEATER_HOME="$RUNNER_TEMP/appimage-home" \
             "$APPIMAGE" --appimage-extract-and-run --smoke
 
+      - name: Smoke the AppImage on a newer Linux (Linux)
+        # Ubuntu 24.04's Mesa is built with a newer compiler than this
+        # 22.04 machine's; the AppImage only draws there if it uses the
+        # host's C++ runtime and carries none of its own
+        if: runner.os == 'Linux'
+        run: |
+          APPIMAGE="$(basename "$(ls dist/*.AppImage)")"
+          docker run --rm -v "$PWD/dist:/dist:ro" \
+            -e LIGHTEATER_HOME=/tmp/home -e LIGHTEATER_RUNTIME=/tmp/run \
+            -e LIGHTEATER_ALLOW_CAMERA=0 -e LIGHTEATER_ALLOW_MIC=0 \
+            -e APPIMAGE_NAME="$APPIMAGE" \
+            ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b \
+            bash -euc '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+                --no-install-recommends libgl1 libegl1 libegl-mesa0 \
+                libgl1-mesa-dri libglib2.0-0t64 libportaudio2 >/dev/null
+              cd /tmp && "/dist/$APPIMAGE_NAME" --appimage-extract-and-run --smoke'
+
       - name: Clean up the signing files
         if: always()
         run: |

@@ -330,3 +330,29 @@ def test_windows_command_lookup_finds_the_console_program(tmp_path):
     assert check_app.windows_command(str(tmp_path / sub)) == "lighteater.cmd"
     # the folder with the exes in it: the windowed app wins
     assert check_app.windows_command(str(tmp_path)) == "LightEater.exe"
+
+
+# ----- Linux: the host's own C++ runtime -----
+
+def test_linux_build_leaves_the_cpp_runtime_to_the_host():
+    """The host's Mesa drivers are loaded into the app and need a C++
+    runtime at least as new as the one they were built with. A copy from
+    the older build machine, loaded first, makes them fail with
+    "GLIBCXX_3.4.3x not found", and no graphics context can be made."""
+    spec = _text("packaging", "LightEater.spec")
+    m = re.search(r"HOST_LIBS = \(([^)]*)\)", spec)
+    assert m, "the spec names no libraries to leave to the host"
+    names = re.findall(r'"([^"]+)"', m.group(1))
+    assert "libstdc++.so" in names and "libgcc_s.so" in names
+    assert spec.index("a.binaries = [") < spec.index("coll = COLLECT(")
+
+
+def test_check_app_finds_a_carried_cpp_runtime(tmp_path):
+    check_app = _load("check_app")
+    lib = tmp_path / "_internal"
+    lib.mkdir()
+    (lib / "libpython3.12.so.1.0").write_bytes(b"\x7fELF")
+    assert check_app.carried_host_libs(str(tmp_path)) == []
+    (lib / "libstdc++.so.6").write_bytes(b"\x7fELF")
+    assert check_app.carried_host_libs(str(tmp_path)) == [
+        os.path.join("_internal", "libstdc++.so.6")]

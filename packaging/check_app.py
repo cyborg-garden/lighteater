@@ -26,6 +26,8 @@ What it proves about the built app:
    PATH folder runs the console program and prints its answer.
 8. On macOS, Info.plist's LSMinimumSystemVersion is at least the newest
    minimum any binary in the bundle asks for.
+9. On Linux, the folder carries no C++ runtime (libstdc++, libgcc_s):
+   the host's Mesa drivers need the host's own.
 
 Standard library only. Exit status 0 when everything held.
 """
@@ -152,6 +154,22 @@ def bundle_min_macos(root):
             if found and (worst is None or found > worst):
                 worst, where = found, path
     return worst, where
+
+
+# ----- Linux: what the host must bring -----
+
+HOST_LIBS = ("libstdc++.so", "libgcc_s.so")
+
+
+def carried_host_libs(root):
+    """The libraries under `root` that should be the host's, relative to
+    it (packaging/LightEater.spec says why)."""
+    out = []
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if name.startswith(HOST_LIBS):
+                out.append(os.path.relpath(os.path.join(dirpath, name), root))
+    return sorted(out)
 
 
 # what Windows tries, in order, for a command typed with no ending
@@ -372,6 +390,15 @@ class Check:
             self.session.wait(timeout=10)
         self.session = None
 
+    # ----- 9: Linux, the C++ runtime is the host's -----
+    def linux_host_libs(self):
+        if not sys.platform.startswith("linux") \
+                or not os.path.isdir(self.target):
+            return
+        carried = carried_host_libs(self.target)
+        self.note("C++ runtime left to the host", not carried,
+                  ", ".join(carried) or "none carried")
+
     # ----- 8: macOS, the system the bundle says it opens on -----
     def macos_minimum(self):
         """Info.plist's LSMinimumSystemVersion is at least what every
@@ -447,6 +474,7 @@ class Check:
             self.stop()
             self.windows_path()
             self.macos_minimum()
+            self.linux_host_libs()
             self.person_matte()
         finally:
             self.kill()
