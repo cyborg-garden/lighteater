@@ -141,6 +141,22 @@ def perf_reference():
     return reference_ms()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _private_user_folders_for_shared_fixtures(tmp_path_factory):
+    """Data and runtime folders for what runs before a test's own.
+
+    A module-scoped fixture is set up before the per-test folders below,
+    and building a mode there can read a user folder path (Chrome looks
+    for the person model). Those fixtures get a folder for the whole run;
+    every test still gets its own on top of it."""
+    base = tmp_path_factory.mktemp("lighteater-shared")
+    mp = pytest.MonkeyPatch()
+    mp.setenv("LIGHTEATER_HOME", str(base / "home"))
+    mp.setenv("LIGHTEATER_RUNTIME", str(base / "run"))
+    yield
+    mp.undo()
+
+
 @pytest.fixture(autouse=True)
 def _private_user_folders(tmp_path_factory, monkeypatch):
     """Every test gets its own data and runtime folders.
