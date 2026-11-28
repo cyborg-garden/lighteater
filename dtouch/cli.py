@@ -15,6 +15,8 @@
     lighteater cue FILE|-             play a cue list (docs/AGENT.md)
     lighteater recipes                the named, tested cue lists that ship
     lighteater recipe NAME [--over S] play one, stretched to S seconds
+    lighteater mcp                    serve the instrument as MCP tools (stdio)
+    lighteater guide                  print the agent guide (docs/AGENT.md)
     lighteater handback               the person hands the controls to the agent
     lighteater stop                   end a running instrument
     lighteater doctor                 check this install
@@ -56,7 +58,7 @@ from .modes.physarum import PhysarumMode
 from .shell import Host
 
 VERBS = ("run", "sessions", "describe", "status", "get", "set", "do", "mode",
-         "look", "snap", "watch", "cue", "recipes", "recipe",
+         "look", "snap", "watch", "cue", "recipes", "recipe", "mcp", "guide",
          "handback", "stop", "doctor")
 HEADLESS_FPS = 30.0
 
@@ -928,6 +930,28 @@ def cmd_recipe(args):
                    % (r.get("message"), recipe["name"], recipe["title"]))
 
 
+def guide_path():
+    """Where docs/AGENT.md is: beside the package in a checkout or an
+    editable install."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(os.path.dirname(here), "docs", "AGENT.md")
+
+
+def cmd_guide(args):
+    """Print the agent guide, or with --path where it is."""
+    path = guide_path()
+    if args.path:
+        print(path)
+        return 0 if os.path.isfile(path) else 2
+    try:
+        with open(path, encoding="utf-8") as f:
+            sys.stdout.write(f.read())
+    except OSError as e:
+        raise ClientError("the guide is not installed here (%s); it is "
+                          "docs/AGENT.md in the LightEater checkout" % e)
+    return 0
+
+
 def cmd_doctor(args):
     """Check this install without opening a window, a camera or a mic."""
     import importlib.util
@@ -1090,6 +1114,14 @@ def build_parser():
     p.add_argument("--print", dest="print_cues", action="store_true",
                    help="print the cue list it becomes; ask nothing")
     p.set_defaults(fn=cmd_recipe)
+    sub.add_parser("mcp", add_help=False,
+                   help="serve the running instrument as MCP tools on "
+                        "stdio (`mcp --print-config` for the .mcp.json "
+                        "entry)")
+    p = sub.add_parser("guide", help="print the agent guide (docs/AGENT.md)")
+    p.add_argument("--path", action="store_true",
+                   help="print where the guide is, not the guide")
+    p.set_defaults(fn=cmd_guide)
     sub.add_parser("handback", parents=[common],
                    help="the person hands the controls to the agent (needs "
                         "a terminal or LIGHTEATER_AS_PERSON=1)"
@@ -1110,6 +1142,9 @@ def main(argv=None):
         return run_instrument(argv)
     if argv[0] == "run":
         return run_instrument(argv[1:])
+    if argv[0] == "mcp":
+        from . import mcp
+        return mcp.main(argv[1:])
     args = build_parser().parse_args(argv)
     try:
         return args.fn(args)
