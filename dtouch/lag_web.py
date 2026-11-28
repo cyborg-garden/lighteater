@@ -4,9 +4,10 @@ The look is TouchDesigner's blob-tracking plexus: small corner brackets
 around each moving part, a tiny id beside each, and thin curved lines
 between near ones that fade in and out as the parts come and go. It reads
 the same fresh motion the delay map reads (dtouch.lag_gl, the flow grid),
-weighted by the square of the flow's speed so a body's fastest parts
-(its leading hands, feet, head) stand out over the trail it leaves, so
-the web sits on whatever is arriving late.
+weighted by the flow's speed, and again by that speed's share of the
+frame's fastest, so a body's fastest parts (its leading hands, feet,
+head) stand out over the trail it leaves, and the web sits on whatever
+is arriving late.
 
 Calm by design:
   - a part needs `birthFrames` frames of motion in a row before its box
@@ -48,8 +49,8 @@ WEB = {
     # it) is the same part, and dropped
     "overlap": 0.1,
     # a part weaker than this share of the strongest is the trail a faster
-    # part leaves (the speed squared puts a trail at half speed at a
-    # quarter), and gets no box
+    # part leaves (motion_map puts a trail at half speed at a quarter), and
+    # gets no box
     "peakShare": 0.35,
     # at most this many parts at once, the strongest first
     "maxParts": 22,
@@ -60,7 +61,7 @@ WEB = {
     "minBox": 6,
     # a detection matches a track within this distance (height units, so
     # x is scaled by the aspect)
-    "gate": 0.08,
+    "gate": 0.12,
     # frames of motion in a row before a box shows
     "birthFrames": 4,
     # at most this many boxes show at once
@@ -133,13 +134,16 @@ def _toward(current, target, dt, rise, fall):
 def motion_map(fresh, floor, flow, dt, width):
     """What the web tracks, at the flow grid: fresh motion above the
     motion floor (as the delay map takes it; 0..1, it saturates over a
-    moving body and lingers on the trail it leaves) times the square of the
-    flow's speed in units of `speedFull` flow texels a frame (held under
-    2), so a body's fastest, leading parts stand out as peaks (hands, feet,
-    a head) and the slower trail behind them falls away."""
+    moving body and lingers on the trail it leaves) times the flow's speed
+    in units of `speedFull` flow texels a frame (held under 2), times that
+    speed over the fastest moving texel's. So a body's fastest, leading
+    parts stand out as peaks (hands, feet, a head), a trail at half their
+    speed weighs a quarter of them, and a slow scene keeps its level."""
     speed = np.hypot(flow[..., 0], flow[..., 1]) * max(float(dt), 1e-6) * width
     above = np.maximum(np.asarray(fresh, np.float32) - float(floor), 0.0)
-    return above * np.minimum(speed / WEB["speedFull"], 2.0) ** 2
+    r = np.minimum(speed / WEB["speedFull"], 2.0)
+    top = float((r * (above > 0.0)).max()) if above.size else 0.0
+    return above * r * (r / top) if top > 1e-6 else above * 0.0
 
 
 def _box_iou(a, b):
