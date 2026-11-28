@@ -16,6 +16,8 @@
   ],
   "constants": {
    "rise_per_s": 2.0,
+   "pour_area": 0.04,
+   "rise_min_per_s": 0.5,
    "body_floor": 0.3,
    "body_pillow": 0.4,
    "body_luma": 0.3,

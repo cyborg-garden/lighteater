@@ -39,8 +39,11 @@ flow unit (float targets) needs too.
    the matte, a wide blur of it so limbs come up round, and the blurred luma;
    then eased over 50 ms) and uploads it, and steps the flow unit.
 2. `height.frag` runs once per sim step (`substeps`: about 90 a second).
-   Metal rises toward the source at most `rise_per_s`, runs down its own slope
-   and back along the flow, and what is off the body fades by `keep`. Motion
+   Metal rises toward the source at most `u_rise` a step: `rise_per_s`, or
+   slower while a big body pours in at once (the host keeps an estimate of
+   the metal that has arrived, `dtouch.chrome.pour_step`). It runs down its
+   own slope and back along the flow, and what is off the body fades by
+   `keep`. Motion
    faster than `wave_deadband` pushes a damped wave down; a spring levels it.
 3. `fold.frag` unions the state with its mirror about the seam (the matte's
    centroid, eased) with weights for off, 2 and 4 that fade over
@@ -66,8 +69,10 @@ change for the page.
 
 ## Flash
 
-Nothing here can cut: the metal pours in over half a second, a fold change
-fades over `fold_fade_s`, the light and film drift at a few hundredths of a
-cycle a second, and the exposure gain moves with a 1.6 s time constant.
-Interior metal facing the viewer is near black, so even a body filling the
-frame stays dark on average.
+Nothing here can cut: a body stepping in pours in over a quarter to half a
+second, slower the more of the frame it fills, and it is level while it
+rises, so the oil-slick edge (which needs the metal to fall away) only rings
+its silhouette; a fold change fades over `fold_fade_s`, the light and film
+drift at a few hundredths of a cycle a second, and the exposure gain moves
+with a 1.6 s time constant. Interior metal facing the viewer is near black,
+so even a body filling the frame stays dark on average.

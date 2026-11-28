@@ -494,6 +494,44 @@ def test_every_look_steps_in_without_a_colour_wash(look):
     assert float(_lum(frames[-1]).mean()) > 0.03, "the performer did appear"
 
 
+def test_pour_rate_slows_only_for_a_big_entrance():
+    """The rise rate is full while little metal is still to come (a limb
+    that moves) and slows when a big body steps in at once."""
+    T = C.CHROME
+    assert C.pour_rate(0.0) == C.pour_rate(T["pour_area"]) == T["rise_per_s"]
+    assert T["rise_min_per_s"] <= C.pour_rate(0.2) < 0.5 * T["rise_per_s"]
+    assert C.pour_rate(5.0) == T["rise_min_per_s"]
+    src = np.zeros((4, 4), np.float32)
+    src[:2] = 0.8                       # half the frame, 0.4 of height to come
+    arrived, rate = C.pour_step(None, src, keep=0.5, dt=0.1)
+    assert rate == C.pour_rate(0.4)
+    assert np.allclose(arrived[:2], 0.1 * rate) and np.allclose(arrived[2:], 0.0)
+    small = np.zeros((4, 4), np.float32)
+    small[0, 0] = 0.5                   # a limb: little to come, full rate
+    assert C.pour_step(None, small, keep=0.5, dt=0.1)[1] == T["rise_per_s"]
+    left, _ = C.pour_step(arrived, np.zeros_like(src), keep=0.5, dt=0.1)
+    assert np.allclose(left[:2], 0.05 * rate)
+
+
+def test_a_body_filling_the_frame_pours_in_over_many_frames():
+    """A body that fills much of the frame comes up gradually: no frame adds
+    more than a fifth of the brightness it has a second later, so the pour
+    spreads over at least five frames instead of landing in two."""
+    empty = np.full((180, 320, 3), 18, np.uint8)
+    big = cv2.resize(_big_body()[0], (160, 90))
+    big = cv2.resize(cv2.dilate(big, np.ones((25, 25), np.uint8)), (320, 180))
+    m = _mode(res=(384, 216))
+    try:
+        frames = _run(m, [empty] * 10 + [big] * 40)
+    finally:
+        m.stop()
+    lums = [float(_lum(f).mean()) for f in frames]
+    settled = lums[10 + FPS]
+    assert settled > 0.03
+    step = max(b - a for a, b in zip(lums, lums[1:]))
+    assert step < 0.2 * settled, [round(v, 3) for v in lums[9:30]]
+
+
 def test_a_flat_chest_held_through_a_drift_cycle_stays_smooth():
     """A broad, evenly lit torso held still with fresh sensor noise, for
     longer than one cycle of the light's drift: at every phase its inside

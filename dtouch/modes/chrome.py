@@ -93,6 +93,7 @@ class ChromeMode:
         self.bass = 0.0
         self.treble = 0.0
         self.src = None               # the eased body source (dtouch.chrome.smooth_source)
+        self.arrived = None           # the metal poured so far (dtouch.chrome.pour_step)
 
     # ----- lifecycle -----
     def start(self, host):
@@ -238,6 +239,7 @@ class ChromeMode:
         mp = C.melt_params(self._ui("cr_melt"), self.bass)
         src = C.smooth_source(self.src, C.body_source(luma, matte, mp["blur"]), dt)
         self.src = src
+        self.arrived, rise = C.pour_step(self.arrived, src, C.per_step(mp["keep"], dt), dt)
         self.seam = C.seam_step(self.seam, C.matte_centroid(matte[::4, ::4]), dt)
         fold = self.fold()
         if self.fold_w is None:
@@ -247,7 +249,7 @@ class ChromeMode:
 
         n, step_s = C.substeps(dt)
         sim = dict(keep=C.per_step(mp["keep"], step_s),
-                   rise=T["rise_per_s"] * step_s,
+                   rise=rise * step_s,
                    slide=mp["slide"] * step_s * 30.0,
                    drag=mp["drag"],
                    c2=T["wave_c2"],

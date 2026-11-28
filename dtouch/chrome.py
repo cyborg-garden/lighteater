@@ -30,8 +30,11 @@ FOLD_LABELS = ("off", "2", "4")
 
 CHROME = {
     # pouring: the body's height rises at most this much a second (0..1), so
-    # a performer who steps in pours in over half a second, never cuts
-    "rise_per_s": 2.0,
+    # a limb that moves comes up within a few frames. While more than
+    # `pour_area` of height (the frame's mean) is still to come, a big body
+    # stepping in at once, the rate falls in proportion, down to
+    # `rise_min_per_s`: the bigger the entrance, the slower it pours
+    "rise_per_s": 2.0, "pour_area": 0.04, "rise_min_per_s": 0.5,
     # the source: the body's height is a floor, a pillow (a dome over the
     # matte's distance to its edge, reaching full height `pillow_reach` sim
     # texels in, so a limb or a whole torso comes up round like poured
@@ -158,6 +161,30 @@ def smooth_source(prev, src, dt, table=None):
         return src
     a = 1.0 - math.exp(-max(float(dt), 0.0) / t["src_tau"])
     return (prev + (src - prev) * a).astype(np.float32)
+
+
+def pour_rate(deficit, table=None):
+    """The rise rate (height a second) for a frame whose mean height still
+    to come is `deficit`: full up to `pour_area`, then slower in proportion,
+    never under `rise_min_per_s`."""
+    t = CHROME if table is None else table
+    d = max(float(deficit), 0.0)
+    if d <= t["pour_area"]:
+        return t["rise_per_s"]
+    return max(t["rise_per_s"] * t["pour_area"] / d, t["rise_min_per_s"])
+
+
+def pour_step(arrived, src, keep, dt, table=None):
+    """One frame of the host's estimate of the metal that has arrived:
+    height.frag's pour rule without the run and the drag. `arrived` None
+    starts from no metal; `keep` is what metal off the body keeps this
+    frame. Returns (arrived, rate): the rate (height a second) this frame
+    pours at, from what was still to come before it."""
+    if arrived is None or arrived.shape != src.shape:
+        arrived = np.zeros_like(src, dtype=np.float32)
+    rate = pour_rate(float(np.maximum(src - arrived, 0.0).mean()), table)
+    arrived = np.maximum(arrived * keep, np.minimum(src, arrived + rate * max(float(dt), 0.0)))
+    return arrived.astype(np.float32), rate
 
 
 def matte_centroid(matte):
