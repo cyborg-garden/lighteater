@@ -187,10 +187,11 @@ FRACTAL_DEFAULT = 0.0
 # switch when it names it; every other look leaves it alone (DEFAULTS has no
 # video_bg, so apply="keep" holds). It is a look, never the landing.
 # The air sigil looks (the pen in the ink, dtouch.alive pen_step) are ink
-# looks too: inkblot with a pen, a quicker trace on a two-fold, and the
-# molten ink folded six ways. Each writes only with Hands on; without hands
-# each is its ink look, untouched.
-AIR_LOOKS = ("air sigil", "air trace", "molten sigil")
+# looks too: the molten ink folded six ways (first: any fingertip writes,
+# so it answers a dancer who never pinches), inkblot with a pinch pen, and
+# a quicker trace on a two-fold. Each writes only with Hands on; without
+# hands each is its ink look, untouched.
+AIR_LOOKS = ("molten sigil", "air sigil", "air trace")
 INK_LOOKS = ("inkblot",) + AIR_LOOKS
 # The air looks are desktop only. The browser page has no hands and no pen
 # pass, so dtouch.physarum_looks keeps them, and every look key starting
@@ -367,6 +368,16 @@ class PhysarumMode:
                           weave=0.7, evolve=0.5, react=0.7, depth=LOOK_DEPTH["inkblot"],
                           fractal=LOOK_FRACTAL["inkblot"], fractal_on=LOOK_FRACTAL["inkblot"],
                           video_bg=True, ink_paper=True, ink_fold=4),
+        # the molten ink, folded six ways over the camera: a fingertip lays
+        # chrome lines that glow in the pool and are eaten fast
+        "molten sigil": dict(point_bg="veins", point_fg="fingers", palette="violet",
+                             matte="auto", food=0.35, gain=1.0, decay=0.94, exposure=3.5,
+                             weave=0.7, evolve=0.5, react=0.7, depth=LOOK_DEPTH["molten sigil"],
+                             fractal=LOOK_FRACTAL["molten sigil"],
+                             fractal_on=LOOK_FRACTAL["molten sigil"],
+                             video_bg=True, ink_fold=6,
+                             pen="finger", pen_weight=0.6, pen_dry=8.0, pen_feed=0.7,
+                             video_calm=True),
         # inkblot with a pen in it: a pinch writes a brush line in the
         # air, folded into a sigil the slime grows along and eats (AIR_LOOKS)
         "air sigil": dict(point_bg="veins", point_fg="fingers", palette="violet",
@@ -385,16 +396,6 @@ class PhysarumMode:
                           video_bg=True, ink_paper=True, ink_fold=2,
                           pen="finger", pen_weight=0.3, pen_dry=3.0, pen_feed=0.3,
                           video_calm=True),
-        # the molten ink, folded six ways over the camera: a fingertip lays
-        # chrome lines that glow in the pool and are eaten fast
-        "molten sigil": dict(point_bg="veins", point_fg="fingers", palette="violet",
-                             matte="auto", food=0.35, gain=1.0, decay=0.94, exposure=3.5,
-                             weave=0.7, evolve=0.5, react=0.7, depth=LOOK_DEPTH["molten sigil"],
-                             fractal=LOOK_FRACTAL["molten sigil"],
-                             fractal_on=LOOK_FRACTAL["molten sigil"],
-                             video_bg=True, ink_fold=6,
-                             pen="finger", pen_weight=0.6, pen_dry=8.0, pen_feed=0.7,
-                             video_calm=True),
     }
 
     # The autopilot may re-cast onto the ink looks too (the owner's call,

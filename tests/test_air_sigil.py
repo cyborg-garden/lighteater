@@ -546,7 +546,8 @@ def test_the_air_looks_are_ink_looks_and_the_old_ones_are_untouched():
     names = list(PhysarumMode.BUILTIN)
     assert names[:6] == ["veinwork", "amoeba", "ghost", "lightning", "breath", "inkblot"]
     assert set(AIR_LOOKS) <= set(names) and 2 <= len(AIR_LOOKS) <= 4
-    assert AIR_LOOKS[0] == "air sigil"
+    # the look that answers anyone in view leads: key 7
+    assert AIR_LOOKS[0] == "molten sigil" and names[6:9] == list(AIR_LOOKS)
     ink = PhysarumMode.BUILTIN["inkblot"]
     assert ink == dict(point_bg="veins", point_fg="fingers", palette="violet",
                        matte="auto", food=0.35, gain=1.0, decay=0.94, exposure=3.5,
