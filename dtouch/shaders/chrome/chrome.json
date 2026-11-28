@@ -212,11 +212,11 @@
     "grow": 0.8
    },
    "tendril": {
-    "melt": 0.8,
-    "sheen": 0.55,
+    "melt": 0.65,
+    "sheen": 0.8,
     "fold": "off",
     "void": 0.25,
-    "metal": "silver",
+    "metal": "ember",
     "grow": 0.85
    }
   },

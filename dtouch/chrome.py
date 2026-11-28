@@ -151,7 +151,7 @@ LOOKS = {
     "slick":   dict(melt=0.65, sheen=0.8, fold="4", void=0.3, metal="slick", grow=0.0),
     "gilt":    dict(melt=0.5, sheen=0.3, fold="off", void=0.35, metal="gold", grow=0.0),
     "thorn":   dict(melt=0.2, sheen=0.35, fold="2", void=0.25, metal="ember", grow=0.8),
-    "tendril": dict(melt=0.8, sheen=0.55, fold="off", void=0.25, metal="silver", grow=0.85),
+    "tendril": dict(melt=0.65, sheen=0.8, fold="off", void=0.25, metal="ember", grow=0.85),
 }
 SAFE_LOOK = "moth"
 
