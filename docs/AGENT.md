@@ -143,6 +143,18 @@ closed. Sound react comes on by a person pressing `A` in the window, or in a
 launch the owner allowed. `LIGHTEATER_ALLOW_MIC=0` is a no for everyone,
 the `A` key included.
 
+**Hands are the person's to fetch.** `global.hands` starts hand tracking on
+the camera that is already open, and `global.hand_knobs` lets a held pinch
+grab a slider; neither changes the picture. Where Hands cannot start (no
+mediapipe, or no hand model), `set global.hands on` is refused with
+`not_ready`, the reason, and `fix`: the command that fetches the model.
+`status` carries the same as `hands` (`on`, `ready`, `why`, `fix`). Do not run
+that command unasked: it downloads a file, and that is the person's call.
+Physarum's air looks (`molten sigil`, `air sigil`, `air trace`) write with
+the air pen (`physarum.pen`, `pen_weight`, `pen_dry`, `pen_feed`), which acts
+only while Hands is on. `global.flow_debug` shows the flow strip in the
+window, never in the output.
+
 **You are slow and the picture is fast.** A reply from you takes seconds; the
 loop runs thirty times a second. Anything that must land on time goes in a
 cue list (below), not in a live call.
