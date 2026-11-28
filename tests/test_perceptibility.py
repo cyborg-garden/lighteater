@@ -241,6 +241,9 @@ GATE_ON = {
     "lg_prism": {"lg_depth": 1.0},
     "lg_shape_idx": {"lg_depth": 1.0},
     "lg_flip": {"lg_depth": 1.0},
+    "lg_lines": {"lg_depth": 1.0},
+    "lg_web": {"lg_depth": 1.0},
+    "lg_marks": {"lg_depth": 1.0},
 }
 
 # attr -> the state overrides under which a show_when-gated control is HIDDEN.
@@ -255,6 +258,9 @@ GATE_OFF = {
     "lg_prism": {"lg_depth": 0.0},
     "lg_shape_idx": {"lg_depth": 0.0},
     "lg_flip": {"lg_depth": 0.0},
+    "lg_lines": {"lg_depth": 0.0},
+    "lg_web": {"lg_depth": 0.0},
+    "lg_marks": {"lg_depth": 0.0},
 }
 
 # (mode, attr) -> extra overrides for the gate-ON perceptibility check.

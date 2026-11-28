@@ -1,0 +1,226 @@
+"""Lag's layers: lines, web and marks, drawn over the time-delay picture.
+
+Each layer is a toggle, off in the four first looks. The owner's checks:
+  1. each layer answers motion: a moving body changes the picture above the
+     perceptibility floor with the layer on, against the same look off;
+  2. calm when still: a still room with sensor noise and every layer on is
+     the live frame within the grain, and the web tracks nothing;
+  3. an empty room stays calm, and a mover that stops lets every layer
+     fade back to the plain picture;
+  4. no flash: a strobing room or a body arriving gains no brightness jumps
+     with the layers on (the strobing-room sweep in tests/test_lag.py runs
+     every look, the layer looks included);
+  5. the web's boxes keep one id per mover, move smoothly, and its lines
+     fade in and out instead of popping;
+  6. lines branch outward: they reach past the part that moves, then fade.
+GPU tests skip where no GL context can be made (CI).
+"""
+import numpy as np
+import pytest
+
+from dtouch.lag import LAG, LAYERS
+from dtouch.lag_web import WEB, WebTracker
+from dtouch.modes.lag import LagMode
+
+from test_lag import (DT, FLOOR, HH, W, _backdrop, _big_mover, _jumps, _live, _lum,
+                      _mad, _moving, _noisy, _rig, _still, _disc)
+
+FW, FH = 208, 117                  # the flow grid the web reads
+
+
+def _blob(cx, cy, amp=0.4, sigma=3.0, w=FW, h=FH):
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    return amp * np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sigma ** 2))
+
+
+def _layers(**on):
+    return {f"lg_{k}": bool(on.get(k, False)) for k in LAYERS}
+
+
+# ----- the web's tracker (no GL) --------------------------------------------
+
+def test_a_steady_mover_keeps_one_id_and_moves_smoothly():
+    t = WebTracker()
+    ids, xs = set(), []
+    for i in range(90):
+        e = _blob(40 + 1.2 * i, 60 + 8 * np.sin(i / 15.0))
+        t.step(e, 0.0, DT)
+        shown = [k for k in t.tracks if k.alpha > 0.0]
+        ids |= {k.id for k in shown}
+        if i > 20:
+            assert len(shown) == 1, (i, len(shown))
+            xs.append(shown[0].x)
+    assert len(ids) == 1, ids
+    # smooth: the box's step changes by under a texel a frame
+    steps = np.diff(np.array(xs) * FW)
+    assert np.abs(np.diff(steps)).max() < 1.0, np.abs(np.diff(steps)).max()
+
+
+def test_two_movers_get_two_ids_and_a_line_that_fades_in():
+    t = WebTracker()
+    lives = []
+    for i in range(60):
+        e = np.maximum(_blob(60 + 0.8 * i, 50), _blob(120 - 0.8 * i, 70))
+        t.step(e, 0.0, DT)
+        lives.append(max([ed.alpha for ed in t.edges] or [0.0]))
+    shown = {k.id for k in t.tracks if k.alpha > 0.5}
+    assert len(shown) == 2, shown
+    assert lives[-1] > 0.5
+    step = max(abs(b - a) for a, b in zip(lives, lives[1:]))
+    assert step <= DT / WEB["edgeRise"] + 1e-6, step
+
+
+def test_the_web_lets_go_when_motion_stops():
+    t = WebTracker()
+    for i in range(40):
+        t.step(_blob(50 + i, 60), 0.0, DT)
+    assert any(k.alpha > 0.5 for k in t.tracks)
+    alphas = []
+    for i in range(60):
+        t.step(np.zeros((FH, FW), np.float32), 0.0, DT)
+        alphas.append(max([k.alpha for k in t.tracks] or [0.0]))
+    assert all(b <= a + 1e-9 for a, b in zip(alphas, alphas[1:]))
+    assert alphas[-1] == 0.0 and not t.tracks and not t.edges
+
+
+def test_faint_motion_and_the_floor_track_nothing():
+    t = WebTracker()
+    rng = np.random.default_rng(3)
+    for i in range(60):
+        noise = rng.random((FH, FW)).astype(np.float32) * WEB["threshold"] * 0.5
+        t.step(noise, 0.0, DT)
+        # a pan: everything moves, and the floor takes it all off
+        t.step(np.full((FH, FW), 0.3, np.float32), 0.3, DT)
+    assert not [k for k in t.tracks if k.alpha > 0.0]
+
+
+def test_a_flicker_of_motion_never_shows_a_box():
+    """A mover seen for under `birthFrames` frames is noise, not a body."""
+    t = WebTracker()
+    for i in range(200):
+        e = _blob(100, 60) if i % 20 < WEB["birthFrames"] - 1 else np.zeros((FH, FW), np.float32)
+        t.step(e, 0.0, DT)
+        assert not [k for k in t.tracks if k.alpha > 0.0], i
+
+
+# ----- the mode (GPU) -------------------------------------------------------
+
+def test_the_first_looks_keep_their_picture_and_add_layer_looks():
+    b = LagMode.BUILTIN
+    old = {"time tiles": (1.4, 0.2, "tiles", False), "late self": (1.4, 0.15, "smooth", False),
+           "only now": (1.0, 0.15, "smooth", True), "slit rows": (1.2, 0.5, "rows", False)}
+    for name, (depth, prism, shape, flip) in old.items():
+        cfg = b[name]
+        assert (cfg["depth"], cfg["prism"], cfg["shape"], cfg["flip"]) == (depth, prism, shape, flip)
+        assert not any(cfg[k] for k in LAYERS), name
+    assert list(b)[:4] == list(old)
+    layered = [n for n, c in b.items() if any(c[k] for k in LAYERS)]
+    for k in LAYERS:                                  # one look per layer
+        assert any(b[n][k] and sum(b[n][j] for j in LAYERS) == 1 for n in layered), k
+    assert any(all(b[n][k] for k in LAYERS) for n in layered)   # and all together
+
+
+def test_a_still_room_with_every_layer_is_the_live_frame():
+    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(lines=True, web=True, marks=True))
+    grain = LAG["grain"] * 255 / 2
+    try:
+        worst_mean = worst_max = 0.0
+        for i in range(200):
+            f = _still(i)
+            out = m.step(f, None, DT)
+            d = np.abs(out.astype(np.float32) - _live(f).astype(np.float32))
+            worst_mean = max(worst_mean, float(d.mean()))
+            worst_max = max(worst_max, float(d.max()))
+        assert not [k for k in m.gl.web.tracks if k.alpha > 0.0]
+        assert float(m.gl.reach().max()) == 0.0
+    finally:
+        m.stop()
+    assert worst_mean <= grain / 2 + 0.5, worst_mean
+    assert worst_max <= grain + 2.0, worst_max
+
+
+def _tail(n=60, scene=_moving, res=(W, HH), **ui):
+    m, _ = _rig(res=res, **ui)
+    try:
+        outs = [m.step(scene(i), None, DT).astype(np.float32) for i in range(n)]
+    finally:
+        m.stop()
+    return outs[-16:]
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+def test_each_layer_answers_motion(layer):
+    """At the perceptibility sweep's 160 x 90: the web and the lines are
+    thin lines, so their share of a frame shrinks as the frame grows (the
+    web moves a 720p frame by about a tenth of this)."""
+    base = dict(lg_depth=1.4, lg_prism=0.15, lg_shape_idx=0, res=(160, 90))
+    off = _tail(**base, **_layers())
+    on = _tail(**base, **_layers(**{layer: True}))
+    d = float(np.mean([_mad(a, b) for a, b in zip(on, off)]))
+    assert d >= FLOOR, (layer, d)
+
+
+@pytest.mark.parametrize("layer", LAYERS)
+def test_depth_zero_turns_each_layer_off(layer):
+    """The layers ride on the lag: at Depth 0 the panel hides them, and
+    they draw nothing."""
+    off = _tail(lg_depth=0.0, **_layers())
+    on = _tail(lg_depth=0.0, **_layers(**{layer: True}))
+    assert max(_mad(a, b) for a, b in zip(on, off)) < 0.05, layer
+
+
+def _small_mover(i, stop=None):
+    """A small disc swinging in the left fifth of the room; it stops at
+    frame `stop`."""
+    j = i if stop is None or i < stop else stop
+    x = W * (0.12 + 0.06 * np.sin(j / 4.0))
+    return _noisy(_disc(_backdrop(), x, HH * 0.5, HH * 0.08, (60, 230, 250)), i)
+
+
+def test_lines_reach_past_the_mover_then_fade():
+    base = dict(lg_depth=1.4, lg_prism=0.15, lg_shape_idx=0)
+    got = {}
+    for lines in (False, True):
+        m, _ = _rig(**base, **_layers(lines=lines))
+        try:
+            outs = [m.step(_small_mover(i, stop=60), None, DT).astype(np.float32)
+                    for i in range(60 + 150)]
+        finally:
+            m.stop()
+        got[lines] = outs
+    # at 2 s: lines out past the mover, which never leaves x < 0.2 W
+    far = (slice(None), slice(int(W * 0.32), int(W * 0.6)))
+    diff = np.abs(got[True][59] - got[False][59])[far].mean()
+    assert diff > 0.25, diff
+    # 5 s after it stopped: back to the plain picture
+    assert _mad(got[True][-1], got[False][-1]) < 0.05
+
+
+def test_the_layers_add_no_flash_to_a_body_arriving():
+    def arrive(i):
+        return _still(i, 192, 108) if i < 20 else _big_mover(i)
+
+    m, _ = _rig(res=(192, 108), lg_depth=2.0, lg_prism=1.0,
+                **_layers(lines=True, web=True, marks=True))
+    try:
+        lums = [_lum(m.step(arrive(i), None, DT)) for i in range(120)]
+    finally:
+        m.stop()
+    assert _jumps(lums) <= 1 + 4 * 3, _jumps(lums)
+
+
+def test_the_layers_add_no_flash_to_a_strobing_subject():
+    def strobe(i):
+        on = (i // 2) % 2 == 0
+        x = 60 + 4 * (i % 50)
+        return _noisy(_disc(_backdrop(), x, HH * 0.5, HH * 0.35,
+                            (250, 250, 250) if on else (5, 5, 5)), i)
+
+    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(lines=True, web=True, marks=True))
+    try:
+        outs = [(m.step(strobe(i), None, DT), strobe(i)) for i in range(120)]
+    finally:
+        m.stop()
+    out_j = _jumps([_lum(o) for o, _f in outs])
+    src_j = _jumps([_lum(_live(f)) for _o, f in outs])
+    assert out_j <= src_j, (out_j, src_j)

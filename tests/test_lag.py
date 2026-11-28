@@ -205,7 +205,7 @@ def test_registered_on_t_with_keys_that_collide_with_nothing():
 
 def test_looks_land_on_the_default_and_stay_in_range():
     names = list(LagMode.BUILTIN)
-    assert 2 <= len(names) <= 4
+    assert 2 <= len(names) <= 8          # four plain, one per layer, all layers
     assert LagMode().safe_look() == names[0] == "time tiles"
     assert LagMode.DEFAULTS == LagMode.BUILTIN["time tiles"]
     assert {cfg["shape"] for cfg in LagMode.BUILTIN.values()} <= set(SHAPES)
@@ -217,7 +217,8 @@ def test_panel_has_four_knobs_and_says_how_it_differs():
     m.configure_ui(m.host.ui)
     knobs = [w for _s, w in walk_spec(m.panel_spec())
              if getattr(w, "attr", "").startswith("lg_")]
-    assert [w.label for w in knobs] == ["Depth", "Spread", "shape", "Flip"]
+    assert [w.label for w in knobs] == ["Depth", "Spread", "shape", "Flip",
+                                        "Lines", "Web", "Marks"]
     assert [w.hand for w in knobs[:2]] == ["R", "L"]
     doc = sys.modules[LagMode.__module__].__doc__
     assert "long exposure" in doc and "Echo" in doc and "BLEND" in doc
@@ -229,7 +230,8 @@ def test_depth_zero_hides_what_it_makes_dead():
     m = LagMode()
     gated = [w for _s, w in walk_spec(m.panel_spec())
              if getattr(w, "show_when", None) is not None]
-    assert {w.attr for w in gated} == {"lg_prism", "lg_shape_idx", "lg_flip"}
+    assert {w.attr for w in gated} == {"lg_prism", "lg_shape_idx", "lg_flip",
+                                       "lg_lines", "lg_web", "lg_marks"}
     for w in gated:
         assert not w.show_when(SimpleNamespace(lg_depth=0.0))
         assert w.show_when(SimpleNamespace(lg_depth=0.3))
@@ -631,7 +633,8 @@ def test_a_strobing_room_gains_no_flash(look, flip, period, swing):
     of step across the panel must not add a flash."""
     cfg = LagMode.BUILTIN[look]
     m, _ = _rig(res=(640, 360), lg_depth=cfg["depth"], lg_prism=cfg["prism"],
-                lg_shape_idx=SHAPES.index(cfg["shape"]), lg_flip=flip)
+                lg_shape_idx=SHAPES.index(cfg["shape"]), lg_flip=flip,
+                lg_lines=cfg["lines"], lg_web=cfg["web"], lg_marks=cfg["marks"])
     try:
         out, src = [], []
         for i in range(240):
@@ -767,7 +770,9 @@ def test_every_program_compiles_under_330_core():
     try:
         vs = lag_source("quad.vert")
         for fs in (lag_source("fresh.frag"), lag_source("reduce.frag"),
-                   lag_source("blur.frag"), delay_source(), out_source()):
+                   lag_source("blur.frag"), delay_source(), out_source(),
+                   lag_source("reach.frag"), lag_source("luma.frag"),
+                   lag_source("ink.frag")):
             ctx.program(vertex_shader=vs, fragment_shader=fs).release()
     finally:
         ctx.release()
