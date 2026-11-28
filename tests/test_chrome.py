@@ -427,8 +427,7 @@ def test_a_missing_person_model_is_said_out_loud(monkeypatch):
     """Without the person model on disk Chrome lands on auto, and says so
     with the way back, rather than switching quietly."""
     import dtouch.modes.chrome as chrome_mode
-    monkeypatch.setattr(chrome_mode, "person_model_path",
-                        lambda: "/nonexistent/model.tflite")
+    monkeypatch.setattr(chrome_mode, "person_ready", lambda: False)
     said = []
     host = _host()
     host.hud.toasts.flash = lambda msg, *a, **k: said.append(msg)

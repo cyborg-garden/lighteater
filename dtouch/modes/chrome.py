@@ -25,8 +25,6 @@ straight into Chrome fails (the shell's rule for any mode that cannot start).
 """
 from __future__ import annotations
 
-import os
-
 import cv2
 import numpy as np
 
@@ -35,7 +33,7 @@ from ..chrome_gl import ChromeGL, ChromeGLUnavailable
 from ..hands_knobs import tag_hands
 from ..hud import AMBER
 from ..matte import (AutoMatte, MatteUnavailable, MotionMatte, make_matte,
-                      person_model_path, select_matte)
+                      person_ready, select_matte)
 from ..overlay_ui import RES_OPTIONS
 from ..panelspec import Cycle, PresetList, Section, Slider
 
@@ -54,13 +52,7 @@ NO_PERSON_HINT = "chrome: no person matte here, using auto (SOURCE > matte > per
 def default_matte():
     """`person` when it can be built with no download (mediapipe importable
     and the model already on disk), else `auto`."""
-    if os.path.exists(person_model_path()):
-        try:
-            import mediapipe  # noqa: F401
-            return "person"
-        except Exception:                               # noqa: BLE001
-            pass
-    return "auto"
+    return "person" if person_ready() else "auto"
 
 
 def _look_cfg(look):

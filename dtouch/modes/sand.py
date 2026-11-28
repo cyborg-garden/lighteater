@@ -34,7 +34,8 @@ from .. import hands as _hands
 from .. import sand as S
 from ..flow import FlowField
 from ..hud import AMBER
-from ..matte import MatteUnavailable, MotionMatte, make_matte, select_matte
+from ..matte import (MatteUnavailable, MotionMatte, make_matte, person_ready,
+                     select_matte)
 from ..overlay_ui import RES_OPTIONS
 from ..panelspec import Cycle, Param, PresetList, Section, Slider, Toggle
 
@@ -90,6 +91,10 @@ STEADY_FAST = 0.1
 STEADY_SLOW = 2.0
 
 
+# said when Sand lands on auto because the person model is not on disk
+NO_PERSON_HINT = "sand: no person matte here, using auto (SOURCE > matte > person)"
+
+
 class SandMode:
     """Sand on a vibrating plate as a shell plugin (Mode protocol)."""
 
@@ -123,7 +128,12 @@ class SandMode:
                         sd_fold_idx=0, sd_tint=tint_index("white"),
                         sd_plate_idx=0)
 
-    def __init__(self, matte="person", grid=S.SAND["grid"]):
+    def __init__(self, matte=None, grid=S.SAND["grid"]):
+        # left unset, Sand finds the performer with the person matte when it
+        # can be built with no download, else on auto (and says so on start)
+        self._defaulted = matte is None
+        if matte is None:
+            matte = "person" if person_ready() else "auto"
         self.matte_kind = matte
         # the matte this instance starts on, so describe names it as the default
         self._UI_DEFAULTS = dict(SandMode._UI_DEFAULTS, sd_matte_idx=(
@@ -164,6 +174,9 @@ class SandMode:
                 host.hud.toasts.flash(str(e), AMBER)
             self.matte_kind = "auto"
             self.mat = make_matte(self.matte_kind)
+        if (self._defaulted and self.matte_kind != "person"
+                and getattr(host, "hud", None) is not None):
+            host.hud.toasts.flash(NO_PERSON_HINT, AMBER)
         self.flow = FlowField()
         self.sand = S.SandField(self.grid)
         self._reset_clocks()

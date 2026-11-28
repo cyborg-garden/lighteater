@@ -53,6 +53,19 @@ def person_model_path():
     return os.path.join(paths.models_dir(), MODEL_NAME)
 
 
+def person_ready():
+    """True when the person matte can be built with no download: mediapipe
+    imports and the model is already on disk. A mode that would like the
+    person matte by default asks this first, so starting it never fetches."""
+    if not os.path.exists(person_model_path()):
+        return False
+    try:
+        import mediapipe  # noqa: F401
+        return True
+    except Exception:                                   # noqa: BLE001
+        return False
+
+
 def _norm(a: np.ndarray) -> np.ndarray:
     lo, hi = float(a.min()), float(a.max())
     return ((a - lo) / (hi - lo + 1e-9)).astype(np.float32)
