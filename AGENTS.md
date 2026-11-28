@@ -57,6 +57,11 @@ modes rack into it):
 | `modes/particles.py` | Particles mode: engines, panel sections, `MATTES`, per-frame image |
 | `modes/dithergirl.py` | Dither mode: dithering as the primary image (§4.2)          |
 | `modes/physarum.py` | Physarum mode: video-driven slime mold, trail map as the image      |
+| `modes/lag.py`     | Lag mode (key `;`): each pixel shows the past by how much it moved; moving parts arrive late in colour ghosts |
+| `lag.py`           | Lag's table (`LAG`), shapes and the arithmetic its shaders keep (no GL) |
+| `lag_gl.py`        | `LagGL`: Lag's passes on its own context, with the history and flow units |
+| `lag_web.py`       | Lag's web layer: tracks moving parts (stable ids, fading boxes and lines) and draws them with OpenCV |
+| `lag_roots.py`     | Lag's roots (lines layer): tapering trees that grow from the tracked parts, then draw back |
 | `physarum.py`      | `PhysarumField` — Jones-model mold; matte-blended params, luma food |
 | `modes/chrome.py`  | Chrome mode (key `u`): the performer poured as liquid metal; GPU only, it refuses to start without one |
 | `physarum_gl.py`   | `PhysarumFieldGL` — the same mold on moderngl ping-pong (millions of agents); the mode falls back to `PhysarumField` without GL |

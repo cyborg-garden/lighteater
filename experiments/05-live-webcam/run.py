@@ -60,6 +60,7 @@ from dtouch.live import live                                    # noqa: F401
 from dtouch.modes.bender import BenderMode                      # noqa: F401
 from dtouch.modes.chrome import ChromeMode                      # noqa: F401
 from dtouch.modes.dithergirl import DitherGirlMode              # noqa: F401
+from dtouch.modes.lag import LagMode                            # noqa: F401
 from dtouch.modes.particles import ParticlesMode                # noqa: F401
 from dtouch.modes.physarum import PhysarumMode                  # noqa: F401
 from dtouch.shell import Host                                   # noqa: F401

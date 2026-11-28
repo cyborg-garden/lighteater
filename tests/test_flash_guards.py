@@ -8,8 +8,8 @@ luminance (blackout and the menu included, as the window shows it):
 - blackout turns ON at once (a safety cut) and OFF at most once per
   SCENE_COOLDOWN_S after the last on, so at most 2 flashes a second;
 - the menu (m, and m / Esc closing it), physarum's swap (x), Circuit
-  Bender's cycle keys (e, b, x, c, k, l) and Chrome's fold (y) take one
-  change per cooldown.
+  Bender's cycle keys (e, b, x, c, k, l), Chrome's fold (y) and Lag's
+  shape and flip (h, f) take one change per cooldown.
 Each guard test fails with its guard removed (checked by hand when written:
 held space jumped 17 to 59 times in 2 s, held m 59). GPU tests skip where
 no GL context can be made (CI).
@@ -20,6 +20,7 @@ import pytest
 from dtouch.modes.bender import BenderMode
 from dtouch.modes.chrome import ChromeMode
 from dtouch.modes.dithergirl import DitherGirlMode
+from dtouch.modes.lag import LagMode
 from dtouch.modes.physarum import PhysarumMode
 from dtouch.shell import FREE_COMMANDS, SCENE_COOLDOWN_S, Host
 
@@ -227,6 +228,31 @@ def test_chrome_held_y_steps_the_fold_at_most_twice_a_second(tmp_path):
     finally:
         _reset(host)
         m.stop()
+
+
+def test_lag_shape_and_flip_keys_hold_to_twice_a_second(tmp_path):
+    """Lag's H and F change every pixel's timing at once. tests/test_lag.py
+    holds them over a moving subject too; this is the suite's grey-room
+    pattern, beside the other modes' keys."""
+    class _Kept(LagMode):
+        def stop(self):
+            pass
+
+    host = Host(_Kept(), source=SyntheticSource(), res=(192, 108), show=False,
+                preset=None, max_frames=2, **_paths(tmp_path))
+    host.run()
+    m = host.mode
+    try:
+        if m.engine != "gl":
+            pytest.skip("no GL context available (CI)")
+        host._wire_keys()
+        for ch, attr in (("h", "lg_shape_idx"), ("f", "lg_flip")):
+            lums, seen = _drive(host, ord(ch), frames=60,
+                                read=lambda a=attr: getattr(host.ui, a))
+            assert 1 <= _changes(seen) <= FLOOR_JUMPS_PER_S, (ch, _changes(seen))
+            assert _jumps(lums) <= FLOOR_JUMPS_PER_S, ch
+    finally:
+        LagMode.stop(m)
 
 
 def _windows(lums, fps=60):

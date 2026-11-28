@@ -19,14 +19,17 @@ from __future__ import annotations
 import math
 
 # The atlas per tier. `full` is the desktop and any GPU with memory to spare;
-# `low` is for the browser's low-memory tier. Both hold slices x stride = 64
-# frames, so an age in seconds means the same on either.
+# `low` is for the browser's low-memory tier; `sharp` is for a desktop mode
+# that shows the past full screen (Lag), at four times `full`'s memory. Each
+# holds slices x stride = 64 frames, so an age in seconds means the same on
+# every tier.
 HISTORY = {
     "format": "rgba8",
     "bytes_per_texel": 4,
     "tiers": {
         "full": {"cols": 8, "rows": 4, "tile_w": 480, "tile_h": 270, "stride": 2},
         "low": {"cols": 4, "rows": 4, "tile_w": 320, "tile_h": 180, "stride": 4},
+        "sharp": {"cols": 8, "rows": 4, "tile_w": 960, "tile_h": 540, "stride": 2},
     },
 }
 

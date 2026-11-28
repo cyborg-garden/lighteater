@@ -554,6 +554,8 @@ lowercase; an uppercase-only table would silently demand Shift).
 | `y` | `chrome.fold` (Chrome): fold off / 2 / 4, cross-faded; takes the shared budget | toast |
 | `x` | `physarum.swap` (Physarum) — body/field points trade places | toast |
 | `b` / `w` | `physarum.burst` / `physarum.wave` (Physarum) — pour agents on the subject / radial ripple | toast |
+| `;` | `mode.lag` (every letter is taken; `t` hands back) | boot card + center flash |
+| `h` / `f` | `lag.shape` / `lag.flip` (Lag): smooth, tiles, rows / the still room lags instead; both take the flash budget | toast |
 | `g` | `layer.glitch` (rack) | toast |
 | `Space` | `output.blackout` toggle (recorded too; UI responsive) | toast + amber corner tick while armed |
 | `0` | `preset.panic` — mode's `safe_look()` in <1 s; disarms blackout AND the SIGNAL rack (glitch off) — panic must restore a known-good *picture*, not just known-good params | amber `RESET` |
