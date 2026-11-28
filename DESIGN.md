@@ -150,6 +150,14 @@ the most-used combo. The rack contributes a `Section("SIGNAL", …)` appended to
 every mode's panel; its state saves *inside each mode's looks* under
 `"signal": {…}` so a glitched look recalls on one keystroke. `G` toggles it.
 
+**Mosh is a rack option, not a mode step** (dtouch/mosh.py). It tears the
+picture along the performer's motion and runs first, before the glitch
+chain, with Glitch on or off; Melt and Hold show only while it is on, and
+panic turns it off with Glitch. The shell reads the camera's flow once a
+frame and hands both backends the same plan: the shell applies it in numpy,
+or a GL mode that runs the rack itself applies it in its own passes
+(`SignalRackGL`, `mosh.frag`).
+
 **In Dither the rack's dither row is suppressed** — Dither owns
 dithering as the primary image; two visible dither subsystems in one panel is
 exactly the bolted-features incoherence this overhaul exists to kill. (Judge
@@ -554,7 +562,7 @@ lowercase; an uppercase-only table would silently demand Shift).
 | `b` / `w` | `physarum.burst` / `physarum.wave` (Physarum) — pour agents on the subject / radial ripple | toast |
 | `g` | `layer.glitch` (rack) | toast |
 | `Space` | `output.blackout` toggle (recorded too; UI responsive) | toast + amber corner tick while armed |
-| `0` | `preset.panic` — mode's `safe_look()` in <1 s; disarms blackout AND the SIGNAL rack (glitch off) — panic must restore a known-good *picture*, not just known-good params | amber `RESET` |
+| `0` | `preset.panic` — mode's `safe_look()` in <1 s; disarms blackout AND the SIGNAL rack (glitch and mosh off) — panic must restore a known-good *picture*, not just known-good params | amber `RESET` |
 | `a` | `audio.toggle` | toast |
 | `r` | `record.toggle` | red dot; filename toast on stop |
 | `v` | `video_bg.toggle` (Particles) | toast |

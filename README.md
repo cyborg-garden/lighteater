@@ -77,12 +77,6 @@ Four instruments share the window, the presets, the keys and the recorder:
   `X` split, `C` copy runs, `K` pixel sort, `L` long exposure. Inspired by CyberShot
   Cam by @lixofuturista / @cebolander (independent implementation from the JPEG
   standard). The browser page runs the same bends, byte for byte.
-  On the desktop, `W` turns on *mosh* (the browser page does not run it): moving
-  tears the picture along your motion and keeps it torn, and holding still
-  rebuilds you block by block; an empty room stays clean. Melt, Hold, Bleed and
-  Blocks shape it, and the *mosh* looks start from it. It reads a dim room by
-  stretching its contrast, as far as the camera's noise allows; a strobe or a
-  pulsing light pauses the tear on the frames it flashes.
 
 `m` opens the **home menu** — the same one you booted into: your camera behind a scrim,
 rendered through 1-bit blue-noise dither, with a card per mode. `,`/`.` move, `Enter`
@@ -129,8 +123,16 @@ never scrolled up at all), and the mouse is meant to be a fallback that can reac
   auto, 1 is full detail, higher is chunkier), `Bits` (1–4, how many shades survive), `Gamma`
   (dither in linear light so mid-tones keep their brightness — on by default; off is the
   crushed retro look) and `Bias` (which way the ordered dithers round: auto / light / dark).
-  Everything under the Glitch switch is only drawn while Glitch is on, because the rack only
-  runs while Glitch is on — a row that bends nothing doesn't sit there looking like a control.
+  **Mosh**, its own row with Glitch on or off: moving tears the picture along your motion
+  and keeps it torn, and holding still rebuilds you block by block; an empty room stays
+  clean. *tear* tears in big blocks, *shatter* in finer ones that drag half as far again.
+  `Melt` sets how far your motion drags the picture and `Hold` how long you stay still
+  before it heals. A closed pinch holds the tear and an open palm wipes a clean patch (with
+  Hands on). It reads a dim room by stretching its contrast, as far as the camera's noise
+  allows, and a strobe or a pulsing light pauses it on the frames it flashes. It runs before
+  the rest of the rack, so Glitch bends the torn picture.
+  Everything under the Glitch switch is only drawn while Glitch is on, because the glitch
+  chain only runs while Glitch is on — a row that bends nothing doesn't sit there looking like a control.
   (Same rule elsewhere: the boids gains appear with Flock, `Vid mix` with `Video bg`, `Sens`
   with sound reactivity, and `Bias` only under the ordered dithers that read it. Hidden values
   are still saved and recalled with your looks.) It's applied
@@ -151,7 +153,7 @@ generated from the commands themselves, so it can't go stale. The ones worth mem
 | `1`–`9` | recall the look in that bank slot, instantly (the built-ins start there) |
 | `[` / `]` | previous / next in your setlist |
 | `Space` | blackout — hard black out, with an amber corner tick so you know it's you |
-| `0` | panic: the mode's known-good look, blackout off, glitch off |
+| `0` | panic: the mode's known-good look, blackout off, glitch and mosh off |
 | `TAB` / `Esc` | show more overlay / step back toward none |
 | `p` / `d` / `m` | Particles / Dither / home menu |
 | `f` `g` `v` `a` `r` | flock, glitch, video background, sound react, record |
