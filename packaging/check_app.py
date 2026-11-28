@@ -24,6 +24,8 @@ What it proves about the built app:
 6. The person-matte model is read from inside the app (when it ships one).
 7. On Windows, ``lighteater`` typed in a terminal with the installer's
    PATH folder runs the console program and prints its answer.
+8. On macOS, Info.plist's LSMinimumSystemVersion is at least the newest
+   minimum any binary in the bundle asks for.
 
 Standard library only. Exit status 0 when everything held.
 """
@@ -53,6 +55,103 @@ def programs(target):
     exe = ".exe" if os.name == "nt" else ""
     return ([os.path.join(folder, "LightEater" + exe)],
             [os.path.join(folder, "lighteater-cli" + exe)])
+
+
+# ----- macOS: the oldest system every binary in the bundle opens on -----
+
+_LC_BUILD_VERSION = 0x32
+_LC_VERSION_MIN_MACOSX = 0x24
+_PLATFORM_MACOS = 1
+
+
+def _version(v):
+    """A Mach-O packed version (xxxx.yy.zz) as (major, minor)."""
+    return (v >> 16, (v >> 8) & 0xFF)
+
+
+def _thin_min_macos(data, start):
+    """The macOS minimum one Mach-O slice at `start` asks for, or None."""
+    import struct
+    head = data[start:start + 4]
+    if head == b"\xcf\xfa\xed\xfe":
+        end, size = "<", 32                         # 64-bit, little-endian
+    elif head == b"\xce\xfa\xed\xfe":
+        end, size = "<", 28
+    elif head == b"\xfe\xed\xfa\xcf":
+        end, size = ">", 32
+    elif head == b"\xfe\xed\xfa\xce":
+        end, size = ">", 28
+    else:
+        return None
+    ncmds = struct.unpack_from(end + "I", data, start + 16)[0]
+    at = start + size
+    best = None
+    for _ in range(ncmds):
+        if at + 8 > len(data):
+            break
+        cmd, cmdsize = struct.unpack_from(end + "2I", data, at)
+        found = None
+        if cmd == _LC_BUILD_VERSION and at + 16 <= len(data):
+            platform, minos = struct.unpack_from(end + "2I", data, at + 8)
+            if platform == _PLATFORM_MACOS:
+                found = _version(minos)
+        elif cmd == _LC_VERSION_MIN_MACOSX and at + 12 <= len(data):
+            found = _version(struct.unpack_from(end + "I", data, at + 8)[0])
+        if found and (best is None or found > best):
+            best = found
+        if cmdsize < 8:
+            break
+        at += cmdsize
+    return best
+
+
+def macho_min_macos(path):
+    """``(major, minor)``: the newest macOS minimum among the slices of the
+    Mach-O file at `path`, or None when it is not Mach-O or names none."""
+    import struct
+    try:
+        with open(path, "rb") as f:
+            magic = f.read(8)
+            if len(magic) < 8 or magic[:4] not in (
+                    b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe",
+                    b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce",
+                    b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+                return None
+            f.seek(0)
+            data = f.read()
+    except OSError:
+        return None
+    if data[:4] in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+        wide = data[3] == 0xBF
+        nfat = struct.unpack_from(">I", data, 4)[0]
+        if not 0 < nfat <= 16:                      # a Java class file
+            return None
+        best = None
+        for i in range(nfat):
+            if wide:
+                offset = struct.unpack_from(">Q", data, 8 + i * 32 + 8)[0]
+            else:
+                offset = struct.unpack_from(">I", data, 8 + i * 20 + 8)[0]
+            found = _thin_min_macos(data, offset)
+            if found and (best is None or found > best):
+                best = found
+        return best
+    return _thin_min_macos(data, 0)
+
+
+def bundle_min_macos(root):
+    """``((major, minor), path)`` for the binary under `root` that needs
+    the newest macOS, or ``(None, None)`` when none names one."""
+    worst, where = None, None
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            path = os.path.join(dirpath, name)
+            if os.path.islink(path):
+                continue
+            found = macho_min_macos(path)
+            if found and (worst is None or found > worst):
+                worst, where = found, path
+    return worst, where
 
 
 # what Windows tries, in order, for a command typed with no ending
@@ -273,6 +372,26 @@ class Check:
             self.session.wait(timeout=10)
         self.session = None
 
+    # ----- 8: macOS, the system the bundle says it opens on -----
+    def macos_minimum(self):
+        """Info.plist's LSMinimumSystemVersion is at least what every
+        binary inside asks for: below that, the Finder opens the app on a
+        system where a library then fails to load."""
+        if not self.target.endswith(".app"):
+            return
+        import plistlib
+        with open(os.path.join(self.target, "Contents", "Info.plist"),
+                  "rb") as f:
+            said = plistlib.load(f).get("LSMinimumSystemVersion", "0")
+        said_v = tuple(int(x) for x in str(said).split(".")[:2])
+        worst, where = bundle_min_macos(self.target)
+        self.note("Info.plist covers every binary",
+                  worst is None or said_v >= worst,
+                  "says %s; %s needs %s" % (
+                      said, os.path.relpath(where, self.target) if where
+                      else "nothing",
+                      ".".join(map(str, worst)) if worst else "-"))
+
     # ----- 7: Windows, `lighteater` typed in a terminal -----
     def windows_path(self):
         """The folder the installer puts on the PATH answers `lighteater`
@@ -327,6 +446,7 @@ class Check:
                 self.drive()
             self.stop()
             self.windows_path()
+            self.macos_minimum()
             self.person_matte()
         finally:
             self.kill()

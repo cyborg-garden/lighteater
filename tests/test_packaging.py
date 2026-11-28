@@ -140,6 +140,88 @@ def test_both_entry_scripts_call_freeze_support_first():
     assert "freeze_support()" in src
 
 
+def _macho(*loads, magic=0xFEEDFACF):
+    """A thin little-endian Mach-O header with the given load commands."""
+    import struct
+    body = b"".join(loads)
+    return struct.pack("<8I", magic, 0x0100000C, 0, 6, len(loads), len(body),
+                       0, 0) + body
+
+
+def _build_version(platform, major, minor):
+    import struct
+    return struct.pack("<6I", 0x32, 24, platform, (major << 16) | (minor << 8),
+                       0, 0)
+
+
+def test_macho_min_os_reads_build_and_version_min_commands(tmp_path):
+    import struct
+    check_app = _load("check_app")
+    thin = tmp_path / "thin.so"
+    thin.write_bytes(_macho(_build_version(1, 14, 0)))
+    assert check_app.macho_min_macos(str(thin)) == (14, 0)
+    old = tmp_path / "old.dylib"
+    old.write_bytes(_macho(struct.pack("<4I", 0x24, 16, (10 << 16) | (9 << 8), 0)))
+    assert check_app.macho_min_macos(str(old)) == (10, 9)
+    # an iOS slice says nothing about macOS
+    ios = tmp_path / "ios.so"
+    ios.write_bytes(_macho(_build_version(2, 17, 0)))
+    assert check_app.macho_min_macos(str(ios)) is None
+    # a fat file: the highest of its slices
+    a, b = _macho(_build_version(1, 11, 0)), _macho(_build_version(1, 13, 3))
+    head = struct.pack(">2I", 0xCAFEBABE, 2)
+    off_a = 4096
+    off_b = off_a + 4096
+    head += struct.pack(">5I", 0x01000007, 3, off_a, len(a), 12)
+    head += struct.pack(">5I", 0x0100000C, 0, off_b, len(b), 12)
+    blob = bytearray(off_b + len(b))
+    blob[:len(head)] = head
+    blob[off_a:off_a + len(a)] = a
+    blob[off_b:off_b + len(b)] = b
+    fat = tmp_path / "fat"
+    fat.write_bytes(bytes(blob))
+    assert check_app.macho_min_macos(str(fat)) == (13, 3)
+    # not Mach-O at all, a Java class file among them
+    (tmp_path / "x.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (tmp_path / "A.class").write_bytes(struct.pack(">IHH", 0xCAFEBABE, 0, 52))
+    assert check_app.macho_min_macos(str(tmp_path / "x.png")) is None
+    assert check_app.macho_min_macos(str(tmp_path / "A.class")) is None
+    worst, where = check_app.bundle_min_macos(str(tmp_path))
+    assert worst == (14, 0) and where.endswith("thin.so")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="reads a real Mach-O")
+def test_macho_min_os_agrees_with_otool_on_a_real_library():
+    import glob
+    check_app = _load("check_app")
+    here = os.path.dirname(np.__file__)
+    libs = sorted(glob.glob(os.path.join(here, "*", "_multiarray_umath*.so")))
+    if not libs:
+        pytest.skip("no numpy extension to read")
+    lib = libs[0]
+    try:
+        out = subprocess.run(["otool", "-l", lib], capture_output=True,
+                             text=True, timeout=30).stdout
+    except OSError:
+        pytest.skip("no otool")
+    found = re.findall(r"minos (\d+)\.(\d+)", out)
+    if not found:
+        pytest.skip("otool printed no minimum")
+    assert check_app.macho_min_macos(lib) == max(
+        (int(a), int(b)) for a, b in found)
+
+
+def test_the_app_asks_for_the_macos_its_numpy_needs():
+    """numpy's macOS arm64 wheels are built for macOS 14 and link
+    Accelerate there; an app that says 13 opens on 13 and fails to load
+    numpy. check_app.py holds the built bundle to this on every build."""
+    spec = _text("packaging", "LightEater.spec")
+    m = re.search(r'"LSMinimumSystemVersion":\s*"([\d.]+)"', spec)
+    assert m and tuple(int(x) for x in m.group(1).split(".")) >= (14, 0)
+    releasing = _text("docs", "RELEASING.md")
+    assert "macOS %s or newer" % m.group(1).split(".")[0] in releasing
+
+
 # ----- Linux: the AppImage launcher -----
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell script")

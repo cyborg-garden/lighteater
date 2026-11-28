@@ -195,7 +195,9 @@ if sys.platform == "darwin":
                 "with the sound. The sound is not recorded.",
             "NSHighResolutionCapable": True,
             "NSPrincipalClass": "NSApplication",
-            "LSMinimumSystemVersion": "13.0",
+            # numpy's arm64 wheels are built for macOS 14 (they link
+            # Accelerate there); packaging/check_app.py checks the bundle
+            "LSMinimumSystemVersion": "14.0",
             "LSApplicationCategoryType": "public.app-category.video",
             "NSHumanReadableCopyright": "AGPL-3.0-or-later",
         },

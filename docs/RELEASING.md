@@ -4,7 +4,7 @@ LightEater ships as a regular app on three systems:
 
 | System | What a person downloads | What is inside |
 |---|---|---|
-| macOS 13 or newer, Apple silicon | `LightEater-<version>-macos-arm64.dmg` | `LightEater.app`, to drag into Applications |
+| macOS 14 or newer, Apple silicon | `LightEater-<version>-macos-arm64.dmg` | `LightEater.app`, to drag into Applications |
 | Windows 10 or 11, x64 | `LightEater-<version>-windows-x64-setup.exe`, or the `.zip` | the app folder, a Start menu entry, an uninstaller |
 | Linux x86_64 (glibc 2.35 or newer) | `LightEater-<version>-linux-x86_64.AppImage`, or the `.tar.gz` | one file that runs in place |
 
