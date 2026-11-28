@@ -10,9 +10,10 @@ started as.
 
 The potential has three parts:
 
-- the plate. A Chladni figure, |cos(n pi x) cos(m pi y) - cos(m pi x)
-  cos(n pi y)| on centred, aspect-corrected coordinates, so sand collects
-  on its nodal lines. It only rings while something drives it: the sound
+- the plate. A Chladni figure, |cos(n pi x) cos(m pi y) -/+ cos(m pi x)
+  cos(n pi y)| on aspect-corrected coordinates centred on the performer
+  (the matte's centre, eased), so sand collects on its nodal lines around
+  them and the figure follows them. It only rings while something drives it: the sound
   (Sound react) or the performer's own motion. A silent, empty room has no
   plate, so nothing moves. The figure (n, m) follows the bass and treble,
   or with no sound how hard the performer moves, and a new figure fades in
@@ -97,8 +98,14 @@ SAND = {
     "edge_floor": 0.2,
     # how much of the plate a still body flattens inside itself
     "calm_inside": 1.0,
-    # the plate rings this far around the performer (a share of the height)
-    "near": 0.30,
+    # the plate rings this far around the performer (a share of the height):
+    # the far side of the frame stays plain sand
+    "near": 0.13,
+    # the plate's origin eases to the matte's centre over this long (s), so
+    # the figure radiates from the performer and follows them; a matte
+    # under `follow_min` of the frame leaves it where it was
+    "follow_tau": 0.6,
+    "follow_min": 0.002,
     # plate drive from motion: mean flow energy in the matte that rings it fully
     "motion_full": 0.30,
     # plate drive easing (s): how fast the plate starts and stops ringing
@@ -209,13 +216,14 @@ def plate_axes(w, h, offset=(0.0, 0.0)):
     return xs, ys
 
 
-def chladni(n, m, w, h, offset=(0.0, 0.0)):
+def chladni(n, m, w, h, offset=(0.0, 0.0), origin=(0.0, 0.0)):
     """The Chladni figure (n, m) on a w x h grid, 0 on the nodal lines and
-    1 at the strongest antinodes, in its form and turn (FORMS), turned
-    about the plate's origin and then shifted by `offset`. float32 (h, w).
-    An unturned figure is separable, so cheap."""
+    1 at the strongest antinodes, in its form and turn (FORMS): centred on
+    `origin` (plate units, as plate_axes), turned about it and then
+    shifted by `offset`. float32 (h, w). An unturned figure is separable,
+    so cheap."""
     sign, turn = FORMS.get((n, m), (-1, 0.0))
-    xs, ys = plate_axes(w, h)
+    xs, ys = plate_axes(w, h, (-origin[0], -origin[1]))
     if turn == 0.0:
         px = np.pi * (xs + offset[0])
         py = np.pi * (ys + offset[1])
@@ -236,9 +244,10 @@ def chladni(n, m, w, h, offset=(0.0, 0.0)):
 
 def drift_offset(phase):
     """Where the sound has slid the plate to after `phase` radians: a slow
-    figure-of-eight, so the figure never stops while the music plays."""
+    Lissajous path from (0, 0), so the figure never stops while the music
+    plays and sits centred on the performer before any has played."""
     a = SAND["drift_reach"]
-    return (a * math.sin(phase), a * math.sin(0.618 * phase + 1.3))
+    return (a * math.sin(phase), a * math.sin(0.618 * phase))
 
 
 def pick_pair(energy, pitch=0.0):
@@ -466,19 +475,37 @@ class SandField:
         self.phase = 0.0
         self.V = np.zeros((self.h, self.w), np.float32)
         self.luma_avg = None
+        self.origin = (0.0, 0.0)
 
     def total(self):
         return float(self.d.sum(dtype=np.float64))
+
+    def follow(self, matte, dt):
+        """Ease the plate's origin toward the matte's centre (plate units).
+        A matte with almost nothing in it leaves the origin where it was."""
+        mt = np.asarray(matte, np.float32)
+        tot = float(mt.sum(dtype=np.float64))
+        mh, mw = mt.shape
+        if tot <= SAND["follow_min"] * mw * mh:
+            return
+        cx = float((mt.sum(axis=0) * (np.arange(mw) + 0.5)).sum()) / (tot * mw)
+        cy = float((mt.sum(axis=1) * (np.arange(mh) + 0.5)).sum()) / (tot * mh)
+        aspect = self.w / float(self.h)
+        tx, ty = (2.0 * cx - 1.0) * aspect, 2.0 * cy - 1.0
+        tau = SAND["follow_tau"]
+        k = 1.0 - math.exp(-dt / tau) if tau > 0 else 1.0
+        ox, oy = self.origin
+        self.origin = (ox + (tx - ox) * k, oy + (ty - oy) * k)
 
     def plate(self):
         """The plate's figure this frame: the fade between the showing figure
         and the next one, 0..1 (before the drive)."""
         cur, nxt, t = self.fade.cur, self.fade.nxt, self.fade._ease(self.fade.t)
         off = drift_offset(self.phase)
-        a = chladni(cur[0], cur[1], self.w, self.h, off)
+        a = chladni(cur[0], cur[1], self.w, self.h, off, self.origin)
         if t <= 0.0 or nxt == cur:
             return a
-        b = chladni(nxt[0], nxt[1], self.w, self.h, off)
+        b = chladni(nxt[0], nxt[1], self.w, self.h, off, self.origin)
         return a + (b - a) * np.float32(t)
 
     def step(self, dt, energy=None, charge=None, flow=None, drive=0.0,
@@ -516,6 +543,8 @@ class SandField:
             self.fade.step(pair, dt)
         if sound > 0.0:
             self.phase += SAND["drift"] * float(min(sound, 1.0)) * dt
+        if matte is not None:
+            self.follow(np.clip(matte, 0.0, 1.0), dt)
 
         ring = float(np.clip(ring, 0.0, 1.0))
         calm = None

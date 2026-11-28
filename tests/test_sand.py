@@ -15,6 +15,7 @@ All headless and deterministic: the mode is stepped directly with a stub
 host, a fixed matte or the MOG2 motion matte, and dt exactly 1/30.
 """
 import itertools
+import math
 from types import SimpleNamespace
 
 import cv2
@@ -324,6 +325,54 @@ def test_deep_quiet_sound_rings_a_simple_figure_and_loud_treble_a_fine_one():
     assert S.pick_pair(0.1, 0.0) == S.PAIRS[0]
     assert S.pick_pair(1.0, 1.0) == S.PAIRS[-1]
     assert S.PAIRS.index(S.pick_pair(0.5, 0.2)) < S.PAIRS.index(S.pick_pair(0.5, 0.8))
+
+
+def _blob(cx, cy, area=0.05, w=208, h=117):
+    """A round matte of `area` of the frame, centred at (cx, cy) in 0..1."""
+    r = int(round(math.sqrt(area * w * h / math.pi)))
+    m = np.zeros((h, w), np.uint8)
+    cv2.circle(m, (int(cx * w), int(cy * h)), r, 1, -1)
+    return m.astype(np.float32)
+
+
+def test_motion_rings_the_plate_around_the_body_not_the_whole_frame():
+    """A body that covers 5% of the frame rang 54% of the frame at full
+    strength: the figure was wallpaper. The far side stays plain sand."""
+    m = _blob(0.25, 0.5)
+    level, ring = S.motion_drive(m, m)
+    assert level == 1.0
+    assert (ring >= 0.99).mean() < 0.25, (ring >= 0.99).mean()
+    assert (ring > 0.05).mean() < 0.6, (ring > 0.05).mean()
+    assert ring[:, -40:].max() < 0.05
+
+
+def test_the_figure_radiates_from_the_performer_and_follows_them():
+    """The plate's origin eases to the matte's centre, so the figure is
+    centred on the body and moves with it."""
+    f = S.SandField()
+    for cx in (0.25, 0.75):
+        m = _blob(cx, 0.4)
+        for _ in range(60):
+            f.step(DT, energy=m, charge=m * 0.0, matte=m, drive=1.0,
+                   pair=S.PAIRS[0])
+        aspect = f.w / float(f.h)
+        assert f.origin[0] == pytest.approx((2 * cx - 1) * aspect, abs=0.08)
+        assert f.origin[1] == pytest.approx(2 * 0.4 - 1, abs=0.08)
+        # the figure's centre (the antinode-free X of PAIRS[0]) sits there
+        p = f.plate()
+        gx = int(round(cx * f.w)); gy = int(round(0.4 * f.h))
+        assert p[gy - 1:gy + 2, gx - 1:gx + 2].min() < 0.05
+
+
+def test_an_empty_matte_leaves_the_figure_where_it_was():
+    f = S.SandField()
+    m = _blob(0.3, 0.5)
+    for _ in range(60):
+        f.step(DT, energy=m, charge=m * 0.0, matte=m, drive=1.0, pair=S.PAIRS[0])
+    held = tuple(f.origin)
+    for _ in range(30):
+        f.step(DT, matte=m * 0.0, charge=m * 0.0, drive=0.0)
+    assert tuple(f.origin) == held
 
 
 def _nodal(pair, w=320, h=180):
