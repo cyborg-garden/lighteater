@@ -89,3 +89,37 @@ def test_the_readme_points_at_the_guide():
     assert "docs/AGENT.md" in readme
     agents = open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read()
     assert "docs/AGENT.md" in agents
+
+
+def test_every_recipe_the_guide_names_ships_and_every_one_is_named():
+    from dtouch import recipes
+    found, problems = recipes.load_all([recipes.shipped_dir()])
+    assert problems == []
+    named = set(re.findall(r"^\| `([a-z0-9-]+)` \| [a-z]+ \|", DOC, re.M))
+    assert named == set(found)
+    for name, r in found.items():
+        assert "| `%s` | %s |" % (name, r["mode"]) in DOC
+
+
+def test_the_guide_lists_every_mcp_tool():
+    from dtouch import mcp
+    section = DOC.split("## Through MCP", 1)[1].split("\n## ", 1)[0]
+    rows = re.findall(r"^\| (`.+?`) \|", section, re.M)
+    listed = set()
+    for row in rows:
+        listed |= set(re.findall(r"`([a-z_]+)`", row))
+    assert listed == set(mcp.TOOL_NAMES)
+    assert mcp.PROTOCOL_VERSION in section
+
+
+def test_the_skill_points_at_the_guide_and_states_the_rules():
+    skill = open(os.path.join(ROOT, "docs", "agent-kit", "SKILL.md"),
+                 encoding="utf-8").read()
+    assert skill.startswith("---\nname: lighteater\ndescription: ")
+    assert "docs/AGENT.md" in skill
+    for rule in ("A person wins", "Never hand back for them",
+                 "Never open the camera or the microphone unasked",
+                 "flash floor", "three flashes a second",
+                 "--source synthetic"):
+        assert rule in skill, rule
+    assert "—" not in skill and "!" not in skill.replace("<!--", "")

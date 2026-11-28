@@ -1,9 +1,10 @@
 # Driving LightEater as an agent
 
-This page is for a coding agent with a shell. LightEater is a live video
-instrument: a camera (or a file) goes in, a picture comes out, and about
-eighty parameters shape it. You drive it with one command, `lighteater`, and
-you can see what you made.
+This page is for a coding agent. LightEater is a live video instrument: a
+camera (or a file) goes in, a picture comes out, and about eighty
+parameters shape it. You drive it with one command, `lighteater`, or with
+the same verbs as MCP tools (`lighteater mcp`, below), and you can see what
+you made.
 
 Everything here works with no window and no camera, so you can rehearse
 alone.
@@ -72,7 +73,14 @@ or the source is still.
 
 Parameter ids are `<mode>.<name>`, `signal.<name>` (the shared glitch rack)
 or `global.<name>`. Values are values: `set physarum.palette fire`, never an
-index. A wrong id or option is refused with the nearest ones.
+index. A slider also takes `min`, `max`, `default` or a percentage of its
+range (`50%`).
+
+A near miss is matched when it can mean only one thing, and the reply says
+so: `set gain 1.5` in Physarum is `physarum.gain`, `fier` is `fire`, `look
+inkblt` is `inkblot`. What cannot be matched is refused with the three
+nearest. The match is made before anything is sent, so only what you meant
+reaches the instrument.
 
 ## The rules
 
@@ -157,7 +165,7 @@ these, and two more things worth knowing:
 | `[agent-only]` | A parameter with no row on the panel. It is set by id, by you or by a person at the command line. |
 | `[idle now]` | A set is accepted and does nothing until the control it waits on is on. The reply to the set says which. |
 
-## Recipes
+## Where to start in each mode
 
 Each of these is a starting point. Change one parameter, snap, and look.
 `lighteater describe --mode NAME` has every range and a plain tip for each
@@ -282,21 +290,87 @@ replaces the one in progress, and the reply says where it was cut
 (`replaced a list at 3.3 s, 3 of 6 fired`). `lighteater watch` shows each cue
 as it fires and what happened to it.
 
+## Recipes: timelines that ship
+
+A recipe is a cue list with a name and a sentence on what it does, written
+for any length. `--over` is the whole length in seconds, from now to its
+last move, so the same recipe is a thirty-second sting or a ten-minute
+build.
+
+```bash
+lighteater recipes                           # name, mode, usual length, what it does
+lighteater recipe minimal-to-dense --over 300   # five minutes, sparse to dense
+lighteater recipe hit-on-the-drop --over 16     # the hit lands 16 s from now
+lighteater recipe creepy --check             # rehearse it; play nothing
+lighteater recipe calm-paper-ink --print     # the cue list it becomes
+```
+
+| Recipe | Mode | What it does |
+|---|---|---|
+| `minimal-to-dense` | physarum | a few dim canals grow into a bright, dense net |
+| `creepy` | physarum | a pale mold slows and lingers while the picture loses sync |
+| `calm-paper-ink` | physarum | black ink on white paper, folded, settling slowly |
+| `hit-on-the-drop` | physarum | a crackling build that ends on a burst and a ripple |
+| `ember-shoal` | particles | loose embers gather and swim as one shoal |
+| `phosphor-coarsen` | dithergirl | green phosphor dots grow chunky, then drain to two tones |
+| `bend-and-heal` | bender | the frame bends hard and splits, then eases back |
+
+A recipe switches to its mode, switches the glitch rack off (a look leaves
+the rack as it was), recalls its look and then plays its timeline. It is
+played as a cue list, so everything in the section above holds: `watch` to
+follow it, `cue --stop` to end it. Recipes are JSON files in
+`docs/recipes/`; one of your own goes in `recipes/` in the user data folder,
+or a folder named in `LIGHTEATER_RECIPES`, and wins on a name clash.
+
+## Through MCP
+
+`lighteater mcp` serves the running instrument as MCP tools over standard
+input and output, for an agent that speaks MCP instead of using a shell. It
+speaks MCP 2026-07-28 and answers the older `initialize` handshake too. It
+always acts as the agent: it sends only the session token, so it cannot
+hand back or act as the person.
+
+```bash
+lighteater mcp --print-config    # the .mcp.json entry for this install
+```
+
+| Tool | Does |
+|---|---|
+| `see` | the picture now, as an image, plus the status in words |
+| `describe` | short by default; `mode` for one mode's controls; `find` to search |
+| `set` | one parameter, with an optional `glide` in seconds |
+| `look`, `mode`, `do` | recall a look, switch mode, run a command |
+| `play_cues`, `check_cues`, `stop_cues` | a cue list, as in the section above |
+| `recipes`, `play_recipe` | the recipes, and one played with `over` seconds |
+| `watch` | a few seconds summed up: brightness, motion, what happened since the last watch |
+| `sessions` | what is running and who is flying |
+
+`set`, `look`, `mode` and `do` wait for the change to land, then say how
+much the picture changed: `did not change`, `barely changed`, `changed a
+little`, `clearly changed` or `changed a lot`, set against how much the
+picture moves by itself. A refusal is an ordinary answer: what happened,
+why, and what to do. The rules on this page hold the same way.
+
+`docs/agent-kit/` has a Claude Code skill (`SKILL.md`) and the general
+`.mcp.json` snippet.
+
 ## Under the command
 
 - The control server listens on `127.0.0.1` only, on a random port, and needs
   a bearer token. Both are in a session file only this user can read;
   `lighteater sessions` lists the running instruments.
 - The same surface is plain HTTP and JSON (`GET /describe`, `/status`, `/get`,
-  `/snapshot.jpg`, `/watch`; `POST /set`, `/do`, `/mode`, `/look`, `/cue`,
-  `/handback`, `/stop`), described in `dtouch/server.py`. The command is the
-  easy way in.
+  `/snapshot.jpg`, `/change`, `/watch`; `POST /set`, `/do`, `/mode`, `/look`,
+  `/cue`, `/handback`, `/stop`), described in `dtouch/server.py`. The command
+  and the MCP server are the easy ways in. `GET /change?over=SECONDS` says
+  how far the picture now is from then (0 to 1) and how far it moved by
+  itself over the span before, which is what the words above come from.
 - Who is asking is the credential, not anything in the request. The session
   file's `token` is yours: every request that carries it is the agent. The
   person has a separate one (`person_token`), which `/handback` requires. A
   body that says `"actor": "human"` under your token is refused.
 - `lighteater run` starts the server by default. `--no-control` leaves it off.
-- `lighteater doctor` checks the install. `lighteater run --smoke` draws a few
+- `lighteater guide` prints this page. `lighteater doctor` checks the install. `lighteater run --smoke` draws a few
   frames of every mode with no window and no camera and exits 0 if all drew.
 - Looks, state and recordings live in the user data folder
   (`~/Library/Application Support/LightEater` on macOS, `%APPDATA%\LightEater`

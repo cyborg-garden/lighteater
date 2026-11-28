@@ -23,7 +23,8 @@ lighteater                        # start the instrument
 
 `lighteater` is the one command: with no verb it starts the instrument, and
 the other verbs drive a running one from another terminal (`lighteater
-describe`, `set`, `snap`, `cue`, ...). **Agents: read
+describe`, `set`, `snap`, `cue`, `recipe`, ...), and `lighteater mcp`
+serves the same verbs as MCP tools. **Agents: read
 [docs/AGENT.md](docs/AGENT.md).** `python experiments/05-live-webcam/run.py`
 still launches it with the same flags.
 
