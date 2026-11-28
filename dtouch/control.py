@@ -10,6 +10,7 @@ hands back the picture so an agent can see what it made.
     core.describe()                     # modes, parameters, commands, looks
     core.set("physarum.gain", 1.8, glide_seconds=4)
     core.snapshot()["data"]             # PNG bytes of the clean output
+    core.change(over=2.5)               # how far the picture moved in 2.5 s
 
 The one rule about threads
 --------------------------
@@ -77,6 +78,14 @@ SCENE_QUEUE_MAX = 8           # full-frame changes that may wait their turn
 EVENTS_MAX = 512
 GLIDE_MAX_S = 3600.0
 CALL_TIMEOUT_S = 5.0
+# The picture history `change` reads: one small signature of the frame
+# every HISTORY_EVERY_S, kept for HISTORY_KEEP_S (a few KB each).
+HISTORY_EVERY_S = 0.25
+HISTORY_KEEP_S = 40.0
+CHANGE_MAX_S = 30.0
+TONE_GRID = (18, 32)          # rows, columns of blocks for a frame's tone
+TEXTURE_GRID = (6, 8)         # and, coarser, for its texture
+TEXTURE_WEIGHT = 0.5          # texture counts half as much as tone
 
 # Commands an agent may not run, and what to do instead. A person (or a view
 # acting for one) may run any of them.
@@ -188,7 +197,7 @@ class ControlCore:
     docstring; `OPS` lists what it answers."""
 
     OPS = ("describe", "status", "get", "set", "do", "mode", "look",
-           "snapshot", "watch", "cue", "handback", "stop")
+           "snapshot", "change", "watch", "cue", "handback", "stop")
 
     def __init__(self, host, clock=time.monotonic, wall=time.time):
         self.host = host
@@ -210,6 +219,7 @@ class ControlCore:
         self._live = None                   # (spec, mode, table, by id)
         self._small = None                  # last frame, subsampled (motion)
         self._motion = 0.0
+        self._history = collections.deque()  # (time, signature), oldest first
         host.control = self
 
     # ------------------------------------------------------------------
@@ -267,7 +277,7 @@ class ControlCore:
             max(now - self._last_pump, 0.0), DT_MAX)
         self._last_pump = now
         self._loop_thread = threading.get_ident()
-        self._measure()
+        self._measure(now)
         for _ in range(self._inbox.qsize()):
             try:
                 t = self._inbox.get_nowait()
@@ -363,6 +373,11 @@ class ControlCore:
     def watch(self, since=0):
         """Status plus the events after sequence number `since`."""
         return self.call("watch", since=since)
+
+    def change(self, over=2.0):
+        """How much the picture differs from `over` seconds ago, 0..1, and
+        how much it moved by itself over the same span before that."""
+        return self.call("change", over=over)
 
     def snapshot(self, format="png", max_width=None, quality=85):
         """The clean output frame (post-FX, pre-overlay: what the recorder
@@ -756,10 +771,11 @@ class ControlCore:
             out["lands_in_s"] = round(max(g.dur - g.t, 0.0), 2)
         return out
 
-    def _measure(self):
+    def _measure(self, now=None):
         """Motion of the last frame sent against the one before it: the
         mean absolute change, 0..1, on a coarse subsample. Once per frame.
-        (Brightness is the flash limiter's own measure of the same frame.)"""
+        (Brightness is the flash limiter's own measure of the same frame.)
+        Every `HISTORY_EVERY_S` the same subsample is kept for `change`."""
         frame = self.host.last_out
         if not isinstance(frame, np.ndarray) or frame.ndim != 3:
             return
@@ -771,6 +787,80 @@ class ControlCore:
         else:
             self._motion = 0.0
         self._small = small
+        if now is None:
+            return
+        hist = self._history
+        if not hist or now - hist[-1][0] >= HISTORY_EVERY_S or now < hist[-1][0]:
+            hist.append((now, picture_signature(frame, small)))
+            while hist and now - hist[0][0] > HISTORY_KEEP_S:
+                hist.popleft()
+
+    def _op_change(self, over=2.0):
+        """The picture now against the picture `over` seconds ago, 0..1:
+        the mean absolute difference of their signatures
+        (`picture_signature`), tone plus texture. `baseline` is the same
+        measure over the span just before that one, so a caller can tell
+        its own change from the picture's own motion."""
+        try:
+            over = float(over)
+        except (TypeError, ValueError):
+            over = float("nan")
+        if not math.isfinite(over) or over <= 0 or over > CHANGE_MAX_S:
+            return _refused("bad_value", "over is a number of seconds, more "
+                            "than 0 and at most %g" % CHANGE_MAX_S)
+        frame, now_small = self.host.last_out, self._small
+        hist = self._history
+        if (not isinstance(frame, np.ndarray) or now_small is None
+                or not hist):
+            return _refused("no_frame", "no frame has been drawn yet; ask "
+                            "again in a moment")
+        now = self._last_pump if self._last_pump is not None else self._clock()
+        sig = picture_signature(frame, now_small)
+
+        def at_or_before(t):
+            """The newest kept signature from `t` or earlier, else None."""
+            found = None
+            for when, kept in hist:
+                if when > t:
+                    break
+                found = (when, kept)
+            return found
+
+        def same_size(a, b):
+            return a[0].shape == b[0].shape
+
+        def level(a):
+            return float(a[0].mean() / 255.0)
+
+        before = at_or_before(now - over) or hist[0]
+        if not same_size(before[1], sig):
+            return _refused("no_history", "the output size changed in the "
+                            "last %g s, so there is nothing to compare; ask "
+                            "again in a moment" % over)
+        span = max(now - before[0], 0.0)
+        tone, texture = signature_diff(before[1], sig)
+        out = _ok("read", "",
+                  change=round(tone + TEXTURE_WEIGHT * texture, 4),
+                  tone=round(tone, 4), texture=round(texture, 4),
+                  over_s=round(span, 2), asked_s=round(over, 2),
+                  brightness=round(level(sig), 4),
+                  brightness_before=round(level(before[1]), 4),
+                  blackout=bool(self.host.ps.blackout),
+                  mode=self.host.mode.id, look=self._look_name(),
+                  frame=int(self.host.frame_count))
+        earlier = at_or_before(before[0] - span) if span > 0 else None
+        if earlier is not None and same_size(earlier[1], before[1]):
+            tone, texture = signature_diff(earlier[1], before[1])
+            out["baseline"] = round(tone + TEXTURE_WEIGHT * texture, 4)
+            out["baseline_over_s"] = round(before[0] - earlier[0], 2)
+        else:
+            out["baseline"] = None
+        out["message"] = "the picture differs by %.3f from %.1f s ago%s" % (
+            out["change"], span,
+            "" if out["baseline"] is None else
+            " (it moved %.3f over the %.1f s before that)"
+            % (out["baseline"], out["baseline_over_s"]))
+        return out
 
     def _op_status(self):
         host = self.host
@@ -1439,6 +1529,45 @@ def _version():
         return metadata.version("lighteater")
     except Exception:                                # noqa: BLE001
         return "unknown"
+
+
+def _blocks(a, grid):
+    """`a` (rows, columns) averaged down to a grid of blocks."""
+    h, w = a.shape[:2]
+    rows, cols = min(grid[0], h), min(grid[1], w)
+    a = a[:h - h % rows, :w - w % cols]
+    return a.reshape(rows, a.shape[0] // rows, cols,
+                     a.shape[1] // cols).mean(axis=(1, 3))
+
+
+def picture_signature(frame, small):
+    """A frame as two small grids: ``(tone, texture)``.
+
+    `tone` is the mean colour of each block of the whole frame (every
+    pixel is averaged in), which moves when brightness, colour or layout
+    does. `texture` is the mean difference between neighbouring samples of
+    `small` (the frame subsampled by stride) in each of a few large
+    blocks, which moves when grain, dither or fine detail does.
+
+    Comparing a moving picture pixel by pixel calls every frame different.
+    Block means and block texture hold still under motion inside a block,
+    so a change in the look stands out from the picture's own motion."""
+    import cv2
+    rows, cols = TONE_GRID
+    tone = cv2.resize(np.ascontiguousarray(frame), (cols, rows),
+                      interpolation=cv2.INTER_AREA).astype(np.float32)
+    luma = np.asarray(small, dtype=np.float32).mean(axis=2)
+    rough = np.zeros_like(luma)
+    rough[:, :-1] += np.abs(luma[:, 1:] - luma[:, :-1])
+    rough[:-1, :] += np.abs(luma[1:, :] - luma[:-1, :])
+    return tone, _blocks(rough, TEXTURE_GRID)
+
+
+def signature_diff(a, b):
+    """``(tone, texture)``: the mean absolute difference of two signatures,
+    each 0..1."""
+    return (float(np.abs(a[0] - b[0]).mean() / 255.0),
+            float(np.abs(a[1] - b[1]).mean() / 255.0))
 
 
 def encode_frame(frame, format="png", max_width=None, quality=85):

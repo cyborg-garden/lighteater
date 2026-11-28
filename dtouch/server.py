@@ -4,6 +4,7 @@
     GET  /status                   mode, look, fps, pilot, brightness, motion
     GET  /get[?id=ID]              one value, or all of the active mode's
     GET  /snapshot.jpg | .png      the clean output frame  [?w=640&q=85]
+    GET  /change?over=SECONDS      how far the picture is from then, 0..1
     GET  /watch[?every=1&since=0]  NDJSON: a status line each interval, and
                                    every event as it happens
     POST /set      {"id": ..., "value": ..., "glide": seconds}
@@ -141,6 +142,8 @@ class _Handler(BaseHTTPRequestHandler):
         if path in GETS:
             params = {"id": q["id"]} if path == "/get" and "id" in q else {}
             return self._reply(core.call(GETS[path], **params))
+        if path == "/change":
+            return self._reply(core.call("change", over=q.get("over", 2.0)))
         if path in ("/snapshot.jpg", "/snapshot.jpeg", "/snapshot.png"):
             fmt = "png" if path.endswith(".png") else "jpeg"
             try:
