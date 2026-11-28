@@ -27,11 +27,12 @@ Modes register in REGISTRY (graft from Contract): one import + one line adds a
 mode to the menu, key table, and preset store.
 """
 from .bender import BenderMode
+from .chrome import ChromeMode
 from .dithergirl import DitherGirlMode
 from .particles import ParticlesMode
 from .physarum import PhysarumMode
 
-REGISTRY = [ParticlesMode, DitherGirlMode, PhysarumMode, BenderMode]
+REGISTRY = [ParticlesMode, DitherGirlMode, PhysarumMode, BenderMode, ChromeMode]
 
 
 def mode_by_id(mode_id):

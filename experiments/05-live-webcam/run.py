@@ -18,6 +18,7 @@ Mode 'grid' is the older luminance-displaced grid.
     python run.py --mode dithergirl     # boot into Dither (live dithering)
     python run.py --mode physarum       # boot into Physarum (slime-mold veins eat the light)
     python run.py --mode bender         # boot into Circuit Bender (live JPEG databending)
+    python run.py --mode chrome         # boot into Chrome (your body poured as liquid metal)
     python run.py --still photo.jpg     # load a still and imply dithergirl
 
 Launching with no mode-implying flag opens the home menu with the live camera
@@ -57,6 +58,7 @@ from dtouch.cli import (ENGINE_DEFAULTS, MODE_ARG, MODE_ID,     # noqa: F401
                         preset_owners, resolve_preset, run_instrument)
 from dtouch.live import live                                    # noqa: F401
 from dtouch.modes.bender import BenderMode                      # noqa: F401
+from dtouch.modes.chrome import ChromeMode                      # noqa: F401
 from dtouch.modes.dithergirl import DitherGirlMode              # noqa: F401
 from dtouch.modes.particles import ParticlesMode                # noqa: F401
 from dtouch.modes.physarum import PhysarumMode                  # noqa: F401

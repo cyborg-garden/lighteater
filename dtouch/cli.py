@@ -56,6 +56,7 @@ from .camera import list_cameras
 from .live import live
 from .modes import REGISTRY, mode_by_id
 from .modes.bender import BenderMode
+from .modes.chrome import ChromeMode
 from .modes.dithergirl import DitherGirlMode
 from .modes.particles import ParticlesMode
 from .modes.physarum import PhysarumMode
@@ -111,7 +112,7 @@ def boot_mode_name(mode_arg, still_arg, particles_flags=False):
 # 'flow' is the CLI name for the particles mode ('grid' is the legacy
 # non-shell path and owns no looks).
 MODE_ARG = {"particles": "flow", "dithergirl": "dithergirl", "physarum": "physarum",
-            "bender": "bender"}
+            "bender": "bender", "chrome": "chrome"}
 MODE_ID = {v: k for k, v in MODE_ARG.items()}
 
 
@@ -178,7 +179,7 @@ def build_run_parser(prog="lighteater run", control_default=True):
                   else "--control turns it on."))
     ap.add_argument("--mode", default=None,
                     choices=["particles", "dithergirl", "physarum", "bender",
-                             "flow", "grid"],
+                             "chrome", "flow", "grid"],
                     help="boot into this mode. particles is the id every "
                          "other verb uses; flow is its older name here and "
                          "grid is the legacy non-shell path")
@@ -288,7 +289,7 @@ def run_instrument(argv=None, deps=None, control_default=True,
     if given and boot != "flow":
         # a higher-precedence flag won; say so instead of dropping the flag —
         # but only for flags the boot mode really drops (physarum eats --matte)
-        used = {"physarum": {"--matte"}}.get(boot, set())
+        used = {"physarum": {"--matte"}, "chrome": {"--matte"}}.get(boot, set())
         ignored = [f for f in given if f not in used]
         if ignored:
             print("note: %s ignored - booting %s" % (", ".join(ignored), boot))
@@ -348,6 +349,9 @@ def run_instrument(argv=None, deps=None, control_default=True,
         mode = deps.PhysarumMode(matte=args.matte)
     elif boot == "bender":
         mode = deps.BenderMode()
+    elif boot == "chrome":
+        # left at auto, chrome picks the person matte when it is installed
+        mode = deps.ChromeMode(matte=None if args.matte == "auto" else args.matte)
     else:
         mode = deps.ParticlesMode(matte=args.matte, grid=parse_wh(args.grid),
                                   n=args.particles, flock=args.flock,

@@ -40,6 +40,7 @@ import numpy as np
 import pytest
 
 import dtouch.shell as shell_mod
+from dtouch.modes.chrome import ChromeMode
 from dtouch.modes.dithergirl import DitherGirlMode
 from dtouch.modes.particles import ParticlesMode
 from dtouch.modes.physarum import PhysarumMode
@@ -129,6 +130,8 @@ _MODES = {
     "physarum": lambda: PhysarumMode(engine="cpu", grid=RES, n=16000,
                                      seed=7, matte="luma"),
     "dithergirl": lambda: DitherGirlMode(),
+    # the luma matte: deterministic, and the drifting blob is the performer
+    "chrome": lambda: ChromeMode(matte="luma"),
 }
 # Rigs for controls whose gate is the ENGINE rather than a panel state: the
 # sweep's physarum runs on the CPU fallback (deterministic, no GPU in CI),
@@ -309,11 +312,18 @@ GATE_OFF = {
 # (mode, attr) -> extra overrides for the gate-ON perceptibility check.
 # Dither mode's default mono palette is pure black/white, on which bit-crush
 # is mathematically an identity at every depth; amber's off-white ink moves.
+# Chrome's Grow roots spines only in metal that shows above the Void. The
+# rig's soft blob is a faint, blurred body whose rim never clears moth's
+# Void, so at the boot look nothing roots there (0.0 over 4 s); with the
+# Void a little lower the spines root and the knob moves the picture
+# (about 7.5). A body with a clear edge grows spines at that same Void 0.25
+# (thorn and tendril in tests/test_chrome).
 ON_EXTRA = {
     ("dithergirl", "crush"): {"dg_palette_idx": 1},
     # the pen's line is a few pixels wide at this size; Dry shows on the
     # broad brush (it thins and dries the line, and the slime follows)
     ("physarum", "ph_pen_dry"): {"ph_pen_weight": 1.0},
+    ("chrome", "cr_grow"): {"cr_void": 0.15},
 }
 
 # Cycle candidates: default first three options; matte cycles skip the
@@ -323,6 +333,7 @@ CYCLE_CANDS = {
     "ph_matte_idx": [0, 1, 5],
     "dg_matte_idx": [0, 2, 6],       # off / motion / luma
     "dg_algo_idx": [0, 2, 4],        # Bayer / Floyd-Steinberg / ASCII
+    "cr_matte_idx": [0, 2, 3],       # auto / motion / luma (person needs a model)
 }
 
 

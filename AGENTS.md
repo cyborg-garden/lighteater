@@ -44,6 +44,8 @@ small, composable operator — the "node graph as code":
 | `hands_track.py`   | `Tracker` — hand detection on a worker thread (MediaPipe, optional) |
 | `hands_knobs.py`   | `PinchKnobs` — a held pinch grabs one slider per hand               |
 | `hands_model.py`   | the one explicit fetch of the hand model (`lighteater hands-model`) |
+| `chrome.py`        | Chrome's tables (constants, metals, looks) and its CPU maths: body source, seam, fold fade, exposure |
+| `chrome_gl.py`     | `ChromeGL`: the chrome passes in `shaders/chrome/` on one moderngl context, with its own flow unit |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
@@ -56,6 +58,7 @@ modes rack into it):
 | `modes/dithergirl.py` | Dither mode: dithering as the primary image (§4.2)          |
 | `modes/physarum.py` | Physarum mode: video-driven slime mold, trail map as the image      |
 | `physarum.py`      | `PhysarumField` — Jones-model mold; matte-blended params, luma food |
+| `modes/chrome.py`  | Chrome mode (key `u`): the performer poured as liquid metal; GPU only, it refuses to start without one |
 | `physarum_gl.py`   | `PhysarumFieldGL` — the same mold on moderngl ping-pong (millions of agents); the mode falls back to `PhysarumField` without GL |
 | `commands.py`      | `Command`/`CommandRegistry` — every action is named and bindable    |
 | `hud.py`           | overlay states, toasts, OSD, status line, `?` key map, u-unit text  |

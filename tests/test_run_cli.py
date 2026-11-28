@@ -226,6 +226,20 @@ def test_mode_bender_boots_circuit_bender(launch, monkeypatch):
     assert isinstance(host.mode, FakeMode)
 
 
+def test_mode_chrome_boots_chrome_and_passes_an_explicit_matte(launch, monkeypatch):
+    seen = {}
+
+    def fake(matte=None):
+        seen["matte"] = matte
+        return FakeMode()
+
+    monkeypatch.setattr(run, "ChromeMode", fake)
+    host = launch("--mode", "chrome")
+    assert isinstance(host.mode, FakeMode) and seen["matte"] is None
+    launch("--mode", "chrome", "--matte", "luma")
+    assert seen["matte"] == "luma"
+
+
 def test_a_bender_look_boots_circuit_bender(launch, empty_store, monkeypatch):
     """A preset only Circuit Bender owns resolves to it (MODE_ARG must know
     the mode, or the lookup raises KeyError at launch)."""
