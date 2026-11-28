@@ -1,0 +1,6 @@
+# What the build and the test run need on top of the project's own
+# dependencies (pyproject.toml). `packaging/lock.sh` resolves both into
+# requirements-lock.txt.
+pyinstaller>=6.10
+pyinstaller-hooks-contrib
+pytest>=8.0
