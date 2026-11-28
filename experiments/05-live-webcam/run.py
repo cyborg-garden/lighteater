@@ -18,6 +18,7 @@ Mode 'grid' is the older luminance-displaced grid.
     python run.py --mode dithergirl     # boot into Dither (live dithering)
     python run.py --mode physarum       # boot into Physarum (slime-mold veins eat the light)
     python run.py --mode bender         # boot into Circuit Bender (live JPEG databending)
+    python run.py --mode sand           # boot into Sand (still bodies gather sand; motion rings the plate)
     python run.py --still photo.jpg     # load a still and imply dithergirl
 
 Launching with no mode-implying flag opens the home menu with the live camera
