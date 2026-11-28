@@ -46,6 +46,23 @@ def test_describe_before_the_loop_runs_lists_every_real_mode(tmp_path):
                                             "can_disable": False}
 
 
+def test_a_look_row_says_whether_the_look_turns_the_glitch_rack_on(tmp_path):
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps({"version": 2, "modes": {"physarum": {"looks": {
+        "mine": {"signal": {"glitch": True}},
+        "plain": {"signal": "not a block"}}}}}))
+    host = Host(None, show=False, presets_path=str(path),
+                state_path=str(tmp_path / "s.json"))
+    d = ControlCore(host).describe()
+    glitch = {m: {l["name"]: l["glitch"] for l in mode["looks"]}
+              for m, mode in d["modes"].items()}
+    assert glitch["dithergirl"]["CCCCCC"] is True
+    assert glitch["dithergirl"]["classic"] is False
+    assert glitch["physarum"]["mine"] is True
+    assert glitch["physarum"]["plain"] is False
+    assert not any(glitch["physarum"][n] for n in ("inkblot", "veinwork"))
+
+
 def test_every_parameter_has_a_type_a_default_and_a_one_line_tip(tmp_path):
     host = Host(None, show=False, presets_path=str(tmp_path / "p.json"),
                 state_path=str(tmp_path / "s.json"))
