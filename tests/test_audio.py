@@ -1,5 +1,8 @@
 """TDD for the audio DSP core."""
+import os
+
 import numpy as np
+import pytest
 
 from dtouch.audio import analyze_block, SyntheticAudio, LiveMic
 
@@ -106,6 +109,10 @@ def test_a_timeline_passes_the_centroid_through_unscaled():
     assert max(cs) < 0.95                     # not stretched to a peak
 
 
+@pytest.mark.skipif(
+    os.environ.get("LIGHTEATER_TEST_REAL_MIC") != "1",
+    reason="opens the real microphone; set LIGHTEATER_TEST_REAL_MIC=1 to run it",
+)
 def test_live_mic_start_is_graceful():
     mic = LiveMic()
     ok = mic.start()                          # may be True/False depending on permission
