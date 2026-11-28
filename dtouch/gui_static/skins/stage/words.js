@@ -6,9 +6,12 @@
 // Modes on the first screen, in this order. Each tile shows a still of the
 // look named here.
 export const MODES = {
+  chrome: { blurb: 'Your body poured as liquid metal', still: 'mercury' },
   bender: { blurb: 'Your camera, bent like broken hardware', still: 'bent cam' },
   physarum: { blurb: 'Living ink that grows toward you', still: 'inkblot' },
+  lag: { blurb: 'You arrive late wherever you move', still: 'liquid chrome' },
   particles: { blurb: 'A swarm of light that follows you', still: 'aurora' },
+  sand: { blurb: 'Sand on a plate that rings with you', still: 'white sand' },
   dithergirl: { blurb: 'Print and pixel textures, live', still: 'classic' },
 };
 
@@ -32,6 +35,9 @@ export const STAGE_HEROES = {
   particles: ['particles.fade', 'particles.curl_amp', 'particles.spark'],
   dithergirl: ['dithergirl.algorithm', 'dithergirl.palette', 'dithergirl.scale'],
   bender: ['bender.effect', 'bender.amount', 'bender.sort', 'bender.long'],
+  chrome: ['chrome.melt', 'chrome.grow', 'chrome.sheen'],
+  lag: ['lag.depth', 'lag.prism', 'lag.layer'],
+  sand: ['sand.ring', 'sand.grain', 'sand.plate'],
 };
 
 // The mode's own commands, as moves on the More sheet. A command that does
@@ -74,6 +80,15 @@ export const LABELS = {
   'global.hand_knobs': 'Pinch knobs',
   'physarum.pen': 'Air pen', 'physarum.pen_weight': 'Pen weight',
   'physarum.pen_dry': 'Line lasts', 'physarum.pen_feed': 'Growth eats the line',
+  'signal.mosh': 'Mosh', 'signal.melt': 'Mosh drag', 'signal.hold': 'Mosh heals after',
+  'chrome.matte': 'Cut out', 'chrome.melt': 'Melt', 'chrome.sheen': 'Sheen',
+  'chrome.grow': 'Grow', 'chrome.fold': 'Mirror', 'chrome.void': 'Black',
+  'chrome.metal': 'Metal',
+  'lag.depth': 'How late', 'lag.prism': 'Colour split', 'lag.shape': 'Shape',
+  'lag.flip': 'Still parts lag', 'lag.layer': 'Layer',
+  'sand.matte': 'Cut out', 'sand.ring': 'Ring', 'sand.grain': 'Grain size',
+  'sand.plate': 'Plate', 'sand.paper': 'Paper', 'sand.fold': 'Mirror',
+  'sand.tint': 'Colour',
 };
 
 // Group titles on the More sheet.
