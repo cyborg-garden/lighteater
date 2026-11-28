@@ -57,6 +57,7 @@ modes rack into it):
 | `modes/lag.py`     | Lag mode (key `t`): each pixel shows the past by how much it moved; moving parts arrive late in colour ghosts |
 | `lag.py`           | Lag's table (`LAG`), shapes and the arithmetic its shaders keep (no GL) |
 | `lag_gl.py`        | `LagGL`: Lag's passes on its own context, with the history and flow units |
+| `lag_web.py`       | Lag's web layer: tracks moving parts (stable ids, fading boxes and lines) and draws them with OpenCV |
 | `physarum.py`      | `PhysarumField` — Jones-model mold; matte-blended params, luma food |
 | `physarum_gl.py`   | `PhysarumFieldGL` — the same mold on moderngl ping-pong (millions of agents); the mode falls back to `PhysarumField` without GL |
 | `commands.py`      | `Command`/`CommandRegistry` — every action is named and bindable    |
