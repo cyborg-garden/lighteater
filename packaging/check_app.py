@@ -22,6 +22,8 @@ What it proves about the built app:
 5. A look saved by the person lands in the per-user data folder, beside
    the autosaved state.
 6. The person-matte model is read from inside the app (when it ships one).
+7. On Windows, ``lighteater`` typed in a terminal with the installer's
+   PATH folder runs the console program and prints its answer.
 
 Standard library only. Exit status 0 when everything held.
 """
@@ -53,8 +55,28 @@ def programs(target):
             [os.path.join(folder, "lighteater-cli" + exe)])
 
 
+# what Windows tries, in order, for a command typed with no ending
+PATHEXT = (".COM", ".EXE", ".BAT", ".CMD")
+
+
+def windows_command(folder, name="lighteater", pathext=PATHEXT):
+    """The file in `folder` that Windows runs for `name` typed at a prompt:
+    it ignores case and tries each ending in `pathext` in order. None when
+    nothing there answers."""
+    try:
+        have = {f.lower(): f for f in os.listdir(folder)}
+    except OSError:
+        return None
+    for ext in pathext:
+        hit = have.get((name + ext).lower())
+        if hit:
+            return hit
+    return None
+
+
 class Check:
     def __init__(self, target):
+        self.target = os.path.abspath(target)
         self.app, self.cli = programs(target)
         self.tmp = tempfile.mkdtemp(prefix="lighteater-check-")
         self.home = os.path.join(self.tmp, "home")
@@ -251,6 +273,29 @@ class Check:
             self.session.wait(timeout=10)
         self.session = None
 
+    # ----- 7: Windows, `lighteater` typed in a terminal -----
+    def windows_path(self):
+        """The folder the installer puts on the PATH answers `lighteater`
+        with the console program: the windowed app would print nothing."""
+        if os.name != "nt" or not os.path.isdir(self.target):
+            return
+        folder = os.path.join(self.target, "bin")
+        found = windows_command(folder)
+        self.note("bin answers `lighteater`", found == "lighteater.cmd",
+                  "%s in %s" % (found, folder))
+        env = dict(self.env, PATH=folder + os.pathsep + self.env.get("PATH", ""))
+        done = subprocess.run(["cmd", "/d", "/c", "lighteater", "sessions",
+                               "--json"], env=env, cwd=self.tmp,
+                              capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL)
+        try:
+            body = json.loads(done.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            body = {}
+        self.note("`lighteater` prints in the terminal",
+                  done.returncode == 0 and "sessions" in body,
+                  "exit %d, %d bytes out" % (done.returncode, len(done.stdout)))
+
     def person_matte(self):
         """The person matte from inside the app: mediapipe loads and reads
         the model that ships in the app, with nothing downloaded."""
@@ -281,6 +326,7 @@ class Check:
             if self.start():
                 self.drive()
             self.stop()
+            self.windows_path()
             self.person_matte()
         finally:
             self.kill()

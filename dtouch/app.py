@@ -10,7 +10,11 @@ and differ in what a launch with no words means:
   (`dtouch.consent`), and anything that stops the launch is said in a
   window in plain words (`dtouch.firstrun`), never as a traceback.
 - Given words (``LightEater --smoke``, ``LightEater run --headless ...``,
-  ``LightEater status``) it is the `lighteater` command, unchanged.
+  ``LightEater status``) it runs the same command as `lighteater`. On
+  macOS and Linux its output reaches the terminal it was started from.
+  On Windows it is a windowed program with no console, so the output goes
+  to the log; `lighteater-cli` (or the `bin\\lighteater.cmd` the
+  installer puts on the PATH) is the command to type there.
 
 Nothing here opens a camera or a microphone.
 """

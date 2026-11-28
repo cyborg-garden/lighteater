@@ -9,7 +9,10 @@
 ;
 ; It installs for the person running it (no administrator needed), adds a
 ; Start menu entry and an uninstaller, and can put the `lighteater` command
-; on that person's PATH.
+; on that person's PATH. The PATH gets {app}\bin, which holds only
+; lighteater.cmd: {app} itself holds LightEater.exe, and Windows, which
+; ignores case and tries .exe before .cmd, would answer `lighteater` with
+; the windowed app.
 
 #ifndef AppVersion
   #error AppVersion is not set: build through packaging\build_windows.ps1
@@ -52,7 +55,7 @@ Name: "{autodesktop}\LightEater"; Filename: "{app}\LightEater.exe"; Tasks: deskt
 
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; \
-  ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NotOnPath(ExpandConstant('{app}'))
+  ValueData: "{olddata};{app}\bin"; Tasks: addtopath; Check: NotOnPath(ExpandConstant('{app}\bin'))
 
 [Run]
 Filename: "{app}\LightEater.exe"; Description: "Open LightEater"; Flags: nowait postinstall skipifsilent
@@ -69,19 +72,22 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Current, Dir: string;
+  Padded, Dir: string;
   P: Integer;
 begin
   { take the folder back off the PATH; the person's looks stay in %APPDATA% }
   if CurUninstallStep <> usPostUninstall then
     exit;
-  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Current) then
+  if not RegQueryStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Padded) then
     exit;
-  Dir := ExpandConstant('{app}');
-  P := Pos(';' + Uppercase(Dir), Uppercase(Current));
+  Dir := ExpandConstant('{app}\bin');
+  { padded with ';' at both ends, so only a whole entry matches }
+  Padded := ';' + Padded + ';';
+  P := Pos(';' + Uppercase(Dir) + ';', Uppercase(Padded));
   if P > 0 then
   begin
-    Delete(Current, P, Length(Dir) + 1);
-    RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Current);
+    Delete(Padded, P, Length(Dir) + 1);
+    RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path',
+      Copy(Padded, 2, Length(Padded) - 2));
   end;
 end;

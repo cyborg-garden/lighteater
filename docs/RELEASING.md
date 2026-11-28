@@ -158,9 +158,16 @@ your PC" box naming an unknown publisher. The person clicks More info, then
 Run anyway. Unzip the `.zip` before opening anything in it.
 
 The installer needs no administrator. It adds LightEater to the Start menu,
-and its "Let me type lighteater in a terminal" choice puts the folder on
-that person's PATH, so `lighteater status` works in a new terminal. Without
-it, `lighteater-cli.exe` in the install folder is the same command.
+and its "Let me type lighteater in a terminal" choice puts the install
+folder's `bin` folder on that person's PATH, so `lighteater status` works
+in a new terminal. `bin` holds only `lighteater.cmd`, which runs
+`lighteater-cli.exe`. Without that choice, `lighteater-cli.exe` in the
+install folder is the same command.
+
+In the install folder or the unzipped folder itself, plain `lighteater`
+opens the app: Windows ignores case and runs `LightEater.exe` before it
+looks for a `.cmd`, and the app prints nothing in a terminal. There, type
+`lighteater-cli` or `bin\lighteater`.
 
 ### Linux
 

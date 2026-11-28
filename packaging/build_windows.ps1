@@ -49,9 +49,14 @@ Invoke-Checked $Py @("-m", "PyInstaller", "--noconfirm", "--clean",
     "--workpath", (Join-Path $Build "pyinstaller"), "--distpath", $Dist,
     "packaging\LightEater.spec")
 
-# `lighteater` at a prompt runs the console program beside the app
-Set-Content -Path (Join-Path $Folder "lighteater.cmd") -Encoding ascii `
-    -Value "@echo off`r`n`"%~dp0lighteater-cli.exe`" %*"
+# `lighteater` at a prompt runs the console program. The shim sits in a
+# folder of its own: Windows ignores case and tries .exe before .cmd, so in
+# the app folder `lighteater` would find LightEater.exe, the windowed app,
+# which prints nothing in a terminal. bin\ is what the installer puts on
+# the PATH.
+New-Item -ItemType Directory -Force -Path (Join-Path $Folder "bin") | Out-Null
+Set-Content -Path (Join-Path $Folder "bin\lighteater.cmd") -Encoding ascii `
+    -Value "@echo off`r`n`"%~dp0..\lighteater-cli.exe`" %*"
 
 $Signing = $env:WINDOWS_CERT_PFX -and $env:WINDOWS_CERT_PASSWORD
 function Invoke-Sign {

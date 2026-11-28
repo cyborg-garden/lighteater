@@ -209,3 +209,42 @@ def test_lock_keeps_opencv_below_5_for_the_panel_text():
 
 def test_lock_is_for_python_3_12():
     assert "--python-version 3.12" in _text("packaging", "lock.sh")
+
+
+# ----- Windows: the `lighteater` command on the PATH -----
+
+def _windows_path_folder():
+    """The folder under {app} the installer puts on the PATH."""
+    iss = _text("packaging", "LightEater.iss")
+    m = re.search(r'ValueData: "\{olddata\};\{app\}([^"]*)"', iss)
+    assert m, "the installer adds no folder to the PATH"
+    return m.group(1).strip("\\")
+
+
+def test_windows_path_folder_holds_the_shim_and_not_the_app():
+    """Windows ignores case and tries .EXE before .CMD, so a PATH folder
+    holding LightEater.exe answers `lighteater` with the windowed app,
+    which prints nothing in the terminal."""
+    sub = _windows_path_folder()
+    assert sub, "the app folder itself (it holds LightEater.exe) is on the PATH"
+    iss = _text("packaging", "LightEater.iss")
+    # added, checked and taken off again at the same place
+    assert iss.count("ExpandConstant('{app}\\%s')" % sub) == 2, sub
+    ps1 = _text("packaging", "build_windows.ps1")
+    m = re.search(r'Join-Path \$Folder "([^"]*lighteater\.cmd)"', ps1)
+    assert m, "build_windows.ps1 writes no lighteater.cmd"
+    assert os.path.dirname(m.group(1).replace("\\", "/")) == sub
+    assert "%~dp0..\\lighteater-cli.exe" in ps1
+
+
+def test_windows_command_lookup_finds_the_console_program(tmp_path):
+    check_app = _load("check_app")
+    sub = _windows_path_folder()
+    # what PyInstaller and build_windows.ps1 put in the folder
+    (tmp_path / "LightEater.exe").write_bytes(b"MZ")
+    (tmp_path / "lighteater-cli.exe").write_bytes(b"MZ")
+    (tmp_path / sub).mkdir()
+    (tmp_path / sub / "lighteater.cmd").write_text("@echo off\r\n")
+    assert check_app.windows_command(str(tmp_path / sub)) == "lighteater.cmd"
+    # the folder with the exes in it: the windowed app wins
+    assert check_app.windows_command(str(tmp_path)) == "LightEater.exe"
