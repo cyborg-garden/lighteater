@@ -1,6 +1,8 @@
 """Circuit Bender's loop on the desktop: what keeps the main thread cheap
 (cached COPY maps and Huffman tables, the bend in its own process, a governor
 that watches the display) and how the mode plays with sound and AUTO."""
+import signal
+
 import numpy as np
 import pytest
 
@@ -10,6 +12,7 @@ from dtouch import bender_post as P
 from dtouch.bender_post import post
 from dtouch.modes import bender as M
 from dtouch.modes.bender import BenderMode
+from dtouch.session import pid_alive
 from dtouch.shell import AUTO_RELEASE_KEYS
 
 from test_bender import _booted, _fixture, _scene
@@ -296,15 +299,21 @@ def _wait_bends(m, frame, n, timeout=60):
     return m.bends - start
 
 
-def test_a_killed_worker_is_replaced_and_bending_goes_on(tmp_path):
+def _hard_kill(pid):
+    """End a process with no chance to clean up: SIGKILL on POSIX. Windows
+    has no SIGKILL, and there `os.kill` with any other signal number is
+    TerminateProcess, which is the same hard end."""
     import os
-    import signal
+    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+
+
+def test_a_killed_worker_is_replaced_and_bending_goes_on(tmp_path):
     host = _booted(tmp_path)
     m = host.mode
     m.start(host)
     frame = _scene(180, 320)
     assert _wait_bends(m, frame, 2) >= 2
-    os.kill(m._worker.pid, signal.SIGKILL)
+    _hard_kill(m._worker.pid)
     assert _wait_bends(m, frame, 3) >= 3              # no exception, bends again
     assert m.worker_deaths >= 1
     m.stop()
@@ -326,9 +335,10 @@ def test_stop_leaves_no_worker_behind_and_reentry_bends(tmp_path):
 
 
 def test_the_worker_exits_when_its_parent_is_killed(tmp_path):
-    """A force-quit app must not orphan the bend worker (ppid 1 forever)."""
+    """A force-quit app must not orphan the bend worker (ppid 1 forever).
+    POSIX notices by the worker's changed parent pid, Windows by waiting on
+    the parent process (`dtouch.oscompat.wait_for_parent_exit`)."""
     import os
-    import signal
     import subprocess
     import sys
     import time
@@ -345,17 +355,12 @@ def test_the_worker_exits_when_its_parent_is_killed(tmp_path):
                               text=True, env=env)
     try:
         child = int(parent.stdout.readline())
-        os.kill(parent.pid, signal.SIGKILL)
+        parent.kill()                       # SIGKILL, or TerminateProcess
         parent.wait(timeout=10)
         end = time.time() + 10
-        alive = True
-        while alive and time.time() < end:
-            try:
-                os.kill(child, 0)
-                time.sleep(0.1)
-            except ProcessLookupError:
-                alive = False
-        assert not alive, "the worker outlived its parent"
+        while pid_alive(child) and time.time() < end:
+            time.sleep(0.1)
+        assert not pid_alive(child), "the worker outlived its parent"
     finally:
         if parent.poll() is None:
             parent.kill()
@@ -567,11 +572,14 @@ def test_a_slow_startup_says_nothing_to_the_governor(tmp_path, monkeypatch):
 
 # ---------- the worker never blocks the app (audit round 4) ----------
 
+@pytest.mark.skipif(not hasattr(signal, "SIGSTOP"),
+                    reason="no SIGSTOP on Windows; the thread writer Windows "
+                           "uses is held to its deadline by test_oscompat's "
+                           "reader that never reads")
 def test_a_frozen_worker_cannot_block_submit():
     """A worker that stops reading (SIGSTOP here) makes submit give up in
     bounded time instead of blocking the display on the pipe."""
     import os
-    import signal
     import time
     from dtouch import bender_worker as W
     w = W.ProcessWorker()
