@@ -23,7 +23,7 @@ small, composable operator — the "node graph as code":
 | Module             | Role                                                                |
 |--------------------|---------------------------------------------------------------------|
 | `sources.py`       | video/webcam/image/synthetic → luminance grids (TOP)                |
-| `matte.py`         | subject-agnostic interest field: motion / saliency / edges / luma / person |
+| `matte.py`         | subject-agnostic interest field: motion / saliency / edges / luma / person / hands |
 | `field.py`         | grid, luminance Z-displacement, seeded randoms, packing (TOP→POP)   |
 | `particles.py`     | `ParticleFlow` — particles fill a matte, advect by optical flow + curl |
 | `render.py`        | `Renderer` — headless instanced-cube GPU renderer (lights + depth)  |
@@ -36,6 +36,13 @@ small, composable operator — the "node graph as code":
 | `dither.py`        | Bayer / blue-noise / Floyd-Steinberg / Riemersma, gamma-correct     |
 | `circuit_bent.py`  | `CircuitBent` — the SIGNAL post-FX rack (glitch chain + dither)     |
 | `pipeline.py`      | `Op`/`Graph` — wire operators by threading a context dict           |
+| `flow.py`          | `FlowField`: the shared flow input on numpy (flow, energy, charge) and its table of constants |
+| `flow_gl.py`       | `FlowGL`: the same passes on a moderngl context, from `shaders/flow/` |
+| `history.py`       | frame history: the atlas table, `HistoryRing` (which frame goes in which tile) |
+| `history_gl.py`    | `HistoryGL` — the last 2 s of a texture on the GPU; `with_history()` gives a shader `hist(uv, age)` |
+| `hands.py`         | hands as a shared input: landmark maths, smoothing, the published `Hands`, the GLSL uniforms |
+| `hands_track.py`   | `Tracker` — hand detection on a worker thread (MediaPipe, optional) |
+| `hands_knobs.py`   | `PinchKnobs` — a held pinch grabs one slider per hand               |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
@@ -56,7 +63,9 @@ modes rack into it):
 | `imgui.py`         | the cv2 widget toolkit the panel and menu draw with                 |
 | `overlay_ui.py`    | `OverlayUI` — a generic walker over a panel spec (the sidebar)      |
 | `presets.py`       | per-mode looks, banks, setlists (v2 JSON) + `state.json` autosave   |
+| `hands_shell.py`   | `HandsRig` — the shell's side of hands: switches, per-frame tick, HUD marks |
 | `live.py`          | thin shim: `live_flow` (shell + ParticlesMode) and `live` (legacy grid) |
+| `flow_debug.py`    | the `flow.debug` key's HUD-only strip: flow, energy and charge as pictures |
 
 The control surface (an agent, a script or another view drives the running instrument through
 these; **[docs/AGENT.md](docs/AGENT.md)** is the guide for an agent using it):
@@ -88,13 +97,111 @@ input has a synthetic/file fallback so it runs with no camera/mic/display. When 
 **render a frame and look at it** (read the PNG) — don't claim it works from code alone. TDD the
 deterministic NumPy cores (`field`, `audio`, `fluid`, `particles`, `matte`); smoke-test rendering.
 
+## Shared inputs: flow and stillness
+
+`dtouch/flow.py` and `dtouch/flow_gl.py` give any mode three fields at
+208x117, whatever the camera or output size: `flow` (which way each part of
+the picture moves, in uv per second, x right and y down), `energy` (0..1, a
+decaying map of where motion was) and `charge` (0..1, how long each part of
+the matte has held still; it fills in 1.5 s and collapses when that part
+moves). A still scene gives exactly zero flow under sensor noise up to a
+limit: 3% fresh per pixel (2% on a camera frame as small as the grid), and
+noise shared by neighbouring pixels, as a denoised or compressed webcam
+gives, up to 2% over 4x4 pixels and 1% over 8x8. Past that the frame moves.
+The unit's shaders, uniforms, texture formats and measured working range
+are in `dtouch/shaders/flow/README.md`.
+
+What it sees, measured and held by `tests/test_flow.py`:
+
+- Contrast times speed (fine texels a frame): from 0.3 up a body reads
+  within 30% and discharges within 0.2 s; at 0.2 it reads up to half short;
+  under 0.15 it is not seen and keeps charging. A slow, soft hand can creep.
+- Speed: half a texel to 10 a frame reads within 20%; past 12 it reads
+  short, still the right way.
+- Reach: a mover moves and discharges a still body within about 10 texels
+  of it (12 at 6 texels a frame). A hand passing that close to a still limb
+  drains the limb's charge there. Two movers that close read each other
+  (measured, no test holds it): two hands closing at 1 texel a frame each
+  read about 1.6.
+
+There is no global flow renderer (one live GL context at a time), so each
+mode owns its unit, keeps it at `self.flow`, steps it once a frame, and
+frees it in `stop()`:
+
+```python
+# a numpy mode (Dither, Circuit Bender)
+from dtouch.flow import FlowField, flow_pixels
+
+def start(self, host):
+    self.flow = FlowField()
+
+def step(self, frame_bgr, audio, dt):
+    f = self.flow.step(frame_bgr, matte, dt)       # matte: float 0..1, or None
+    f.flow, f.energy, f.charge                     # float32 (117, 208[, 2])
+    px = flow_pixels(f.flow, dt, w, h)             # this frame's shift in w x h pixels
+```
+
+```python
+# a GL mode: build it inside the mode's own context
+from dtouch.flow_gl import FlowGL, FlowGLUnavailable, flow_include
+
+def start(self, host):
+    try:
+        self.flow = FlowGL(self.ctx)
+    except FlowGLUnavailable:
+        self.flow = None                           # run the look without it
+
+def step(self, frame_bgr, audio, dt):
+    if self.flow is not None:
+        self.flow.step(frame_bgr, matte, dt)
+        unit = self.flow.bind(program, first_unit) # u_flow, u_energy, u_charge
+
+def stop(self):
+    if self.flow is not None:
+        self.flow.release()
+```
+
+A consumer shader gets the samplers and `flowAt(uv)`, `flowSpeed(uv)`,
+`flowEnergy(uv)`, `flowCharge(uv)` by putting `flow_include()` between its
+version line and its own fragment source. `uv - flowAt(uv) * dt` is where
+that part of the picture was one frame ago.
+
+Rules for a consumer:
+
+- Zero flow must move no pixel. Give every flow-driven effect a still-scene
+  test (the suite's pattern: `tests/test_flow.py`).
+- Pass the mode's own matte. Charge only builds where it is on, and the
+  flat inside of a moving body (a plain shirt, which shows its motion at
+  its edge only) is filled from its edges there. With no matte (`None`)
+  charge builds everywhere and nothing is filled, so a big flat body's
+  middle reads still.
+- In a GL mode, `step()` draws with blending off and leaves it off (moderngl
+  cannot read the old setting back), then binds the mode's framebuffer and
+  viewport again. Turn blending back on after it if the mode's next pass
+  needs it.
+- Convert to whole pixels with `floor(x + 0.5)` where two hosts must agree
+  byte for byte.
+- The `` ` `` key (`flow.debug`) draws the three fields on the HUD. It reads
+  `mode.flow.fields()` when the mode keeps a unit there, so the strip shows
+  what the mode's shaders read.
+
+Cost a frame on an M4 Max at load average 5, best and median, from a
+416x234 frame: the GLSL unit 1.23 / 1.27 ms with a matte (thirteen small
+draws) and 0.80 / 0.85 ms without (ten); the numpy twin 1.03 / 1.08 ms with
+a matte and 0.80 / 0.83 ms without. From a raw 720p frame: GLSL 1.43 / 1.52
+and 0.99 / 1.07, numpy 1.20 / 1.33 and 0.97 / 1.06. Budget about 1.5 ms,
+not the 0.5 ms first estimated. The GLSL figure is mostly the wait for its
+small dependent draws, which follows the GPU's clock: one run on the same
+machine measured 0.59 ms with a matte.
+
 ## Run & test
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 python -m pip install --upgrade pip   # stock macOS pip 21.2 predates PEP 660 (no -e)
 pip install -e .                 # engine only
-pip install -e ".[person,dev]"   # + mediapipe for the person matte, + pytest
+pip install -e ".[person,dev]"   # + mediapipe for the person matte and Hands, + pytest
+python -m dtouch.hands_model     # once, by hand: fetch the hand model Hands needs
 pytest tests/ -q                 # the full suite, a few seconds, no camera needed
 lighteater                                   # the live instrument (or double-click start.command)
 lighteater run --mode dithergirl --still photo.jpg
@@ -162,6 +269,145 @@ and the goldens must run rather than skip.
   That is the whole wiring: menu card, `p`/`d`-style key, preset namespace, panel.
 - **New experiment:** `experiments/NN-name/` with a `run.py` that composes `dtouch` operators and
   writes `out/*.mp4` + a `_frame0.png`; commit a sample frame under `docs/`.
+
+## Shared input: frame history
+
+The last 64 frames of a texture (2.13 s at 30 fps), kept in one RGBA8 atlas so a
+fragment shader can show a different moment in each pixel. There is no global
+history: only one GL context is live at a time, so a mode builds its own
+`HistoryGL` on its own context and releases it in `stop()`.
+
+```python
+from dtouch.history_gl import HistoryGL, with_history
+
+# start(), once the mode's moderngl context exists
+self.hist = HistoryGL(ctx)                    # 32 slices of 480x270, 16.6 MB
+self.prog = ctx.program(vertex_shader=vs,
+                        fragment_shader=with_history(body))   # body: no #version
+
+# step(), once per frame
+self.hist.push(self.cam_tex, dt)              # writes every second frame
+self.hist.bind(self.prog, 4)                  # atlas on unit 4, sets u_hist*
+self.prog["u_age"].value = self.hist.age_of(0.5)   # half a second ago, in slices
+# ... bind the mode's own framebuffer and draw
+
+# stop()
+self.hist.release()
+```
+
+In the shader, `vec4 past = hist(uv, age);`. `age` is in **slices**: 0 is the
+newest stored frame, 31 the oldest, and a fractional age is the exact mix of the
+two slices around it. `uv` is the uv the pushed texture was sampled with.
+
+- **Seconds to slices.** `hist.age_of(seconds)` for one value. For a per-pixel
+  delay map kept in seconds, pass `hist.slice_s` and `hist.phase` as uniforms and
+  use `seconds / slice_s - phase` in the shader. `slice_s` follows the measured
+  frame time slowly: a doubled or halved frame rate within 240 frames.
+- **The rule.** What a pixel shows moves by at most one slice per frame, so time
+  never cuts. A fixed delay through `age_of()` or the formula above keeps the
+  rule by itself, a stalled frame included. A mode that changes a pixel's delay
+  holds its own change to one slice per frame. History makes no picture of its
+  own; the consumer owns its flash safety.
+- **Input changed** (another camera, a still swapped in): call `hist.reset()`.
+  The next frame fills every slice, so no age shows the old input.
+- **GL state.** A write turns blending off, leaves the atlas's framebuffer
+  bound, and binds the pushed texture on texture unit 0. So `push()` comes
+  first: after it, bind the mode's target, re-enable blending, and bind
+  textures (`hist.bind()` included). A texture the mode had on unit 0 before
+  `push()` is no longer there.
+- **Lost writes.** The write is one triangle drawn with the context's culling
+  and polygon mode. Back-face culling is fine; front-face culling, wireframe or
+  `RASTERIZER_DISCARD` lose the write and `push()` still returns True. Turn
+  those off before `push()`.
+- **Cost.** One write is 0.08 to 0.14 ms of GPU time (timer query, 1280x720
+  into a 480x270 tile, M4 Max), and it runs every second frame.
+- **Changing the layout.** Edit `HISTORY` in `dtouch/history.py`, then run
+  `python -m dtouch.history_looks`. `dtouch/shaders/history/README.md` is the
+  contract the browser page vendors: uniform names, tile numbering, the tiers.
+## Hands: how a mode uses them
+
+Hands is a shared input, like the audio levels: where the performer's two
+hands are and how tightly each pinches. It is switched on from the panel
+(**Hands**, off at boot) and tracked on a worker thread, so `step()` never
+waits for it. Full field list in `dtouch/hands.py`; the shader side in
+`dtouch/shaders/hands/README.md`.
+
+**Read them in `step()`.**
+
+```python
+from dtouch import hands
+
+h = hands.of(self.host)          # a Hands, every frame, never None
+if h.R.on:                       # R / L: right / left of the mirrored picture
+    x, y = h.R.x, h.R.y          # palm centre, uv: x right, y DOWN, 0..1
+    size = h.R.span              # landmark box, frame heights; eases to 0 when lost
+    closed = h.R.pinch           # 0 open .. 1 thumb and index touching
+    made_fist = h.R.fist > 0.5   # 0 fingers straight .. 1 folded onto the palm
+    tip = h.R.tips[1]            # index fingertip, uv
+```
+
+With Hands off, with mediapipe or the model missing, or with no hands in
+view, both hands are simply absent (`on` False, `span` 0, position (-1, -1)).
+A hand that tracking loses, or that is there when Hands is switched off,
+eases out first: `span` runs down to 0 over half a second, in place.
+Write the mode so that state is exactly its look without hands, and it needs
+no other branch.
+
+**Give them to a shader.** Build the fragment program with
+`hands.fragment_source(body)` (it prepends the shared include, which declares
+`uniform vec4 uHand[2]` and `uniform vec2 uTip[10]` plus helpers such as
+`handDisc`), and call `hands.set_uniforms(prog, hands.of(self.host))` each
+frame before the draw.
+
+**Follow them with a matte.** Nothing to write: `hands` is a matte kind in
+every matte cycle. It is refused with a toast while Hands is off, and a
+cycle left on it when Hands goes off steps back to the matte before it.
+
+**Offer a pinch knob.** Mark at most one `Slider` per hand in the mode's
+`panel_spec()`: `Slider("Tempo", "ph_gain", 0.4, 2.5, hand="R")`. With
+**Pinch knobs** on, a pinch held 0.3 s grabs it, hand height moves it, opening
+lets go. The grab starts from an open hand facing the camera; a fist, a hand
+turned away and a pinch that was already closed when it came into view grab
+nothing. Only sliders can be hand knobs; pick ones that are safe to sweep
+(no full-frame brightness jump).
+
+Rules for anything that touches hands:
+
+- A mode never starts tracking, loads the model or draws hand marks. The
+  shell's `HandsRig` (`dtouch/hands_shell.py`) owns all three; marks go on
+  the window image only, never into the output or a recording.
+- Nothing downloads the model at runtime. With it absent, Hands toasts
+  `hand model missing - run: python -m dtouch.hands_model` and stays off.
+  That command is the one place hands touch the network; the file it
+  fetches lands in `dtouch/assets/` and is gitignored.
+- Tests never open the camera. Feed `hands.Smoother.observe()` the synthetic
+  landmarks in `tests/hand_fixture.py`, or hand the rig a scripted tracker
+  (`tests/test_hands_shell.py` shows both).
+- A tuning constant changed in `hands.py`, `hands_track.py` or
+  `hands_knobs.py` comes with `python -m dtouch.hands_looks` (it rewrites
+  `dtouch/shaders/hands/hands.json`).
+
+## All three inputs in one shader
+
+The three includes declare no name twice, so one fragment program can carry
+all of them:
+
+```python
+src = with_history(flow_include() + "#line 1\n" + hands.glsl() + "#line 1\n" + body)
+
+# step(), once per frame, in this order
+self.hist.push(self.cam_tex, dt)       # takes unit 0, leaves its own target bound
+self.flow.step(frame_bgr, matte, dt)    # also uses the low units, blending off
+self.fbo.use()                          # then the mode's own target
+unit = self.flow.bind(self.prog, 1)     # units 1-3; returns 4
+self.hist.bind(self.prog, unit)         # unit 4
+hands.set_uniforms(self.prog, hands.of(self.host))
+```
+
+Unit 0 stays the mode's own. Both steps leave blending off and other
+textures on the low units, so bind unit 0 and re-enable blending after them.
+`tests/test_inputs_together.py` holds the names apart and reads all three
+in one draw.
 
 ## Gotchas (hard-won)
 

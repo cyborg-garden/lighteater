@@ -30,11 +30,13 @@ from .circuit_bent import CircuitBent
 from .commands import Command, CommandRegistry
 from .consent import NotAllowed, camera_forbidden, mic_allowed, mic_forbidden
 from .flashguard import FlashLimiter
+from .flow_debug import FlowDebug
 from .hud import (AMBER, RED, Hud, OverlayState, cycle_overlay,
                   draw_corner_tick, draw_help, esc_overlay, put_outlined,
                   u as _u)
 from .imgui import in_rect, panel_handle, panel_handle_rect
 from .auto import Autopilot
+from .hands_shell import HandsRig
 from .menu import Menu, draw_menu, render_boot_card
 from .modes import REGISTRY, mode_by_id
 from .overlay_ui import (BASE_H, OverlayUI, build_signal_section,
@@ -80,6 +82,7 @@ FREE_COMMANDS = frozenset({
     "param.down.big", "param.up.big",
     # no picture change at all
     "preset.save", "record.toggle", "audio.toggle", "debug.toggle", "app.quit",
+    "flow.debug",     # HUD-only strip (dtouch.flow_debug): never in the output
     # agents poured in over seconds, not a cut
     "physarum.burst", "physarum.wave", "layer.flock",
     # hands the controls to the agent: no picture change
@@ -635,7 +638,9 @@ class Host:
         self.ps = PerformState()
         self.reg = CommandRegistry()
         self.menu = Menu()                # home menu — a shell overlay state (§3)
+        self.flow_debug = FlowDebug()     # HUD-only flow / energy / charge strip
         self.auto = Autopilot()           # the AUTO card — dtouch.auto
+        self.hand_rig = HandsRig(self)    # hands input; sets self.hands
         self.pending_mode = None          # mode id posted by a key/menu commit
         self._mode_instances = {}         # id -> constructed Mode (reused on switch)
         self._mode_preset = {}            # id -> last selected look (re-entry)
@@ -753,7 +758,7 @@ class Host:
         mode_attrs.discard(None)
         rows = [r for r in build_global_rows()
                 if getattr(r, "attr", None) not in mode_attrs]
-        return spec + [rack] + rows
+        return spec + [rack] + self.hand_rig.panel_rows(rows)
 
     # ----- who is flying (the pilot lease) -----
     @property
@@ -937,12 +942,15 @@ class Host:
         # a person's touch pauses the agent; this is how they hand it back
         self.reg.add(HANDBACK, "Hand the controls to the agent", HANDBACK_KEY,
                      lambda: self.hand_back("key"))
+        self.reg.add(FlowDebug.COMMAND, "Flow debug view", FlowDebug.KEY,
+                     lambda: self.flow_debug.toggle(self.hud.toasts, self.overlay))
         for cls in REGISTRY:
             # a mode whose id starts with a taken letter declares its own
             # `key` class attr (Physarum can't have 'p' — Particles owns it)
             self.reg.add(f"mode.{cls.id}", f"Switch to {cls.title}",
                          getattr(cls, "key", cls.id[:1]),
                          lambda mid=cls.id: self.request_mode(mid))
+        self.hand_rig.register(self.reg)
 
     def _open_panel(self):
         """Show the sidebar — the whole content of the `panel.open` command.
@@ -1846,6 +1854,7 @@ class Host:
                 ui._hot = []
                 self.menu.rects = draw_menu(bgr, frame, self.menu.cards,
                                             self.menu.sel, boot=self.menu.boot)
+                self.flow_debug.covered()     # the menu is over the strip
                 # HIDDEN-state HUD = toasts + blackout tick only
                 self.hud.draw(bgr, OverlayState.HIDDEN,
                               blackout=self.ps.blackout)
@@ -1872,6 +1881,8 @@ class Host:
                               camera_lost=camera_lost,
                               camera_black=camera_black,
                               status_max_x=status_max_x)
+                self.flow_debug.draw(bgr, frame, mode, self.overlay)
+                self.hand_rig.draw_hud(bgr, self.overlay)
             if self.ps.help_open:
                 # help carries the active mode's accent (§5 one-accent)
                 draw_help(bgr, self.help_rows, accent=mode.accent)
@@ -2134,6 +2145,7 @@ class Host:
                     levels = (self.mic.levels()
                               if self.mic is not None and self.mic.available
                               else None)
+                    self.hand_rig.tick(frame)
                     out = mode.step(frame, levels, dt)
 
                     # SIGNAL rack post-FX (DESIGN.md §2.4). Applied here on
@@ -2290,6 +2302,7 @@ class Host:
                 self.writer = None
             if self.mic is not None:
                 self.mic.stop(); self.mic = None
+            self.hand_rig.stop()
             if hasattr(self._source, "release"):
                 self._source.release()
             if self.mode is not None:

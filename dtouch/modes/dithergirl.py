@@ -597,6 +597,7 @@ class DitherGirlMode:
                           "mostly-bright picture. Auto decides per frame. "
                           "The diffusion dithers self-correct and ignore it."),
                 Slider("Contrast", "dg_contrast", 0.25, 3.0, save_key="contrast",
+                       hand="L",
                        tip="Push tones apart before dithering. High contrast "
                            "survives stream compression."),
                 # engine_snaps=False: the pixel dithers round Scale themselves,
@@ -632,6 +633,7 @@ class DitherGirlMode:
                 # (show_when=_tint_on_ui), so the reveal unfolds BELOW the
                 # slider being dragged instead of shoving it down mid-drag.
                 Slider("Tint", "dg_tint", 0.0, 1.0, save_key="tint",
+                       hand="R",
                        tip="How far to steer the palette toward Hue. 0 = the "
                            "palette exactly as named."),
                 # engine_snaps=False: tint_rgb consumes hue as a float — the

@@ -8,6 +8,7 @@ __pycache__/
 *.mp4
 !docs/**
 dtouch/assets/*.tflite
+dtouch/assets/*.task
 
 # user data written next to the app at runtime (DESIGN.md §6.4/§7):
 # saved looks, the autosaved bank/mode/preset state, and the backups the

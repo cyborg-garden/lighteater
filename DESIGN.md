@@ -559,6 +559,7 @@ lowercase; an uppercase-only table would silently demand Shift).
 | `r` | `record.toggle` | red dot; filename toast on stop |
 | `v` | `video_bg.toggle` (Particles) | toast |
 | `i` | `debug.toggle` — fps/frame-time/res HUD line (graft: Contract) | HUD line |
+| `` ` `` | `flow.debug`: flow, energy and charge as three small pictures, HUD and PANEL only; never in the output or a recording (principle 2) | toast + the strip |
 | `?` | `help.overlay` — live key map on a plate over the scrim; any key closes | — |
 | `q` | quit: first press toasts `q again to quit`, second within 2 s quits | toast |
 | `s` | `preset.save` (PANEL state only — edit action) | name toast |
