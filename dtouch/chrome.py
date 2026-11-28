@@ -55,7 +55,7 @@ CHROME = {
     # keeps a second, and how hard motion (uv per second) pushes the metal
     "wave_c2": 0.42, "wave_keep": 0.45, "wave_push": 0.9, "wave_spring": 0.03,
     # motion slower than this (flow texels a second) pushes nothing: sensor
-    # noise the flow lets through never ripples a still body
+    # noise the flow lets through does not visibly ripple a still body
     "wave_deadband": 6.0,
     "substep_s": 1.0 / 90.0, "substeps_max": 6,
     # shading: slope to normal, and the slow drift of the light and the film

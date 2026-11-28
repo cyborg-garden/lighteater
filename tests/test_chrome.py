@@ -236,7 +236,6 @@ def test_registered_on_a_free_key():
     assert ChromeMode.key == "u"
     keys = [getattr(m, "key", m.id[:1]) for m in REGISTRY]
     assert len(keys) == len(set(keys))
-    assert "u" not in set("sgariqm")
     assert ord("u") in AUTO_RELEASE_KEYS
     assert any(c.id == "chrome" and c.key == "u" for c in registry_cards())
 
@@ -264,6 +263,12 @@ def test_boots_through_the_shell_and_y_steps_the_fold(tmp_path):
         cmd = host.reg.get("chrome.fold")
         assert cmd is not None and cmd.key == "y"
         assert getattr(cmd.run, "_scene_gated", False)
+        # Chrome's keys are free of every key the shell itself binds
+        shell_keys = {c.key for c in host.reg.commands() if c.key
+                      and not c.name.startswith(("mode.", "chrome."))}
+        assert shell_keys, "the shell bound no keys"
+        assert not {ChromeMode.key, "y"} & shell_keys, shell_keys
+        assert host.reg.get("mode.chrome").key == ChromeMode.key
     finally:
         host.mode.stop()
 
@@ -392,6 +397,38 @@ def test_motion_makes_ripples_and_stillness_makes_none():
         m.stop()
     assert quiet < 1e-3
     assert loud > 0.02
+
+
+def test_sensor_noise_never_ripples_a_still_body():
+    """The motion deadband: heavy sensor noise (sigma 20 of 255, fresh each
+    frame) on a still body gets small, random motion past the flow's own
+    floor; the deadband keeps it from rippling the metal (a wave of 0.006
+    without it, under 0.002 with it, against 0.02 and up for a moving arm)."""
+    rng = np.random.default_rng(13)
+    f, _ = body()
+    noisy = [np.clip(f + rng.normal(0, 20, f.shape), 0, 255).astype(np.uint8)
+             for _ in range(60)]
+    m = _mode()
+    try:
+        _run(m, noisy[:10])
+        wave = 0.0
+        for g in noisy[10:]:
+            m.step(g, None, DT)
+            wave = max(wave, float(np.abs(m.gl.fields()["wave"]).max()))
+    finally:
+        m.stop()
+    assert wave < 0.003, wave
+
+
+def test_the_pinch_knobs_are_melt_and_sheen():
+    """Left hand pinches Melt, right hand Sheen."""
+    from dtouch.hands_knobs import hand_sliders
+    host = _host()
+    m = ChromeMode(matte="luma")
+    m.host = host
+    m.configure_ui(host.ui)
+    hands = hand_sliders(m.panel_spec())
+    assert hands["L"].attr == "cr_melt" and hands["R"].attr == "cr_sheen"
 
 
 def test_pre_blur_holds_on_a_noisy_webcam():
