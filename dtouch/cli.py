@@ -13,6 +13,10 @@
     lighteater snap [PATH]            save the clean output frame, print its path
     lighteater watch                  NDJSON: status and events as they happen
     lighteater cue FILE|-             play a cue list (docs/AGENT.md)
+    lighteater recipes                the named, tested cue lists that ship
+    lighteater recipe NAME [--over S] play one, stretched to S seconds
+    lighteater mcp                    serve the instrument as MCP tools (stdio)
+    lighteater guide                  print the agent guide (docs/AGENT.md)
     lighteater handback               the person hands the controls to the agent
     lighteater gui [--skin NAME]      open the control page in the browser
     lighteater stop                   end a running instrument
@@ -57,7 +61,8 @@ from .modes.physarum import PhysarumMode
 from .shell import Host
 
 VERBS = ("run", "sessions", "describe", "status", "get", "set", "do", "mode",
-         "look", "snap", "watch", "cue", "handback", "gui", "stop", "doctor")
+         "look", "snap", "watch", "cue", "recipes", "recipe", "mcp", "guide",
+         "handback", "gui", "stop", "doctor")
 HEADLESS_FPS = 30.0
 
 
@@ -751,21 +756,62 @@ def _post(args, path, body):
                    args)
 
 
+def _asker(args):
+    """The function `dtouch.assist` talks to the instrument with: one
+    session, and the person's credential when --as human was given."""
+    sess = _session_for(args)
+    person = getattr(args, "actor", None) == "human"
+    if person:
+        _as_person(sess)
+
+    def ask(method, path, body):
+        # reads always go as the agent: only the write is the person's
+        return _request(sess, method, path, body,
+                        person=person and method == "POST")
+    return ask
+
+
+def _finish_helped(reply, notes, args):
+    """Print a reply that `dtouch.assist` may have helped along: a match
+    is said in the sentence, the nearest names on a line of their own."""
+    if getattr(args, "json", False) or not notes:
+        return _finish(reply, args)
+    text = reply.get("message") or json.dumps(reply)
+    matched = [n for n in notes if n.startswith("matched ")]
+    other = [n for n in notes if not n.startswith("matched ")]
+    if matched:
+        text = "%s (%s)" % (text, "; ".join(matched))
+    if not reply.get("ok") and reply.get("hint"):
+        text = "%s. %s" % (text, reply["hint"])
+    return _finish(reply, args, "\n".join([text] + other))
+
+
 def cmd_set(args):
-    return _post(args, "/set", {"id": args.id, "value": _value(args.value),
-                                "glide": args.glide})
+    """Set a parameter. A near-miss id or value is matched to the real one
+    when it can only mean one; otherwise the nearest are named."""
+    from . import assist
+    reply, notes = assist.set_with_help(_asker(args), args.id,
+                                        _value(args.value), args.glide)
+    return _finish_helped(reply, notes, args)
+
+
+def _named(args, kind, path, field, asked):
+    from . import assist
+    reply, notes = assist.named_with_help(_asker(args), kind, path, field,
+                                          asked)
+    return _finish_helped(reply, notes, args)
 
 
 def cmd_do(args):
-    return _post(args, "/do", {"command": args.command})
+    return _named(args, "command", "/do", "command", args.command)
 
 
 def cmd_mode(args):
-    return _post(args, "/mode", {"name": args.name})
+    return _named(args, "mode", "/mode", "name", args.name)
 
 
 def cmd_look(args):
-    return _post(args, "/look", {"name": args.name})
+    return _named(args, "look", "/look", "name", args.name)
 
 
 def cmd_handback(args):
@@ -939,6 +985,93 @@ def cmd_cue(args):
     return _finish(r, args)
 
 
+def _recipe_or_nearest(name):
+    """The recipe `name` means, or a ClientError naming the nearest."""
+    from . import assist
+    from . import recipes
+    found, _ = recipes.load_all()
+    real = assist.match_name(name, list(found),
+                             {n: r["title"] for n, r in found.items()})
+    if real is None:
+        raise ClientError("no recipe %s; nearest: %s (`lighteater recipes` "
+                          "lists them)" % (name, ", ".join(
+                              assist.nearest(name, list(found))) or "none"))
+    return found[real]
+
+
+def cmd_recipes(args):
+    """List the recipes: name, mode, usual length, what each does."""
+    from . import recipes
+    found, problems = recipes.load_all()
+    rows = sorted((r for r in found.values()
+                   if not args.mode or r["mode"] == args.mode),
+                  key=lambda r: (r["mode"], r["name"]))
+    if args.json:
+        print(json.dumps({"ok": True, "recipes": rows, "problems": problems}))
+        return 0
+    if not rows:
+        print("no recipes%s" % (" for mode %s" % args.mode if args.mode
+                                else ""))
+    for r in rows:
+        print(recipes.summary(r))
+    for p in problems:
+        print("left out: %s" % p, file=sys.stderr)
+    if rows:
+        print("play one: lighteater recipe NAME [--over SECONDS]")
+    return 0
+
+
+def cmd_recipe(args):
+    """Play a recipe, stretched to --over seconds; --check rehearses it,
+    --print shows the cue list it becomes."""
+    from . import recipes
+    recipe = _recipe_or_nearest(args.name)
+    try:
+        plan = recipes.expand(recipe, args.over)
+    except recipes.RecipeError as e:
+        raise ClientError(str(e))
+    if args.print_cues:
+        print(json.dumps(plan, indent=2))
+        return 0
+    body = dict(plan, action="check" if args.check else "play")
+    sess = _session_for(args)
+    person = getattr(args, "actor", None) == "human" and not args.check
+    if person:
+        _as_person(sess)
+    r = _request(sess, "POST", "/cue", body, person=person)
+    if not args.json and not r.get("ok") and r.get("problems"):
+        print("refused: recipe %s has problems" % recipe["name"])
+        for p in r["problems"]:
+            print("  " + p)
+        return 1
+    if args.json or not r.get("ok"):
+        return _finish(r, args)
+    return _finish(r, args, "%s (recipe %s: %s)"
+                   % (r.get("message"), recipe["name"], recipe["title"]))
+
+
+def guide_path():
+    """Where docs/AGENT.md is: beside the package in a checkout or an
+    editable install."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(os.path.dirname(here), "docs", "AGENT.md")
+
+
+def cmd_guide(args):
+    """Print the agent guide, or with --path where it is."""
+    path = guide_path()
+    if args.path:
+        print(path)
+        return 0 if os.path.isfile(path) else 2
+    try:
+        with open(path, encoding="utf-8") as f:
+            sys.stdout.write(f.read())
+    except OSError as e:
+        raise ClientError("the guide is not installed here (%s); it is "
+                          "docs/AGENT.md in the LightEater checkout" % e)
+    return 0
+
+
 def cmd_doctor(args):
     """Check this install without opening a window, a camera or a mic."""
     import importlib.util
@@ -1082,6 +1215,29 @@ def build_parser():
                    help="check every id, value, look and command; play nothing")
     p.add_argument("--stop", action="store_true", help="stop the cues playing")
     p.set_defaults(fn=cmd_cue)
+    p = sub.add_parser("recipes", parents=[common],
+                       help="list the recipes: named, tested cue lists")
+    p.add_argument("--mode", default=None, help="only this mode")
+    p.set_defaults(fn=cmd_recipes)
+    p = sub.add_parser("recipe", parents=[common, actor],
+                       help="play a recipe, stretched to --over seconds")
+    p.add_argument("name", metavar="NAME")
+    p.add_argument("--over", type=float, default=None, metavar="SECONDS",
+                   help="the whole length, from now to its last move "
+                        "(default: the recipe's own)")
+    p.add_argument("--check", action="store_true",
+                   help="check it against the instrument; play nothing")
+    p.add_argument("--print", dest="print_cues", action="store_true",
+                   help="print the cue list it becomes; ask nothing")
+    p.set_defaults(fn=cmd_recipe)
+    sub.add_parser("mcp", add_help=False,
+                   help="serve the running instrument as MCP tools on "
+                        "stdio (`mcp --print-config` for the .mcp.json "
+                        "entry)")
+    p = sub.add_parser("guide", help="print the agent guide (docs/AGENT.md)")
+    p.add_argument("--path", action="store_true",
+                   help="print where the guide is, not the guide")
+    p.set_defaults(fn=cmd_guide)
     sub.add_parser("handback", parents=[common],
                    help="the person hands the controls to the agent (needs "
                         "a terminal or LIGHTEATER_AS_PERSON=1)"
@@ -1117,6 +1273,9 @@ def main(argv=None):
         return run_instrument(argv)
     if argv[0] == "run":
         return run_instrument(argv[1:])
+    if argv[0] == "mcp":
+        from . import mcp
+        return mcp.main(argv[1:])
     args = build_parser().parse_args(argv)
     try:
         return args.fn(args)

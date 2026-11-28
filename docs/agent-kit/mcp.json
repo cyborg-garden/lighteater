@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "lighteater": {
+      "command": "python3",
+      "args": ["-m", "dtouch", "mcp"]
+    }
+  }
+}

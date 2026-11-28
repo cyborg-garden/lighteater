@@ -1,0 +1,16 @@
+{
+  "title": "Phosphor coarsen",
+  "description": "Green phosphor dots grow from fine grain to big chunky cells, then drain to two tones. Ordered dots, so it stays steady on a moving picture.",
+  "mode": "dithergirl",
+  "look": "phosphor",
+  "duration_s": 45,
+  "min_duration_s": 8,
+  "tags": ["texture", "retro"],
+  "timeline": [
+    {"at": 0.0, "ramp": {"dithergirl.scale": 60}, "over": 0.6,
+     "note": "the cells grow"},
+    {"at": 0.3, "ramp": {"dithergirl.contrast": 1.8}, "over": 0.5,
+     "note": "harder edges"},
+    {"at": 0.7, "set": {"dithergirl.bits": 1}, "note": "down to two tones"}
+  ]
+}

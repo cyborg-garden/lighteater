@@ -65,12 +65,15 @@ these; **[docs/AGENT.md](docs/AGENT.md)** is the guide for an agent using it):
 |--------------------|---------------------------------------------------------------------|
 | `uistate.py`       | `UIState`: every control's live value + the mailboxes, no toolkit import; `OverlayUI` is this plus drawing |
 | `params.py`        | a public id per control (`<mode\|signal\|global>.<key>`), read/write by value, `AgentParam` for state with no panel row |
-| `control.py`       | `ControlCore`: describe/get/set/do/mode/look/status/snapshot/cue over a `Host`; an inbox the loop drains once per frame; no network |
+| `control.py`       | `ControlCore`: describe/get/set/do/mode/look/status/snapshot/change/cue over a `Host`; an inbox the loop drains once per frame; no network |
 | `cue.py`           | the cue file format + `Scheduler` (a timeline played on the loop thread) |
 | `flashguard.py`    | `FlashLimiter`: the output flash floor (WCAG 2.3.1, general and red flashes, every pixel on overlapping tiles); always on, no switch |
 | `server.py`        | the loopback HTTP server over `ControlCore` (127.0.0.1, bearer token) |
 | `session.py`       | the session registry (pid, port, session token and person's token per running instrument), written and read only in a private folder |
 | `cli.py`           | the `lighteater` command: the launcher and every client verb        |
+| `assist.py`        | the caller's side: a near-miss id, value or name matched or the nearest named, advice per refusal, the picture-change measure in words |
+| `recipes.py`       | recipes: named cue lists in `docs/recipes/*.json`, written in fractions and expanded to any length |
+| `mcp.py`           | `lighteater mcp`: a stdio MCP server over the same surface, always the agent (stdlib only) |
 | `framesource.py`   | camera-free frame sources: `SyntheticSource`, `FileSource`          |
 | `consent.py`       | camera and microphone consent (a terminal, or `LIGHTEATER_ALLOW_CAMERA=1` / `LIGHTEATER_ALLOW_MIC=1`), and the rule for a command acting as the person (`LIGHTEATER_AS_PERSON=1`) |
 | `paths.py`         | the per-user data and runtime folders                               |

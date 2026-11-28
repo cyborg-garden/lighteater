@@ -814,6 +814,16 @@ the panel.
   HttpOnly, SameSite=Strict cookie that stands for the person. A request
   with that cookie must carry this server's own Origin on a POST, and every
   page goes out under a policy that allows this origin and nothing else.
+- **Three ways in, one set of rules.** The `lighteater` command, plain
+  HTTP and the MCP server (`lighteater mcp`, `dtouch/mcp.py`) all reach the
+  same core. The MCP server carries only the session token, so it is
+  always the agent. Help for a caller that is nearly right (a near-miss id
+  matched, the nearest named, a refusal's advice, how much the picture
+  changed in words) lives on the caller's side (`dtouch/assist.py`); the
+  core answers exactly.
+- **Recipes are data.** A recipe (`docs/recipes/*.json`) is a cue list with
+  a name and a sentence, written in fractions of its length so it plays at
+  any length. It is played as a cue list and checked like one.
 
 `docs/AGENT.md` is the guide for an agent using it. `docs/GUI.md` is the
 guide for writing a skin for the control page.
