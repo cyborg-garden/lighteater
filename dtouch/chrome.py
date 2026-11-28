@@ -50,6 +50,12 @@ CHROME = {
     # and a short time constant (s) on the source, against sensor flicker;
     # the matte's own time constant (s) where it is sure and where it is not
     "src_tau": 0.05, "matte_tau_sure": 0.02, "matte_tau_unsure": 0.3,
+    # the camera mattes (auto, motion): saliency counts only where something
+    # has moved in the last few seconds (`presence_s`, the memory's time
+    # constant), so a lamp or a caption that never moves stays black; and a
+    # frame where more than `room_change` of the picture moves at once is
+    # the light changing, not a performer, so the motion matte starts over
+    "presence_s": 4.0, "room_change": 0.6,
     "crease_tight": 0.9, "crease_runny": 1.8,
     # waves: c^2 of the explicit scheme (stable under 0.5), what a ripple
     # keeps a second, and how hard motion (uv per second) pushes the metal
@@ -169,6 +175,25 @@ def steady_matte(prev, matte, dt, table=None):
     tau = t["matte_tau_sure"] + (t["matte_tau_unsure"] - t["matte_tau_sure"]) * unsure * unsure
     a = 1.0 - np.exp(-max(float(dt), 0.0) / tau)
     return (prev + (m - prev) * a).astype(np.float32)
+
+
+def presence_step(seen, motion, dt, table=None):
+    """Where something has moved lately, one frame on: the motion matte
+    widened a little, held and fading with time constant `presence_s`.
+    `seen` None starts from nothing."""
+    t = CHROME if table is None else table
+    m = cv2.dilate(np.asarray(motion, np.float32), np.ones((15, 15), np.uint8))
+    if seen is None or seen.shape != m.shape:
+        return m
+    fade = math.exp(-max(float(dt), 0.0) / t["presence_s"])
+    return np.maximum(seen * fade, m).astype(np.float32)
+
+
+def auto_matte(motion, saliency, seen):
+    """dtouch.matte's auto (motion, and saliency at 0.6) with the saliency
+    kept only where `seen` says something has moved lately."""
+    near = np.clip(np.asarray(seen, np.float32) * 2.0, 0.0, 1.0)
+    return np.clip(np.maximum(motion, 0.6 * saliency * near), 0.0, 1.0).astype(np.float32)
 
 
 def smooth_source(prev, src, dt, table=None):

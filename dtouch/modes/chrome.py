@@ -27,7 +27,8 @@ from .. import chrome as C
 from ..chrome_gl import ChromeGL, ChromeGLUnavailable
 from ..hands_knobs import tag_hands
 from ..hud import AMBER
-from ..matte import MatteUnavailable, _MODEL_PATH, make_matte, select_matte
+from ..matte import (AutoMatte, MatteUnavailable, MotionMatte, _MODEL_PATH,
+                      make_matte, select_matte)
 from ..overlay_ui import RES_OPTIONS
 from ..panelspec import Cycle, PresetList, Section, Slider
 
@@ -37,6 +38,10 @@ MATTE_W, MATTE_H = 416, 234
 PERSON_W, PERSON_H = 640, 360
 MATTES = ["auto", "person", "motion", "luma", "hands"]
 ACCENT = (225, 215, 200)          # BGR: a cool silver
+
+
+# said when Chrome lands on auto because the person model is not on disk
+NO_PERSON_HINT = "chrome: no person matte here, using auto (SOURCE > matte > person)"
 
 
 def default_matte():
@@ -78,6 +83,7 @@ class ChromeMode:
     )
 
     def __init__(self, matte=None):
+        self._defaulted = matte is None
         self.matte_kind = matte if matte is not None else default_matte()
         self.host = None
         self.gl = None
@@ -95,6 +101,7 @@ class ChromeMode:
         self.src = None               # the eased body source (dtouch.chrome.smooth_source)
         self.arrived = None           # the metal poured so far (dtouch.chrome.pour_step)
         self.matte = None             # the eased matte (dtouch.chrome.steady_matte)
+        self.seen = None              # where something moved lately (dtouch.chrome.presence_step)
 
     # ----- lifecycle -----
     def start(self, host):
@@ -106,6 +113,8 @@ class ChromeMode:
             host.hud.toasts.flash(str(e), AMBER)
             self.matte_kind = "auto"
             self.mat = make_matte(self.matte_kind)
+        if self._defaulted and self.matte_kind != "person":
+            host.hud.toasts.flash(NO_PERSON_HINT, AMBER)
         try:
             self.gl = ChromeGL(host.res)
         except ChromeGLUnavailable as e:
@@ -212,6 +221,29 @@ class ChromeMode:
             if mat is not None:
                 self.mat = mat
 
+    def _camera_matte(self, small, dt):
+        """The auto or motion matte, stricter than dtouch.matte's: saliency
+        counts only near recent motion, and a frame where most of the
+        picture moves at once (the lights) restarts the motion model rather
+        than pouring metal over the room."""
+        auto = isinstance(self.mat, AutoMatte)
+        op = self.mat.motion if auto else self.mat
+        motion = op.compute(small)
+        if not op.warm:
+            motion = np.zeros_like(motion)
+        elif float(motion.mean()) > C.CHROME["room_change"]:
+            op = MotionMatte()
+            op.compute(small)
+            if auto:
+                self.mat.motion = op
+            else:
+                self.mat = op
+            motion = np.zeros_like(motion)
+        self.seen = C.presence_step(self.seen, motion, dt)
+        if not auto:
+            return motion
+        return C.auto_matte(motion, self.mat.saliency.compute(small), self.seen)
+
     def step(self, frame_bgr, audio_levels, dt):
         T = C.CHROME
         self._sync_matte()
@@ -228,6 +260,8 @@ class ChromeMode:
         if self.matte_kind == "person":
             big = cv2.resize(frame_bgr, (PERSON_W, PERSON_H), interpolation=cv2.INTER_AREA)
             matte = np.asarray(self.mat.compute(big), np.float32)
+        elif isinstance(self.mat, (AutoMatte, MotionMatte)):
+            matte = self._camera_matte(small, dt)
         else:
             matte = np.asarray(self.mat.compute(small), np.float32)
         if matte.ndim == 3:                  # the person matte is (h, w, 1)

@@ -31,7 +31,7 @@ from dtouch import chrome_looks
 from dtouch.chrome_gl import CHROME_DIR, ChromeGLUnavailable
 from dtouch.menu import registry_cards
 from dtouch.modes import REGISTRY, mode_by_id
-from dtouch.modes.chrome import ChromeMode
+from dtouch.modes.chrome import MATTES, ChromeMode
 from dtouch.shell import AUTO_RELEASE_KEYS, Host
 
 from test_physarum_gl import _lint_es300
@@ -316,6 +316,119 @@ def test_an_empty_room_is_black():
         m.stop()
     assert max(float(f.max()) for f in frames[-30:]) <= 2.0
     assert max(_mad(a, b) for a, b in zip(frames[-30:], frames[-29:])) < 0.05
+
+
+def _room(rng, bright=1.0):
+    """An empty room with something in it for a camera matte to mistake
+    for a performer: a textured wall, a lamp and a caption, with sensor
+    noise. `bright` scales it (the lights coming on)."""
+    yy, xx = np.mgrid[0:180, 0:320].astype(np.float32)
+    wall = 40 + 18 * np.sin(xx / 7.0) * np.cos(yy / 5.0) + 10 * np.sin(xx / 23.0)
+    cv2.circle(wall, (250, 50), 18, 235, -1)
+    cv2.putText(wall, "LIGHT EATER", (30, 150), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 200, 2)
+    f = wall[..., None] * bright + rng.normal(0, 4, (180, 320, 3))
+    return np.clip(f, 0, 255).astype(np.uint8)
+
+
+def _camera_mode(kind, **ui):
+    """_mode on a camera matte (auto or motion) instead of luma."""
+    m = _mode(**ui)
+    m.host.ui.cr_matte_idx = MATTES.index(kind)
+    m._sync_matte()
+    assert m.matte_kind == kind
+    return m
+
+
+@pytest.mark.parametrize("kind", ["auto", "motion"])
+def test_an_empty_textured_room_stays_black_on_a_camera_matte(kind):
+    """A lamp and a caption are salient but never move: with the auto
+    matte they used to stand in the room as small blobs of metal."""
+    rng = np.random.default_rng(2)
+    m = _camera_mode(kind)
+    try:
+        frames = _run(m, [_room(rng) for _ in range(90)])
+    finally:
+        m.stop()
+    assert max(float(f.max()) for f in frames[-30:]) <= 2.0
+
+
+@pytest.mark.parametrize("kind", ["auto", "motion"])
+def test_the_lights_coming_on_do_not_fill_the_room_with_metal(kind):
+    """The whole picture changing at once is the light, not a performer:
+    the motion matte learns the room again instead of pouring metal over
+    four fifths of the frame."""
+    rng = np.random.default_rng(2)
+    m = _camera_mode(kind)
+    try:
+        frames = _run(m, [_room(rng) for _ in range(60)]
+                      + [_room(rng, bright=1.7) for _ in range(60)])
+    finally:
+        m.stop()
+    lit = max(float((_lum(f) > 8 / 255).mean()) for f in frames[60:])
+    assert lit < 0.02, lit
+
+
+@pytest.mark.parametrize("kind", ["auto", "motion"])
+def test_a_camera_matte_still_finds_a_performer_who_moves(kind):
+    m = _camera_mode(kind)
+    try:
+        frames = _run(m, [_room(np.random.default_rng(4))] * 20
+                      + [body(cx=0.3 + 0.006 * i, arm=0.8 * math.sin(i / 4))[0]
+                         for i in range(60)])
+    finally:
+        m.stop()
+    lit = float((_lum(frames[-1]) > 8 / 255).mean())
+    assert lit > 0.02, lit
+
+
+def _tile_flash_rate(frames, n=8, thresh=0.1):
+    """The worst n x n tile's WCAG flash pairs a second."""
+    lums = np.array([cv2.resize(_lum(f), (n, n), interpolation=cv2.INTER_AREA)
+                     for f in frames])
+    worst = 0
+    for i in range(n):
+        for j in range(n):
+            v, signs = lums[:, i, j], []
+            last = v[0]
+            for x in v[1:]:
+                if abs(x - last) > thresh:
+                    signs.append(np.sign(x - last))
+                    last = x
+            worst = max(worst, sum(1 for a, b in zip(signs, signs[1:]) if a != b))
+    return worst / (len(frames) * DT)
+
+
+def test_a_fast_dance_on_the_motion_matte_stays_under_the_local_flash_bar():
+    """The motion matte churns more than the person matte; no eighth of the
+    picture may flash three times a second during a fast dance."""
+    n = int(5 / DT)
+    m = _camera_mode("motion", res=(320, 180))
+    try:
+        frames = _run(m, [body(arm=1.2 * math.sin(14 * i * DT),
+                               cx=0.5 + 0.15 * math.sin(5 * i * DT),
+                               lift=0.08 * math.sin(9 * i * DT))[0] for i in range(n)])
+    finally:
+        m.stop()
+    assert _tile_flash_rate(frames[FPS:]) < 3.0
+
+
+def test_a_missing_person_model_is_said_out_loud(monkeypatch):
+    """Without the person model on disk Chrome lands on auto, and says so
+    with the way back, rather than switching quietly."""
+    import dtouch.modes.chrome as chrome_mode
+    monkeypatch.setattr(chrome_mode, "_MODEL_PATH", "/nonexistent/model.tflite")
+    said = []
+    host = _host()
+    host.hud.toasts.flash = lambda msg, *a, **k: said.append(msg)
+    m = ChromeMode()
+    assert m.matte_kind == "auto"
+    try:
+        m.start(host)
+    except RuntimeError as e:
+        pytest.skip("no GL context available (CI): %s" % e)
+    finally:
+        m.stop()
+    assert any("person" in s_ and "matte" in s_ for s_ in said), said
 
 
 def test_a_still_performer_is_calm_but_never_frozen():
