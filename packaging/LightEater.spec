@@ -20,8 +20,9 @@ Read from the environment:
                                   name. Unset, the app gets an ad-hoc
                                   signature, which runs on the machine that
                                   built it and is blocked once downloaded.
-    LIGHTEATER_WITH_PERSON        0 leaves the person matte (mediapipe) out;
-                                  on macOS that is about 110 MB smaller
+    LIGHTEATER_WITH_PERSON        0 leaves the person matte (mediapipe) out,
+                                  and Hands with it; on macOS that is about
+                                  110 MB smaller
 """
 import os
 import sys
@@ -39,16 +40,23 @@ IDENTITY = os.environ.get("LIGHTEATER_CODESIGN_IDENTITY") or None
 WITH_PERSON = os.environ.get("LIGHTEATER_WITH_PERSON", "1") != "0"
 BUNDLE_ID = "garden.cyborg.lighteater"
 MODEL = "selfie_segmenter.tflite"
+HAND_MODEL = "hand_landmarker.task"
 
-# ----- the package's own read-only files: shaders and assets -----
+# ----- the package's own read-only files: shaders, assets, the control
+# page, and the docs the commands read (the recipes and the agent guide,
+# found beside the package: dtouch.recipes.shipped_dir, cli.guide_path) -----
 datas = []
-for sub in ("assets", "shaders"):
-    for dirpath, _dirs, files in os.walk(os.path.join(ROOT, "dtouch", sub)):
+for sub in (os.path.join("dtouch", "assets"), os.path.join("dtouch", "shaders"),
+            os.path.join("dtouch", "gui_static"),
+            os.path.join("docs", "recipes")):
+    for dirpath, _dirs, files in os.walk(os.path.join(ROOT, sub)):
         for name in files:
-            if name.endswith((".pyc", ".tflite")) or name == ".DS_Store":
+            if (name.endswith((".pyc", ".tflite", ".task"))
+                    or name == ".DS_Store"):
                 continue
             datas.append((os.path.join(dirpath, name),
                           os.path.relpath(dirpath, ROOT)))
+datas.append((os.path.join(ROOT, "docs", "AGENT.md"), "docs"))
 
 # the version, where dtouch.app.version() reads it
 os.makedirs(BUILD, exist_ok=True)
@@ -102,6 +110,17 @@ if WITH_PERSON:
     else:
         print("LightEater.spec: no person-matte model found (run "
               "packaging/fetch_model.py); the app fetches it on first use")
+    # the hand model: Hands never downloads it at run time, so an app built
+    # without it shows how to fetch it (lighteater hands-model)
+    for candidate in (os.path.join(BUILD, "models", HAND_MODEL),
+                      os.path.join(ROOT, "dtouch", "assets", HAND_MODEL)):
+        if os.path.isfile(candidate):
+            datas.append((candidate, os.path.join("dtouch", "assets")))
+            break
+    else:
+        print("LightEater.spec: no hand model found (run "
+              "packaging/fetch_model.py); Hands in the app says how to "
+              "fetch it")
 else:
     excludes += ["mediapipe", "matplotlib"]
 

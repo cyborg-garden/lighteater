@@ -21,10 +21,14 @@ or an agent (docs/AGENT.md). Both read and write the same per-user folder
 Everything lives in `packaging/`:
 
 - `LightEater.spec`: the PyInstaller recipe for all three systems (one
-  folder, the two programs, the shaders and assets, the person-matte model,
-  and on macOS the `.app` with its camera and microphone wording).
+  folder, the two programs, the shaders and assets, the control page, the
+  recipes and the agent guide, the person-matte and hand models, and on
+  macOS the `.app` with its camera and microphone wording).
+- `fetch_model.py`: fetches the two models the app ships, each checked
+  against its sha256. This is the build's one download of them; the app
+  never fetches the hand model by itself.
 - `build_macos.sh`, `build_windows.ps1`, `build_linux.sh`: one per system.
-  Each draws the icon, fetches the person-matte model, runs PyInstaller and
+  Each draws the icon, fetches the two models, runs PyInstaller and
   wraps the result: a `.dmg`; a `.zip` and an Inno Setup installer; a
   `.tar.gz` and an AppImage.
 - `make_icon.py`: draws the icon from code (pale ink on the dark panel
@@ -35,7 +39,8 @@ Everything lives in `packaging/`:
 - `check_app.py`: checks a built app headless. It draws a few frames of
   every mode, then starts a session through the installed command and runs
   the verbs an agent uses, saves a look as the person and confirms it lands
-  in the user folder, and runs Circuit Bender's worker. Camera and
+  in the user folder, runs Circuit Bender's worker, serves the Stage page,
+  and confirms Hands can start from the hand model inside the app. Camera and
   microphone stay off and the user folder is a temporary one.
 - `entitlements.plist`: what a signed macOS app is allowed (camera,
   microphone, and the memory rule frozen Python needs).

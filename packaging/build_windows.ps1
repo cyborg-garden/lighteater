@@ -41,7 +41,7 @@ Invoke-Checked $Py @("packaging\make_icon.py", (Join-Path $Build "icon")) | Out-
 if ($env:LIGHTEATER_WITH_PERSON -ne "0") {
     & $Py packaging\fetch_model.py (Join-Path $Build "models")
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "note: the person-matte model was not fetched; the app fetches it on first use"
+        Write-Host "note: a model was not fetched; the app fetches the person matte on first use, and Hands says how to fetch the hand model"
     }
 }
 

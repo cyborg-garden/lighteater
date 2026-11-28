@@ -37,7 +37,7 @@ echo "== LightEater $VERSION for macOS $ARCH =="
 "$PY" packaging/make_icon.py "$BUILD/icon" >/dev/null
 if [ "${LIGHTEATER_WITH_PERSON:-1}" != "0" ]; then
   "$PY" packaging/fetch_model.py "$BUILD/models" \
-    || echo "note: the person-matte model was not fetched; the app fetches it on first use"
+    || echo "note: a model was not fetched; the app fetches the person matte on first use, and Hands says how to fetch the hand model"
 fi
 
 "$PY" -m PyInstaller --noconfirm --clean \

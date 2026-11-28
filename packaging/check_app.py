@@ -28,6 +28,14 @@ What it proves about the built app:
    minimum any binary in the bundle asks for.
 9. On Linux, the folder carries no C++ runtime (libstdc++, libgcc_s):
    the host's Mesa drivers need the host's own.
+10. The control page ships and is served: Stage is the skin it opens on,
+    and a one-time link signs a client in to it.
+11. The recipes and the agent guide ship beside the package.
+12. Hands can start from the hand model inside the app, with nothing
+    downloaded (when the app ships the person extra).
+
+It never opens a browser: the page is fetched over loopback by this
+script.
 
 Standard library only. Exit status 0 when everything held.
 """
@@ -39,6 +47,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -372,6 +382,82 @@ class Check:
                   "%s, %d session(s)" % (st.get("message", st),
                                          len(body.get("sessions", []))))
 
+    # ----- 10 to 12: the page, the docs, Hands -----
+    def page(self):
+        """Stage is the chosen skin, and the running instrument serves it to
+        a client that signed in with a one-time link."""
+        code, body = self.verb("gui", "--list")
+        names = [k.get("name") for k in body.get("skins", [])]
+        self.note("control page ships", code == 0 and "stage" in names
+                  and body.get("current") == "stage",
+                  "skins: %s; opens on %s" % (", ".join(names),
+                                              body.get("current")))
+        code, body = self.verb("gui", "--print-url", person=True)
+        url = body.get("url", "")
+        got, cookie = None, None
+
+        class _Stay(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        try:
+            urllib.request.build_opener(_Stay).open(url, timeout=10)
+        except urllib.error.HTTPError as e:
+            if e.code == 303:
+                cookie = (e.headers.get("Set-Cookie") or "").split(";")[0]
+        except (OSError, ValueError):
+            pass
+        if cookie:
+            base = url.split("/gui/")[0]
+            req = urllib.request.Request(base + "/gui/skins/stage/",
+                                         headers={"Cookie": cookie})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    got = r.read().decode("utf-8", "replace")
+            except (OSError, ValueError):
+                got = None
+        self.note("Stage is served", bool(got) and "stage.js" in got,
+                  "%d bytes of page" % len(got or ""))
+
+    def docs(self):
+        code, body = self.verb("recipes")
+        n = len(body.get("recipes", []))
+        self.note("recipes ship", code == 0 and n > 0, "%d recipes" % n)
+        done = self.run(self.cli + ["guide", "--path"], timeout=60)
+        self.note("agent guide ships", done.returncode == 0,
+                  done.stdout.strip() or done.stderr.strip())
+
+    def hands(self):
+        """Hands from the model inside the app: `hands-model --check` says
+        ready, and switching Hands on in a running session is taken, with
+        nothing fetched into the user folder."""
+        code, body = self.verb("doctor")
+        has = any(c["check"] == "mediapipe" and c["ok"]
+                  for c in body.get("checks", []))
+        if not has:
+            self.note("hands", True, "not packaged (optional)")
+            return
+        done = self.run(self.cli + ["hands-model", "--check"], timeout=60)
+        self.note("hand model ships", done.returncode == 0,
+                  done.stdout.strip() or done.stderr.strip())
+        code, st = self.verb("status")
+        hands = st.get("hands", {})
+        code, body = self.verb("set", "global.hands", "true", "--as", "human",
+                               person=True)
+        ok, st = self.wait_for("hands", lambda s: s.get("hands", {}).get("on"),
+                               timeout=10.0)
+        time.sleep(2.0)
+        code2, st = self.verb("status")
+        fetched = os.path.isdir(os.path.join(self.home, "models"))
+        self.note("Hands starts in the app",
+                  code == 0 and ok and hands.get("ready")
+                  and st.get("hands", {}).get("on") and not fetched,
+                  "ready %s, on %s, fps %s%s" % (
+                      hands.get("ready"), st.get("hands", {}).get("on"),
+                      st.get("fps"), ", downloaded a model" if fetched else ""))
+        self.verb("set", "global.hands", "false", "--as", "human",
+                  person=True)
+        self.verb("handback", person=True)
+
     def stop(self):
         if self.session is None:
             return
@@ -469,7 +555,10 @@ class Check:
     def main(self):
         try:
             self.smoke()
+            self.docs()
             if self.start():
+                self.page()
+                self.hands()
                 self.drive()
             self.stop()
             self.windows_path()

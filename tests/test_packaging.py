@@ -130,6 +130,18 @@ def test_spec_builds_the_app_and_the_command():
     assert "_version.read(ROOT)" in spec
 
 
+def test_spec_ships_the_page_the_docs_and_both_models():
+    """The app serves the control page, reads the recipes and the agent
+    guide beside the package, and has both models without a download."""
+    spec = _text("packaging", "LightEater.spec")
+    for part in ('os.path.join("dtouch", "gui_static")',
+                 'os.path.join("docs", "recipes")',
+                 '"AGENT.md"', 'HAND_MODEL = "hand_landmarker.task"'):
+        assert part in spec, part
+    fetch = _text("packaging", "fetch_model.py")
+    assert "hands_model.fetch(" in fetch and "ensure_person_model(" in fetch
+
+
 def test_both_entry_scripts_call_freeze_support_first():
     # Circuit Bender's worker is the frozen program started again
     app = _text("packaging", "lighteater_app.py")
