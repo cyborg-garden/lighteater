@@ -23,6 +23,7 @@ uniform float u_expo;        // exposure gain
 const float TAU = 6.2831853;
 
 float surf(vec2 uv) { return texture(u_surf, uv).r; }
+float depth(vec2 uv) { return texture(u_surf, uv).g; }
 
 float band(float y, float at, float width) {
   float z = (y - at) / width;
@@ -66,9 +67,14 @@ void main() {
   vec3 col = mix(light, (lum + 0.9 * rim) * 1.6 * film, fringe) * body;
 
   // the oil-slick edge: a band of film just inside where the metal meets
-  // the void, its phase running with the metal's depth
+  // the void, its phase running with the metal's depth. Only where the
+  // metal falls away: metal still pouring in is level, so a body stepping
+  // in does not wash over with the film while it rises through the band
+  vec2 dg = vec2(depth(v_uv + vec2(t.x, 0.0)) - depth(v_uv - vec2(t.x, 0.0)),
+                 depth(v_uv + vec2(0.0, t.y)) - depth(v_uv - vec2(0.0, t.y))) * 0.5;
   float edge = smoothstep(u_void, u_void + 0.5 * u_voidSoft, metal)
-             * (1.0 - smoothstep(u_void + 0.4 * u_voidSoft, u_void + 1.6 * u_voidSoft, metal));
+             * (1.0 - smoothstep(u_void + 0.4 * u_voidSoft, u_void + 1.6 * u_voidSoft, metal))
+             * smoothstep(0.002, 0.012, length(dg));
   vec3 edgeFilm = mix(mix(u_filmA, u_filmB, 0.5 + 0.5 * cos(TAU * (ph + 4.0 * metal))),
                       rain, u_rainbow);
   col += edge * (0.35 + 0.9 * u_sheen) * edgeFilm;

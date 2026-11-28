@@ -466,6 +466,34 @@ def test_a_performer_stepping_in_pours_rather_than_cuts():
     assert float(_lum(frames[59]).mean()) > 0.02, "the performer did appear"
 
 
+def _quads(rgb):
+    lum = _lum(rgb)
+    h, w = lum.shape
+    return [float(q.mean()) for q in (lum[:h // 2, :w // 2], lum[:h // 2, w // 2:],
+                                      lum[h // 2:, :w // 2], lum[h // 2:, w // 2:])]
+
+
+@pytest.mark.parametrize("look", sorted(C.LOOKS))
+def test_every_look_steps_in_without_a_colour_wash(look):
+    """A big performer stepping in at each look's own Void: no frame moves
+    the mean or any quadrant's mean by more than 0.07. While the metal pours
+    in it is level, and the whole body sat inside the oil-slick edge band at
+    once, so it washed over with the film's colour for a few frames."""
+    empty = np.full((180, 320, 3), 18, np.uint8)
+    big = cv2.resize(_big_body()[0], (160, 90))
+    big = cv2.resize(cv2.dilate(big, np.ones((25, 25), np.uint8)), (320, 180))
+    m = _mode(look=look, res=(384, 216))
+    try:
+        frames = _run(m, [empty] * 10 + [big] * 40)
+    finally:
+        m.stop()
+    quads = [_quads(f) for f in frames]
+    quad_jump = max(max(abs(x - y) for x, y in zip(a, b)) for a, b in zip(quads, quads[1:]))
+    assert max(_jumps(frames)) < 0.07, max(_jumps(frames))
+    assert quad_jump < 0.07, quad_jump
+    assert float(_lum(frames[-1]).mean()) > 0.03, "the performer did appear"
+
+
 def test_a_camera_exposure_jump_is_not_a_flash():
     f, _ = body()
     bright = np.clip(f.astype(np.float32) * 1.8, 0, 255).astype(np.uint8)
