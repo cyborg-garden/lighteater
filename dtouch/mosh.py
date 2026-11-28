@@ -18,9 +18,12 @@ that block's drag. Each block takes the longest drag within its style's
 reach and drags the last torn picture along by it, so the tear reaches past
 the moving edge and pulls the room and the picture of you from a moment ago
 across each other. A block still for Hold seconds, plus its own share of
-SPREAD_S, shows the live picture again. A moving block also takes its
-style's bleed of the live picture each frame, so you show through your own
-smear. Whole pixels and whole ticks keep the backends exact.
+SPREAD_S, shows the live picture again. A moving block also shows the live
+picture on its style's bleed of its pixels each frame, a different scatter
+of them every frame, so you show through your own smear. Every pixel is
+either the live picture or the torn one, never a mix, so a two-tone mode
+(Dither) stays two-tone. Whole pixels, whole ticks and an integer hash keep
+the backends exact.
 
 The camera side: a frame whose brightness jumps (JUMP) starts the flow
 again, so a strobe or a pulsing light on clipped highlights is no motion,
@@ -40,8 +43,9 @@ from .flow import FlowField, clamp_dt, fit_brightness, flow_luma
 
 # The rack's MOSH row: off, then the styles. A style is the tear's grain:
 # `rows` blocks down the picture (so a tear is the same share of it at any
-# output size), `reach` in blocks, `bleed` the share of the live picture a
-# moving block takes in a 1/30 s frame, and `melt` a gain on the Melt knob.
+# output size), `reach` in blocks, `bleed` the share of a moving block's
+# pixels that show the live picture in a 1/30 s frame, and `melt` a gain on
+# the Melt knob.
 LADDER = ("off", "tear", "shatter")
 STYLES = {
     "tear": dict(rows=20, reach=1, bleed=0.05, melt=1.0),
@@ -110,6 +114,35 @@ def _hash(x, y, z):
     return (v - np.floor(v)).astype(np.float32)
 
 
+def pixel_hash(h, w):
+    """Each pixel's bleed rank, 0..255 (uint8, h x w): the top byte of an
+    integer hash of its (x, y), as mosh.frag computes it. uint32 arithmetic
+    wraps the same way on both backends."""
+    g = _HASH_CACHE.get((h, w))
+    if g is None:
+        ys, xs = np.mgrid[0:h, 0:w]
+        v = ((xs.astype(np.uint32) * np.uint32(0x8DA6B343))
+             ^ (ys.astype(np.uint32) * np.uint32(0xD8163841)))
+        v ^= v >> np.uint32(16)
+        v *= np.uint32(0x7FEB352D)
+        v ^= v >> np.uint32(15)
+        v *= np.uint32(0x846CA68B)
+        v ^= v >> np.uint32(16)
+        g = (v >> np.uint32(24)).astype(np.uint8)
+        if len(_HASH_CACHE) >= 4:
+            _HASH_CACHE.pop(next(iter(_HASH_CACHE)))
+        _HASH_CACHE[(h, w)] = g
+    return g
+
+
+def bleed_offset(salt):
+    """The frame's turn of the bleed ranks: a pixel shows the live picture
+    when (its rank - this) mod 256 is under the bleed weight, so each frame
+    (`salt`) lights another scatter of pixels."""
+    return (int(salt) * 157) & 255
+
+
+_HASH_CACHE = {}
 _GRID_CACHE = {}
 
 
@@ -199,19 +232,20 @@ def mosh_wiped(w, h, block, wipe):
 
 def bleed_weight(bleed, dt):
     """A bleed for one frame of `dt` seconds as a whole 0..256 weight:
-    `bleed` is the share of the live picture a moving block takes in a
-    1/30 s frame, so a 60 fps loop bleeds the same per second."""
+    `bleed` is the share of a moving block's pixels that show the live
+    picture in a 1/30 s frame, so a 60 fps loop bleeds the same per second."""
     b = min(max(float(bleed), 0.0), 1.0)
     return int(math.floor(256.0 * (1.0 - (1.0 - b) ** (max(dt, 0.0) * TICK_HZ)) + 0.5))
 
 
 def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
-         freeze=False, wipe=None, bleed=0, reach=1):
+         freeze=False, wipe=None, bleed=0, reach=1, salt=0):
     """One frame of MOSH. `prev` is the last torn picture and `live` this
     frame's picture (RGB uint8, h x w); `timer` (uint8, bh x bw) counts each
     block's still ticks; `flow` is the shared flow (uv per second, any grid
     size); `ticks` is how many TICK_HZ ticks this frame closed (an int);
-    `bleed` is a whole 0..256 weight (bleed_weight).
+    `bleed` is a whole 0..256 weight (bleed_weight); `salt` picks this
+    frame's scatter of bleeding pixels (bleed_offset).
 
     Each block takes the longest drag within `reach` blocks (mosh_reach)
     and moves when any of those blocks' centres moves. A moving block starts
@@ -219,9 +253,10 @@ def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
     while `freeze`: a closed pinch holds the tear). Blocks inside `wipe` (an
     open palm) are healed at once. A block whose timer reached its threshold
     shows `live`; the rest show `prev` read back along their drag, clamped
-    at the frame's edge, and a moving one takes `bleed` / 256 of the live
-    picture on top, in integers: (held x (256 - bleed) + live x bleed + 128)
-    >> 8. Returns (out, timer), both new arrays."""
+    at the frame's edge, and a moving one shows `live` instead on the
+    pixels whose rank (pixel_hash, turned by bleed_offset(salt)) is under
+    `bleed`: about bleed / 256 of them, never a blend of the two. Returns
+    (out, timer), both new arrays."""
     h, w = live.shape[:2]
     bw, bh, _, _ = mosh_blocks(w, h, block)
     vx, vy, moving = mosh_reach(*mosh_vectors(flow, w, h, block, dt, melt), reach=reach)
@@ -250,13 +285,15 @@ def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
         out = prev.copy()
     bleeding = moving & ~healed
     if bleed > 0 and bleeding.any():
-        # only the rows of blocks that bleed; the sum stays under 2^16
+        # only the rows of blocks that bleed
         rows = np.flatnonzero(bleeding.any(axis=1))
         y0, y1 = rows[0] * block, min(h, (rows[-1] + 1) * block)
-        mixed = cv2.addWeighted(out[y0:y1].astype(np.uint16), 256 - bleed,
-                                live[y0:y1].astype(np.uint16), bleed, 128)
-        mixed = (mixed >> 8).astype(np.uint8)
-        cv2.copyTo(mixed, px(bleeding.astype(np.uint8))[y0:y1], out[y0:y1])
+        mask = px(bleeding.astype(np.uint8))[y0:y1]
+        if bleed < 256:
+            # uint8 wraps: (rank - offset) mod 256
+            turned = pixel_hash(h, w)[y0:y1] - np.uint8(bleed_offset(salt))
+            mask = mask & (turned < bleed).astype(np.uint8)
+        cv2.copyTo(live[y0:y1], mask, out[y0:y1])
     if healed.any():
         cv2.copyTo(live, px(healed.astype(np.uint8)), out)
     return out, timer
@@ -418,7 +455,8 @@ class RackMosh:
             self.timer = np.full((bh, bw), TIMER_MAX, np.uint8)
         out, self.timer = mosh(self.prev, self.timer, live, plan.flow, plan.dt,
                                plan.ticks, plan.melt, plan.hold, plan.block,
-                               plan.freeze, plan.wipe, plan.bleed, plan.reach)
+                               plan.freeze, plan.wipe, plan.bleed, plan.reach,
+                               plan.seq)
         self.prev = out
         self.last_seq = plan.seq
         return out

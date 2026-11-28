@@ -175,6 +175,63 @@ def test_a_block_takes_the_longest_drag_within_reach():
     assert np.array_equal(bx, vx) and np.array_equal(mov, moving)
 
 
+def _two_tone(rng, shape):
+    return np.where(rng.random(shape[:2])[..., None] < 0.5, 0, 255).astype(np.uint8) \
+        * np.ones(shape, np.uint8)
+
+
+def test_the_bleed_picks_live_or_held_per_pixel_and_never_mixes_them():
+    """A moving block's bleed shows the live picture on its share of the
+    pixels and the held one on the rest: every output pixel is one or the
+    other, so a two-tone picture (Dither) stays two-tone."""
+    rng = np.random.default_rng(11)
+    block = 16
+    prev = _two_tone(rng, (H, W, 3))
+    live = _two_tone(rng, (H, W, 3))
+    bw, bh, _, _ = mosh_blocks(W, H, block)
+    timer = np.zeros((bh, bw), np.uint8)
+    flow = np.zeros((FLOW_H, FLOW_W, 2), np.float32)
+    flow[..., 0] = 1e-4                    # every block moves, drag 0 px
+    bleed = bleed_weight(0.25, DT)
+    out, _ = mosh(prev, timer, live, flow, DT, 1, 1.2, 1.5, block, bleed=bleed, salt=3)
+    assert set(np.unique(out)) <= {0, 255}
+    took = np.all(out == live, axis=-1) & np.any(prev != live, axis=-1)
+    kept = np.all(out == prev, axis=-1)
+    assert (took | kept).all()
+    share = took.sum() / float(np.any(prev != live, axis=-1).sum())
+    assert abs(share - bleed / 256.0) < 0.02, share
+    # a new frame (salt) picks other pixels, so a long move still shows you
+    out2, _ = mosh(prev, timer, live, flow, DT, 1, 1.2, 1.5, block, bleed=bleed, salt=4)
+    assert not np.array_equal(out, out2)
+    # the whole weight shows live; none shows held
+    full, _ = mosh(prev, timer, live, flow, DT, 1, 1.2, 1.5, block, bleed=256)
+    assert np.array_equal(full, live)
+
+
+def test_held_still_blocks_keep_their_smear_and_take_no_bleed():
+    """Only moving blocks bleed: a torn block that holds still (or is
+    frozen by a closed pinch) stays exactly as torn until its threshold."""
+    rng = np.random.default_rng(12)
+    block = 16
+    prev = rng.integers(0, 256, (H, W, 3), np.uint8)
+    live = rng.integers(0, 256, (H, W, 3), np.uint8)
+    bw, bh, _, _ = mosh_blocks(W, H, block)
+    timer = np.zeros((bh, bw), np.uint8)
+    still = np.zeros((FLOW_H, FLOW_W, 2), np.float32)
+    bleed = bleed_weight(0.25, DT)
+    hold = 1.5
+    n = int(30 * hold) - 2                 # fewer ticks than any threshold
+    out = prev
+    for i in range(n):
+        out, timer = mosh(out, timer, live, still, DT, 1, 1.2, hold, block,
+                          bleed=bleed, salt=i)
+        assert np.array_equal(out, prev), i
+    for i in range(300):
+        out, timer = mosh(out, timer, live, still, DT, 1, 1.2, hold, block,
+                          freeze=True, bleed=bleed, salt=i)
+    assert np.array_equal(out, prev)
+
+
 def test_hold_spreads_each_block_over_its_own_threshold():
     thr = mosh_thresholds(40, 23, 1.0)
     assert thr.min() >= 30 * 1.0 - 1e-3
@@ -422,11 +479,12 @@ def test_a_still_room_is_exactly_the_mode_with_mosh_on(mode_id, tmp_path, monkey
 
 # Share of the picture MOSH changes at a glance, median over the moving
 # frames, per mode: about two thirds of what tear and shatter measure here
-# (particles 0.039 / 0.044, dither 0.20 / 0.20, physarum 0.19 / 0.17,
-# bender 0.11 / 0.09). Particles draws a mostly black picture, so less of
-# its frame has anything to tear.
-ANSWER_FLOOR = {"particles": 0.025, "dithergirl": 0.13, "physarum": 0.11,
-                "bender": 0.06}
+# (particles 0.046 / 0.050, dither 0.093 / 0.083, physarum 0.17 / 0.15,
+# bender 0.12 / 0.11). Particles draws a mostly black picture, so less of
+# its frame has anything to tear. Dither's two tones agree on about half
+# their pixels wherever they tear, so it counts about half its torn area.
+ANSWER_FLOOR = {"particles": 0.03, "dithergirl": 0.055, "physarum": 0.10,
+                "bender": 0.07}
 
 
 @pytest.mark.parametrize("mode_id", MODES)
@@ -470,6 +528,21 @@ def test_mosh_adds_no_flash(mode_id, tmp_path, monkeypatch):
     calm = [scene.frame(i * DT) for i in range(90)]
     on = _host_run(mode_id, calm, tmp_path, monkeypatch, ui={"mosh_idx": 2})
     assert _jumps([_lum(o) for o in on]) <= 3 * len(on) / 30.0
+
+
+def test_dither_stays_two_tone_with_mosh_on(tmp_path, monkeypatch):
+    """Each torn pixel is the live picture or the held one, so Dither's
+    1-bit picture keeps its two tones under a moving dancer."""
+    scene = DancerScene(cam=DANCER_CAM)
+    frames = [scene.frame(i * DT) for i in range(45)]
+    off = _host_run("dithergirl", frames, tmp_path, monkeypatch, ui={"mosh_idx": 0})
+    tones = {tuple(c) for o in off for c in np.unique(o.reshape(-1, 3), axis=0)}
+    assert len(tones) == 2, tones
+    on = _host_run("dithergirl", frames, tmp_path, monkeypatch, ui={"mosh_idx": 2})
+    for i, o in enumerate(on):
+        got = {tuple(c) for c in np.unique(o.reshape(-1, 3), axis=0)}
+        assert got <= tones, (i, got)
+    assert max(_changed(a, b) for a, b in zip(off, on)) > 0.03
 
 
 def test_mosh_runs_with_glitch_off_and_on(tmp_path, monkeypatch):
@@ -615,7 +688,7 @@ def test_mosh_frag_stays_inside_glsl_es_300():
 
 
 def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
-              freeze=False, wipe=None, bleed=0, reach=1):
+              freeze=False, wipe=None, bleed=0, reach=1, salt=0):
     from dtouch.rack_gl import load_rack_shader
     h, w = live.shape[:2]
     fh, fw = flow.shape[:2]
@@ -640,7 +713,7 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
                     ("u_ticks", int(ticks)), ("u_hold", float(hold)),
                     ("u_spread", float(MO.SPREAD_S)), ("u_tickHz", float(MO.TICK_HZ)),
                     ("u_freeze", int(bool(freeze))), ("u_wipe", tuple(map(float, wp))),
-                    ("u_bleed", int(bleed))):
+                    ("u_bleed", int(bleed)), ("u_salt", int(salt) & 0xFFFF)):
         assert name in prog, name
         prog[name].value = v
     tri = ctx.buffer(np.array([-1, -1, 3, -1, -1, 3], np.float32).tobytes())
@@ -657,14 +730,15 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
     return px[..., :3].copy(), per.copy()
 
 
-@pytest.mark.parametrize("block,melt,hold,ticks,freeze,wipe,bleed,reach", [
-    (16, 1.2, 1.5, 1, False, None, 0, 1),
-    (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30), 2),
-    (32, 0.2, 6.0, 0, True, None, 200, 1),
-    (13, 3.0, 1.0, 1, False, None, 26, 2),
+@pytest.mark.parametrize("block,melt,hold,ticks,freeze,wipe,bleed,reach,salt", [
+    (16, 1.2, 1.5, 1, False, None, 0, 1, 0),
+    (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30), 2, 7),
+    (32, 0.2, 6.0, 0, True, None, 200, 1, 65535),
+    (13, 3.0, 1.0, 1, False, None, 26, 2, 70001),
+    (16, 1.5, 1.5, 1, False, None, 256, 1, 9),
 ])
 def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, ticks,
-                                                    freeze, wipe, bleed, reach):
+                                                    freeze, wipe, bleed, reach, salt):
     dt = 1 / 30
     rng = np.random.default_rng(block)
     w, h = 150, 86
@@ -678,12 +752,14 @@ def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, t
     frac = drag - np.floor(drag)
     flow[np.any(np.abs(frac - 0.5) < 0.02, axis=-1)] *= np.float32(0.9)
     cpu, cpu_t = mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
-                      freeze, wipe, bleed, reach)
+                      freeze, wipe, bleed, reach, salt & 0xFFFF)
     gpu, gpu_t = _gpu_mosh(gl_ctx, prev, timer, live, flow, dt, ticks, melt, hold,
-                           block, freeze, wipe, bleed, reach)
+                           block, freeze, wipe, bleed, reach, salt)
     assert np.array_equal(gpu_t, cpu_t)
     assert np.array_equal(gpu, cpu)
-    assert not np.array_equal(cpu, prev) and not np.array_equal(cpu, live)
+    assert not np.array_equal(cpu, prev)
+    if bleed < 256:                    # the whole weight is the live picture
+        assert not np.array_equal(cpu, live)
 
 
 def test_the_gpu_rack_with_mosh_draws_what_the_cpu_rack_does(gl_ctx):

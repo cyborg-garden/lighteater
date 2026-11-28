@@ -11,7 +11,9 @@
 // first on a tie, then rows from the top, left to right) and drags the last
 // output along by it; it moves if any of those centres moves. The block's
 // alpha in u_prev counts the ticks it has held still; at its own threshold
-// it shows the live picture again.
+// it shows the live picture again. A moving block shows the live picture
+// on the pixels whose bleed rank, turned by this frame's offset, is under
+// u_bleed: each pixel is live or torn, never a blend.
 // Texel space throughout: row 0 is the image top, as uploaded. Kept inside
 // GLSL 3.30 and ES 3.00 (tests/test_mosh.py lints it).
 uniform sampler2D u_bent;    // this frame's picture (RGBA8)
@@ -29,13 +31,26 @@ uniform float u_spread;      // ...plus up to this much more, per block
 uniform float u_tickHz;      // timer ticks a second
 uniform int u_freeze;        // 1: timers do not count (a closed pinch)
 uniform vec3 u_wipe;         // uv centre and radius in frame heights; z <= 0 is off
-uniform int u_bleed;         // 0..256: the live picture a moving block takes
+uniform int u_bleed;         // 0..256: the share of a moving block's pixels that show live
+uniform int u_salt;          // this frame's scatter of bleeding pixels (bleed_offset)
 layout(location = 0) out vec4 o;
 
 float hash(vec3 p) {
   p = fract(p * vec3(0.1031, 0.1030, 0.0973));
   p += dot(p, p.yxz + 33.33);
   return fract((p.x + p.y) * p.z);
+}
+
+// A pixel's bleed rank, 0..255: dtouch/mosh.py pixel_hash, in uint
+// arithmetic that wraps as numpy's uint32 does.
+uint rank(ivec2 p) {
+  uint v = (uint(p.x) * 0x8DA6B343u) ^ (uint(p.y) * 0xD8163841u);
+  v ^= v >> 16u;
+  v *= 0x7FEB352Du;
+  v ^= v >> 15u;
+  v *= 0x846CA68Bu;
+  v ^= v >> 16u;
+  return v >> 24u;
 }
 
 // One block's own drag in whole pixels; `moving` is whether its centre's
@@ -90,9 +105,8 @@ void main() {
     ivec2 q = clamp(p - v, ivec2(0), u_size - 1);
     rgb = texelFetch(u_prev, q, 0).rgb;
     if (moving && u_bleed > 0) {
-      ivec3 h = ivec3(floor(rgb * 255.0 + 0.5));
-      ivec3 l = ivec3(floor(live.rgb * 255.0 + 0.5));
-      rgb = vec3((h * (256 - u_bleed) + l * u_bleed + 128) >> 8) / 255.0;
+      uint off = (uint(u_salt) * 157u) & 255u;
+      if (int((rank(p) - off) & 255u) < u_bleed) rgb = live.rgb;
     }
   }
   o = vec4(rgb, float(t) / 255.0);

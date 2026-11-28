@@ -261,6 +261,7 @@ class SignalRackGL:
         p["u_spread"].value = float(SPREAD_S)
         p["u_tickHz"].value = float(TICK_HZ)
         p["u_bleed"].value = int(mp.bleed)
+        p["u_salt"].value = int(mp.seq) & 0xFFFF
         src_tex.use(0)
         self.tex_flow.use(2)
         fresh = (mp.fresh or self._mosh_seq != mp.seq - 1
