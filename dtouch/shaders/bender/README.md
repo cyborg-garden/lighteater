@@ -27,8 +27,7 @@ scaling stands in for `view.frag`), so the mode stays headless.
 `tests/test_bender_shared.py` compiles each under 330 core where a GL
 context exists, checks `post.frag` against `post` on the GPU, and checks
 `mosh.frag` against `mosh` pixel for pixel. The browser page runs
-`post.frag`, `stack.frag` and `view.frag` today; `mosh.frag` is new here and
-the page does not run it yet.
+`post.frag`, `stack.frag` and `view.frag`; it does not run `mosh.frag`.
 
 MOSH is one ping-pong pass after the bend and before COPY and SPLIT. Per
 block (`u_block` working pixels), the shared flow (`../flow/`, uv per
@@ -48,7 +47,10 @@ bend; the rest show the dragged picture, and a moving one takes `u_bleed` /
 256 of the live bend on top. The host counts the ticks (the frames' times
 summed and floored at `MOSH_TICK_HZ`) and the bleed weight
 (`bender_post.bleed_weight`), starts the state as the bend with every
-alpha at 255, and starts it again on a new size or block size.
+alpha at 255, and starts it again on a new size or block size. The host
+also owns the flow's input (`bender_post.Mosh`): a frame whose brightness
+jumps (`jump`) starts the flow again, and a dim, flat room is read
+contrast-stretched (`stretch`, `stretch_noise`, `stretch_tau_s`).
 
 The files stay inside the intersection of GLSL 3.30 and GLSL ES 3.00 (the
 same rules as `../dither/README.md`): no `#version` or `precision` line (the
@@ -94,7 +96,8 @@ rerun with nothing changed is a no-op.
   and attack per step, motion energy, glow, dim, and the gap that restarts
   it),
   `stack_weights`, `mosh` (the ladder, block sizes, the Melt, Hold and
-  Bleed ranges, the spread, the reach, the tick rate and the timer's ceiling, the
+  Bleed ranges, the spread, the reach, the brightness jump, the dim-room
+  stretch, the tick rate and the timer's ceiling, the
   off values, the MOSH looks and the default one), and `loop` (bend rate,
   stall window, and the lost-worker
   respawn gap, its doubling ceiling and the losses in a row before giving up).

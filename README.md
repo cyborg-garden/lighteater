@@ -74,12 +74,15 @@ Four instruments share the window, the presets, the keys and the recorder:
   *bent cam*: a pink or green cast, slipped bands and posterised bursts, the way a
   circuit-bent camera looks; *thermal*, next, rings every light in thin rainbow
   contours. `E` steps through the eleven bends, `B` sets how hard,
-  `X` split, `C` copy runs, `K` pixel sort, `L` long exposure. `W` turns on *mosh*:
-  moving tears the picture along your motion and keeps it torn, and holding still
-  rebuilds you block by block; an empty room stays clean. Melt, Hold, Bleed and
-  Blocks shape it, and the *mosh* looks start from it. Inspired by CyberShot
+  `X` split, `C` copy runs, `K` pixel sort, `L` long exposure. Inspired by CyberShot
   Cam by @lixofuturista / @cebolander (independent implementation from the JPEG
   standard). The browser page runs the same bends, byte for byte.
+  On the desktop, `W` turns on *mosh* (the browser page does not run it): moving
+  tears the picture along your motion and keeps it torn, and holding still
+  rebuilds you block by block; an empty room stays clean. Melt, Hold, Bleed and
+  Blocks shape it, and the *mosh* looks start from it. It reads a dim room by
+  stretching its contrast, as far as the camera's noise allows; a strobe or a
+  pulsing light pauses the tear on the frames it flashes.
 
 `m` opens the **home menu** — the same one you booted into: your camera behind a scrim,
 rendered through 1-bit blue-noise dither, with a card per mode. `,`/`.` move, `Enter`

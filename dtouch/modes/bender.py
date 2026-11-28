@@ -429,7 +429,8 @@ class BenderMode:
                 Cycle("mosh", "bd_mosh_idx", list(MOSH_LABELS), save_key="mosh",
                       tip="Moving tears the picture along your motion and "
                           "keeps it torn; hold still and it rebuilds block "
-                          "by block. An empty room stays clean (W)."),
+                          "by block. An empty room stays clean, and a "
+                          "flashing light pauses it (W)."),
                 Slider("Melt", "bd_melt", B.MOSH_MELT[0], B.MOSH_MELT[1],
                        fmt=".1f", save_key="melt", show_when=_moshing,
                        tip="How far your motion drags the picture: low pulls "
