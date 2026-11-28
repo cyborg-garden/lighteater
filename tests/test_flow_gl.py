@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from dtouch import flow as F
+from dtouch import oscompat
 from dtouch.flow import FLOW_H, FLOW_W, FlowField, flow_luma, flow_mask
 
 from conftest import assert_within, skip_if_contended
@@ -52,7 +53,7 @@ def gl():
     """A unit on its own context. Skips only where no GL context can be made
     at all; with one to be had, a unit that fails to build fails the test."""
     try:
-        moderngl.create_standalone_context().release()
+        oscompat.create_gl_context(moderngl).release()
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     unit = FlowGL()
@@ -398,7 +399,7 @@ def test_a_foreign_context_created_later_does_not_take_the_units_calls(gl):
     its own on every entry, so a second live context changes nothing."""
     scene = DotScene(r=7.0)
     frames = [scene.frame(30.0 + 2.0 * i, 58.0) for i in range(12)]
-    other = moderngl.create_standalone_context()
+    other = oscompat.create_gl_context(moderngl)
     try:
         junk = other.texture((64, 64), 4, dtype="f1")
         _, worst, peak = _both(gl, frames, [None] * len(frames))
@@ -413,7 +414,7 @@ def test_a_unit_built_inside_a_hosts_context_leaves_that_context_alive():
     """FlowGL(ctx) is how a GL mode hosts the unit: release frees the unit's
     objects and not the host's context."""
     try:
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     try:
@@ -437,7 +438,7 @@ def test_the_hosts_gl_state_does_not_reach_the_units_passes(state):
     scissor may be set. The unit's passes ignore that state, and the host's
     framebuffer and its viewport are bound again after step()."""
     try:
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     try:
@@ -471,7 +472,7 @@ def test_the_host_may_free_its_context_before_the_unit():
     """A mode whose stop() frees its context first: release() still returns
     quietly, and any later use says the unit is gone."""
     try:
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     unit = FlowGL(ctx)

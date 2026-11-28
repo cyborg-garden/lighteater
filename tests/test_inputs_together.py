@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from dtouch import hands
+from dtouch import oscompat
 from dtouch.flow import FLOW_H, FLOW_W
 from dtouch.history_gl import history_glsl, with_history
 
@@ -57,7 +58,7 @@ GREY = 153          # the remembered picture, one RGBA8 level everywhere
 
 def test_one_shader_reads_flow_history_and_hands_in_one_draw():
     try:
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     flow = hist = None

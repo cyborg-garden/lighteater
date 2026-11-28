@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 from dtouch import flow as F
+from dtouch import oscompat
 from dtouch.flow import (FLOW_H, FLOW_W, FlowField, flow_luma, flow_pixels,
                          flow_speed)
 
@@ -35,7 +36,7 @@ def _gl_unit():
     skip: a shader that stops compiling must turn this suite red."""
     try:
         import moderngl
-        moderngl.create_standalone_context().release()
+        oscompat.create_gl_context(moderngl).release()
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     from dtouch.flow_gl import FlowGL

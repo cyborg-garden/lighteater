@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 
 from dtouch import history as H
+from dtouch import oscompat
 from dtouch.history import HISTORY, HistoryRing, layout, tile_for_age, tile_rect
 from dtouch.history_looks import HISTORY_JSON_PATH, dumps
 
@@ -415,7 +416,7 @@ def test_the_unit_ships_in_the_package():
 def ctx():
     try:
         import moderngl
-        c = moderngl.create_standalone_context()
+        c = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     yield c
@@ -1162,7 +1163,7 @@ def test_history_survives_a_foreign_context(ctx):
     hist = HistoryGL(ctx, "low")
     rd = _Reader(ctx, hist)
     a, b = _flat(ctx, (10, 20, 30, 255)), _flat(ctx, (200, 150, 100, 255))
-    other = moderngl.create_standalone_context()
+    other = oscompat.create_gl_context(moderngl)
     try:
         junk = other.framebuffer(color_attachments=[other.texture((1280, 720), 4)])
         junk.use()
@@ -1238,7 +1239,7 @@ def test_release_frees_all_four_gl_objects(ctx):
 def test_release_after_the_context_is_gone_does_not_raise():
     try:
         import moderngl
-        own = moderngl.create_standalone_context()
+        own = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     from dtouch.history_gl import HistoryGL
@@ -1254,7 +1255,7 @@ def test_release_frees_its_own_objects_not_a_foreign_contexts(ctx):
     import moderngl
     from dtouch.history_gl import HistoryGL
     hist = HistoryGL(ctx, "low")
-    other = moderngl.create_standalone_context()
+    other = oscompat.create_gl_context(moderngl)
     try:
         texs = [other.texture((8, 8), 4, bytes([200]) * 256) for _ in range(6)]
         fbos = [other.framebuffer(color_attachments=[t]) for t in texs]

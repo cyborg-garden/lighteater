@@ -86,7 +86,8 @@ class FlowGL:
         try:
             if ctx is None:
                 import moderngl
-                self.ctx = moderngl.create_standalone_context()
+                from .oscompat import create_gl_context
+                self.ctx = create_gl_context(moderngl)
             with self.ctx:
                 self._build()
         except Exception as e:                          # noqa: BLE001

@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from dtouch import hands as H
+from dtouch import oscompat
 from dtouch.hands_looks import HANDS_JSON_PATH, dumps, payload
 from hand_fixture import ASPECT, hand_points
 
@@ -58,7 +59,7 @@ def _read(name):
 def _ctx():
     try:
         import moderngl
-        return moderngl.create_standalone_context()
+        return oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
 
