@@ -1,0 +1,12 @@
+#!/bin/sh
+# What an AppImage runs when it is opened. The app folder sits under
+# usr/lib/lighteater. Opened from the menu or a file manager, this is the
+# windowed app; given words (`LightEater.AppImage status`) it is the
+# `lighteater` command. A symlink named `lighteater` to the AppImage runs the
+# console program directly.
+HERE="$(dirname "$(readlink -f "$0")")"
+APP="$HERE/usr/lib/lighteater"
+case "$(basename "${ARGV0:-$0}")" in
+  lighteater|lighteater-cli) exec "$APP/lighteater-cli" "$@" ;;
+esac
+exec "$APP/LightEater" "$@"
