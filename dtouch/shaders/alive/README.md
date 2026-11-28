@@ -91,3 +91,10 @@ paper the line goes down in the accent and sets to black. With no pen and
 no wet line the pass does not run and `u_penOn` is 0: the ink and the
 update are the shipped ones, pixel for pixel (tests/test_air_sigil.py
 holds them against frozen copies). A host without hands never sets it.
+
+Browser impact: none today. `update.frag` and `ink.frag` gain the pen's
+uniforms, and a host that never sets them reads `u_penOn` 0 (the shipped
+pictures). The air looks that use the pen are desktop only: the physarum
+unit's `looks.json` leaves them and their `pen*` keys out, so the page's
+look keys and its autopilot are unchanged. A web port of the pen would run
+`pen.frag` before the update and set those uniforms.

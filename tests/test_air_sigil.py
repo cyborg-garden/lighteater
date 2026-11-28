@@ -543,3 +543,53 @@ def test_the_cpu_engine_ignores_the_pen(tmp_path):
         assert not any(visible(host.ui, w) for w in _pen_rows(m).values())
     finally:
         m.really_stop()
+
+
+# ---------- 7. desktop only: the web and the autopilot ----------
+
+def test_the_air_looks_stay_off_the_web():
+    """The site vendors looks.json, and its page has no hands and no pen
+    pass: the air looks and the pen's keys stay out of it, so the page's
+    number keys and its autopilot are the ones it had."""
+    from dtouch.physarum_looks import payload
+    d = payload()
+    assert set(d["builtin"]) == set(PhysarumMode.BUILTIN) - set(AIR_LOOKS)
+    assert d["defaults"] == {k: v for k, v in PhysarumMode.DEFAULTS.items()
+                             if not k.startswith("pen")}
+    for look in d["builtin"].values():
+        assert not [k for k in look if k.startswith("pen") or k.startswith("video_ease")]
+
+
+def _auto_posts(host, clock, n):
+    posted = []
+    for _ in range(n):
+        host.ui.pending_preset = None
+        host._auto_tick(0.5)
+        clock[0] += 0.5
+        if host.ui.pending_preset:
+            posted.append(host.ui.pending_preset)
+    return posted
+
+
+def test_the_autopilot_skips_the_air_looks_while_they_cannot_write(tmp_path):
+    """With Hands off (or on the CPU engine) an air look is its ink look
+    with nothing to write: the autopilot leaves them out. With Hands on
+    the GPU engine it may pick them."""
+    host, _ = _booted(tmp_path)
+    m = host.mode
+    try:
+        host.auto.on = True
+        clock = [1000.0]
+        host.scene_clock = lambda: clock[0]
+        host.ui.hands = False
+        off = _auto_posts(host, clock, 3000)
+        host.ui.hands = True
+        on = _auto_posts(host, clock, 3000)
+        gl = m.engine == "gl"
+    finally:
+        m.really_stop()
+    assert len(set(off)) >= 3 and not set(off) & set(AIR_LOOKS), sorted(set(off))
+    if gl:
+        assert set(on) & set(AIR_LOOKS), sorted(set(on))
+    else:
+        assert not set(on) & set(AIR_LOOKS)

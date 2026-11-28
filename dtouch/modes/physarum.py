@@ -191,6 +191,11 @@ FRACTAL_DEFAULT = 0.0
 # each is its ink look, untouched.
 AIR_LOOKS = ("air sigil", "air trace", "molten sigil")
 INK_LOOKS = ("inkblot",) + AIR_LOOKS
+# The air looks are desktop only. The browser page has no hands and no pen
+# pass, so dtouch.physarum_looks keeps them, and every look key starting
+# with one of WEB_SKIP_KEYS, out of the looks.json the site vendors; and
+# the autopilot leaves them out while they cannot write (auto_skip).
+WEB_SKIP_KEYS = ("pen",)
 # The CPU fallback does not run the fractal veins (fractal_available() is
 # the GPU engine only). Its budget is already spent (~21 ms/frame for 100k
 # agents on the 576 grid), and the look is carried by passes numpy cannot
@@ -386,6 +391,14 @@ class PhysarumMode:
     # takes the shared flash budget, so a re-cast onto inkblot cannot flash
     # the room. Nothing is held out of the pool.
     AUTO_SKIP = ()
+
+    def auto_skip(self, ui):
+        """The autopilot's pool, this frame: AUTO_SKIP, plus the air looks
+        while they cannot write (Hands off, or the CPU engine). There each
+        is its ink look with a pen that does nothing, a copy of inkblot."""
+        if bool(getattr(ui, "hands", False)) and self.fractal_available():
+            return self.AUTO_SKIP
+        return tuple(self.AUTO_SKIP) + AIR_LOOKS
 
     # apply="reset" merges a look over these; matte / video_bg / video_mix are
     # deliberately absent (keep semantics — rig switches survive look hops).

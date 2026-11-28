@@ -998,9 +998,12 @@ class Host:
         """
         if not self.auto.on or self.mode is None or self.ui is None:
             return
-        # a mode may keep looks out of the autopilot's pool (AUTO_SKIP;
-        # physarum's is empty now: the paper fades and casts take the budget)
+        # a mode may keep looks out of the autopilot's pool (AUTO_SKIP, or
+        # auto_skip(ui) when the pool turns on the rig; physarum's leaves
+        # out only the air looks, and only while they cannot write)
         skip = getattr(self.mode, "AUTO_SKIP", ())
+        if callable(getattr(self.mode, "auto_skip", None)):
+            skip = self.mode.auto_skip(self.ui)
         # a re-cast a press beat to the budget waits here (only the latest)
         held = getattr(self, "_auto_cast", None)
         if held is not None and held[0] != self.mode.id:
