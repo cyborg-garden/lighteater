@@ -125,7 +125,10 @@ never scrolled up at all), and the mouse is meant to be a fallback that can reac
   crushed retro look) and `Bias` (which way the ordered dithers round: auto / light / dark).
   **Mosh**, its own row with Glitch on or off: moving tears the picture along your motion
   and keeps it torn, and holding still rebuilds you block by block; an empty room stays
-  clean. *tear* tears in big blocks, *shatter* in finer ones that drag half as far again.
+  clean. While you move you show through your own smear in short streaks. *tear* tears in
+  big blocks, *shatter* in finer ones that drag half as far again. Over Physarum's veins
+  the tear frays into them instead of sitting on them as blocks, and pressing `G` there
+  keeps the tear. Particles draws mostly black, so Mosh shows only on its bright parts.
   `Melt` sets how far your motion drags the picture and `Hold` how long you stay still
   before it heals. A closed pinch holds the tear and an open palm wipes a clean patch (with
   Hands on). It reads a dim room by stretching its contrast, as far as the camera's noise

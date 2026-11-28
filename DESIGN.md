@@ -156,7 +156,13 @@ chain, with Glitch on or off; Melt and Hold show only while it is on, and
 panic turns it off with Glitch. The shell reads the camera's flow once a
 frame and hands both backends the same plan: the shell applies it in numpy,
 or a GL mode that runs the rack itself applies it in its own passes
-(`SignalRackGL`, `mosh.frag`).
+(`SignalRackGL`, `mosh.frag`). When Physarum's `G` moves the rack between
+those backends, the torn picture is handed over (one readback at the
+change), so the tear survives it. Each torn pixel is either the live or the
+held picture, never a blend, so a two-tone mode stays two-tone. A mode with
+a soft picture sets `MOSH_SOFT` (Physarum does): its tear frays at the
+block edges and bleeds faster, so it melts into the picture instead of
+sitting on it as boxes.
 
 **In Dither the rack's dither row is suppressed** — Dither owns
 dithering as the primary image; two visible dither subsystems in one panel is
