@@ -241,9 +241,7 @@ GATE_ON = {
     "lg_prism": {"lg_depth": 1.0},
     "lg_shape_idx": {"lg_depth": 1.0},
     "lg_flip": {"lg_depth": 1.0},
-    "lg_lines": {"lg_depth": 1.0},
-    "lg_web": {"lg_depth": 1.0},
-    "lg_chrome": {"lg_depth": 1.0},
+    "lg_layer_idx": {"lg_depth": 1.0},
 }
 
 # attr -> the state overrides under which a show_when-gated control is HIDDEN.
@@ -258,9 +256,7 @@ GATE_OFF = {
     "lg_prism": {"lg_depth": 0.0},
     "lg_shape_idx": {"lg_depth": 0.0},
     "lg_flip": {"lg_depth": 0.0},
-    "lg_lines": {"lg_depth": 0.0},
-    "lg_web": {"lg_depth": 0.0},
-    "lg_chrome": {"lg_depth": 0.0},
+    "lg_layer_idx": {"lg_depth": 0.0},
 }
 
 # (mode, attr) -> extra overrides for the gate-ON perceptibility check.
@@ -278,6 +274,7 @@ CYCLE_CANDS = {
     "dg_matte_idx": [0, 2, 6],       # off / motion / luma
     "dg_algo_idx": [0, 2, 4],        # Bayer / Floyd-Steinberg / ASCII
     "lg_shape_idx": [0, 1, 2],       # smooth / tiles / rows
+    "lg_layer_idx": [0, 1, 2, 3],    # none / chrome / web / lines
 }
 
 

@@ -89,77 +89,54 @@
   "smoothGain": 8.0
  },
  "looks": {
-  "all layers": {
-   "chrome": true,
-   "depth": 1.4,
-   "flip": false,
-   "lines": true,
-   "prism": 0.15,
-   "shape": "smooth",
-   "web": true
-  },
-  "contour lines": {
-   "chrome": false,
-   "depth": 1.4,
-   "flip": false,
-   "lines": true,
-   "prism": 0.15,
-   "shape": "smooth",
-   "web": false
-  },
   "late self": {
-   "chrome": false,
    "depth": 1.4,
    "flip": false,
-   "lines": false,
+   "layer": "none",
    "prism": 0.15,
-   "shape": "smooth",
-   "web": false
+   "shape": "smooth"
   },
   "liquid chrome": {
-   "chrome": true,
    "depth": 1.4,
    "flip": false,
-   "lines": false,
+   "layer": "chrome",
    "prism": 0.0,
-   "shape": "smooth",
-   "web": false
+   "shape": "smooth"
   },
   "only now": {
-   "chrome": false,
    "depth": 1.0,
    "flip": true,
-   "lines": false,
+   "layer": "none",
    "prism": 0.15,
-   "shape": "smooth",
-   "web": false
+   "shape": "smooth"
+  },
+  "roots": {
+   "depth": 1.4,
+   "flip": false,
+   "layer": "lines",
+   "prism": 0.15,
+   "shape": "smooth"
   },
   "slit rows": {
-   "chrome": false,
    "depth": 1.2,
    "flip": false,
-   "lines": false,
+   "layer": "none",
    "prism": 0.5,
-   "shape": "rows",
-   "web": false
+   "shape": "rows"
   },
   "time tiles": {
-   "chrome": false,
    "depth": 1.4,
    "flip": false,
-   "lines": false,
+   "layer": "none",
    "prism": 0.2,
-   "shape": "tiles",
-   "web": false
+   "shape": "tiles"
   },
   "tracking web": {
-   "chrome": false,
    "depth": 1.4,
    "flip": false,
-   "lines": false,
+   "layer": "web",
    "prism": 0.15,
-   "shape": "smooth",
-   "web": true
+   "shape": "smooth"
   }
  },
  "safeLook": "time tiles",

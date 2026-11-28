@@ -7,12 +7,13 @@ little further back than green, and green than blue. Stillness brings each
 part back to now. With Hands on, an open palm is a window onto the past and
 a pinch closes it.
 
-Three layers draw over the picture, each its own toggle: Lines (contour
-lines on the late copies, read as a surface, and roots that branch out
-from where the body moves, grow, then wither), Web (small brackets on the moving parts with
-tiny ids, joined by thin lines that fade in and out) and Chrome (the late
-copies of a body are poured as liquid metal; hold still and you come back
-to flesh). Each eases in and out, and none draws at Depth 0.
+One Layer cycle draws at most one layer over the picture: chrome (the
+late copies of a body pour as liquid metal; hold still and you come back
+to flesh), web (small brackets on the moving parts with tiny ids, joined
+by thin lines that fade in and out) or lines (contour lines wrap the late
+copies, and roots branch out from where the body moves, grow, then
+wither). A step of the cycle eases one layer out as the next eases in,
+and none draws at Depth 0.
 
 How it differs from the two time effects that already exist: Circuit
 Bender's long exposure and the web page's Echo BLEND frames together (a
@@ -55,12 +56,13 @@ SHAPE_HELP = ("smooth: the moving limb lags. tiles: a moving body breaks "
               "into blocks of different moments. rows: into strips (H).")
 FLIP_HELP = ("While you move, the room sinks into a dim, cool past and you "
              "stay live in full colour (F).")
-LINES_HELP = ("Contour lines wrap your late copies, and roots branch out "
-              "from where you move, then wither.")
-WEB_HELP = ("Small brackets on the moving parts, each with an id, joined by "
-            "thin lines that fade in and out.")
-CHROME_HELP = ("Move and your late copies pour as liquid chrome. Hold "
-               "still and you come back to flesh.")
+LAYER_HELP = ("chrome: move and your late copies pour as liquid metal. "
+              "web: boxes on the moving parts, joined by fading lines. "
+              "lines: contours wrap your late copies, roots branch out.")
+
+# The Layer cycle, in the panel's order: none, then each of dtouch.lag.LAYERS.
+LAYER_OPTIONS = ("none", "chrome", "web", "lines")
+assert set(LAYER_OPTIONS[1:]) == set(LAYERS)
 
 
 def _depth_on(s):
@@ -81,31 +83,22 @@ class LagMode:
     # Built-in looks, most playable first. The first is where the mode lands
     # and the panic target: a normal picture where a moving body breaks into
     # blocks of different moments, the older ones dim and cool.
-    # The first four draw no layer; then one look per layer, and all three.
+    # The first four draw no layer; then one look per layer.
     BUILTIN = {
-        "time tiles": dict(depth=1.4, prism=0.2, shape="tiles", flip=False,
-                           lines=False, web=False, chrome=False),
-        "late self": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
-                          lines=False, web=False, chrome=False),
-        "only now": dict(depth=1.0, prism=0.15, shape="smooth", flip=True,
-                         lines=False, web=False, chrome=False),
-        "slit rows": dict(depth=1.2, prism=0.5, shape="rows", flip=False,
-                          lines=False, web=False, chrome=False),
-        "contour lines": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
-                              lines=True, web=False, chrome=False),
-        "tracking web": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
-                             lines=False, web=True, chrome=False),
-        "liquid chrome": dict(depth=1.4, prism=0.0, shape="smooth", flip=False,
-                          lines=False, web=False, chrome=True),
-        "all layers": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
-                           lines=True, web=True, chrome=True),
+        "time tiles": dict(depth=1.4, prism=0.2, shape="tiles", flip=False, layer="none"),
+        "late self": dict(depth=1.4, prism=0.15, shape="smooth", flip=False, layer="none"),
+        "only now": dict(depth=1.0, prism=0.15, shape="smooth", flip=True, layer="none"),
+        "slit rows": dict(depth=1.2, prism=0.5, shape="rows", flip=False, layer="none"),
+        "liquid chrome": dict(depth=1.4, prism=0.0, shape="smooth", flip=False, layer="chrome"),
+        "tracking web": dict(depth=1.4, prism=0.15, shape="smooth", flip=False, layer="web"),
+        "roots": dict(depth=1.4, prism=0.15, shape="smooth", flip=False, layer="lines"),
     }
     DEFAULTS = dict(BUILTIN["time tiles"])
 
     _UI_DEFAULTS = dict(lg_depth=DEFAULTS["depth"], lg_prism=DEFAULTS["prism"],
                         lg_shape_idx=SHAPES.index(DEFAULTS["shape"]),
-                        lg_flip=DEFAULTS["flip"], lg_lines=DEFAULTS["lines"],
-                        lg_web=DEFAULTS["web"], lg_chrome=DEFAULTS["chrome"])
+                        lg_flip=DEFAULTS["flip"],
+                        lg_layer_idx=LAYER_OPTIONS.index(DEFAULTS["layer"]))
 
     def __init__(self):
         self.host = None
@@ -169,8 +162,10 @@ class LagMode:
     def flip(self):
         return bool(self._ui("lg_flip", False))
 
-    def layer(self, name):
-        return bool(self._ui("lg_" + name, False))
+    def layer(self):
+        """The Layer cycle's choice: "none" or one of dtouch.lag.LAYERS."""
+        idx = self._ui("lg_layer_idx", LAYER_OPTIONS.index(self.DEFAULTS["layer"]))
+        return LAYER_OPTIONS[int(idx) % len(LAYER_OPTIONS)]
 
     # ----- panel -----
     def panel_spec(self):
@@ -192,14 +187,8 @@ class LagMode:
                 Toggle("Flip", "lg_flip", on_text="on", save_key="flip",
                        apply="reset", show_when=_depth_on, tip=FLIP_HELP),
             ]),
-            Section("LAYERS", [
-                Toggle("Lines", "lg_lines", on_text="on", save_key="lines",
-                       apply="reset", show_when=_depth_on, tip=LINES_HELP),
-                Toggle("Web", "lg_web", on_text="on", save_key="web",
-                       apply="reset", show_when=_depth_on, tip=WEB_HELP),
-                Toggle("Chrome", "lg_chrome", on_text="on", save_key="chrome",
-                       apply="reset", show_when=_depth_on, tip=CHROME_HELP),
-            ]),
+                Cycle("layer", "lg_layer_idx", list(LAYER_OPTIONS), save_key="layer",
+                      status=str, show_when=_depth_on, tip=LAYER_HELP),
         ]
 
     def commands(self):
@@ -242,7 +231,7 @@ class LagMode:
         return dict(res=tuple(self.host.res), depth=depth, prism=self.prism,
                     shape=self.shape(), flip=self.flip(),
                     hands=_hands.of(self.host), seed=float(self.frames),
-                    **{k: self.layer(k) for k in LAYERS})
+                    **{k: self.layer() == k for k in LAYERS})
 
     def step(self, frame_bgr, audio_levels, dt):
         p = self.params(audio_levels, dt)

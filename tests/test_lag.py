@@ -27,7 +27,7 @@ from dtouch import hands as H
 from dtouch.lag import (LAG, PRISM_MAX, SHAPES, activity, cover_crop, keep_step, motion_floor, prism_a, slew,
                         step_delay, step_prism)
 from dtouch.modes import REGISTRY, mode_by_id
-from dtouch.modes.lag import COMMAND_KEYS, LagMode
+from dtouch.modes.lag import COMMAND_KEYS, LAYER_OPTIONS, LagMode
 from dtouch.panelspec import walk_spec
 from dtouch.shell import AUTO_RELEASE_KEYS, FREE_COMMANDS, Host
 
@@ -205,20 +205,19 @@ def test_registered_on_t_with_keys_that_collide_with_nothing():
 
 def test_looks_land_on_the_default_and_stay_in_range():
     names = list(LagMode.BUILTIN)
-    assert 2 <= len(names) <= 8          # four plain, one per layer, all layers
+    assert 2 <= len(names) <= 7          # four plain, then one per layer
     assert LagMode().safe_look() == names[0] == "time tiles"
     assert LagMode.DEFAULTS == LagMode.BUILTIN["time tiles"]
     assert {cfg["shape"] for cfg in LagMode.BUILTIN.values()} <= set(SHAPES)
 
 
-def test_panel_has_four_knobs_and_says_how_it_differs():
+def test_panel_has_five_knobs_and_says_how_it_differs():
     m = LagMode()
     m.host = _stub_host()
     m.configure_ui(m.host.ui)
     knobs = [w for _s, w in walk_spec(m.panel_spec())
              if getattr(w, "attr", "").startswith("lg_")]
-    assert [w.label for w in knobs] == ["Depth", "Spread", "shape", "Flip",
-                                        "Lines", "Web", "Chrome"]
+    assert [w.label for w in knobs] == ["Depth", "Spread", "shape", "Flip", "layer"]
     assert [w.hand for w in knobs[:2]] == ["R", "L"]
     doc = sys.modules[LagMode.__module__].__doc__
     assert "long exposure" in doc and "Echo" in doc and "BLEND" in doc
@@ -231,7 +230,7 @@ def test_depth_zero_hides_what_it_makes_dead():
     gated = [w for _s, w in walk_spec(m.panel_spec())
              if getattr(w, "show_when", None) is not None]
     assert {w.attr for w in gated} == {"lg_prism", "lg_shape_idx", "lg_flip",
-                                       "lg_lines", "lg_web", "lg_chrome"}
+                                       "lg_layer_idx"}
     for w in gated:
         assert not w.show_when(SimpleNamespace(lg_depth=0.0))
         assert w.show_when(SimpleNamespace(lg_depth=0.3))
@@ -634,7 +633,7 @@ def test_a_strobing_room_gains_no_flash(look, flip, period, swing):
     cfg = LagMode.BUILTIN[look]
     m, _ = _rig(res=(640, 360), lg_depth=cfg["depth"], lg_prism=cfg["prism"],
                 lg_shape_idx=SHAPES.index(cfg["shape"]), lg_flip=flip,
-                lg_lines=cfg["lines"], lg_web=cfg["web"], lg_chrome=cfg["chrome"])
+                lg_layer_idx=LAYER_OPTIONS.index(cfg["layer"]))
     try:
         out, src = [], []
         for i in range(240):

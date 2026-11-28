@@ -1,6 +1,7 @@
 """Lag's layers: lines, web and chrome, drawn over the time-delay picture.
 
-Each layer is a toggle, off in the four first looks. The owner's checks:
+One Layer cycle picks at most one (none in the four first looks). The
+owner's checks:
   1. each layer answers motion: a moving body changes the picture above the
      perceptibility floor with the layer on, against the same look off;
   2. calm when still: a still room with sensor noise and every layer on is
@@ -28,7 +29,7 @@ from dtouch.lag import LAG, LAYERS, SHAPES
 from dtouch.lag_roots import ROOTS, Root, RootGarden
 from dtouch.lag_roots import draw as draw_roots
 from dtouch.lag_web import WEB, WebTracker
-from dtouch.modes.lag import LagMode
+from dtouch.modes.lag import LAYER_OPTIONS, LagMode
 
 from test_lag import (DT, FLOOR, HH, W, _backdrop, _big_mover, _jumps, _live, _lum,
                       _mad, _moving, _noisy, _rig, _still, _disc)
@@ -42,7 +43,10 @@ def _blob(cx, cy, amp=0.4, sigma=3.0, w=FW, h=FH):
 
 
 def _layers(**on):
-    return {f"lg_{k}": bool(on.get(k, False)) for k in LAYERS}
+    """The Layer cycle's state for at most one layer switched on."""
+    picked = [k for k in LAYERS if on.get(k)]
+    assert len(picked) <= 1, picked
+    return {"lg_layer_idx": LAYER_OPTIONS.index(picked[0] if picked else "none")}
 
 
 # ----- the web's tracker (no GL) --------------------------------------------
@@ -273,22 +277,24 @@ def test_roots_are_few_and_need_a_shown_part():
 # ----- the mode (GPU) -------------------------------------------------------
 
 def test_the_first_looks_keep_their_picture_and_add_layer_looks():
+    """The four first looks are as they were, with no layer; then one look
+    a layer, and no look that stacks them."""
     b = LagMode.BUILTIN
     old = {"time tiles": (1.4, 0.2, "tiles", False), "late self": (1.4, 0.15, "smooth", False),
            "only now": (1.0, 0.15, "smooth", True), "slit rows": (1.2, 0.5, "rows", False)}
     for name, (depth, prism, shape, flip) in old.items():
         cfg = b[name]
         assert (cfg["depth"], cfg["prism"], cfg["shape"], cfg["flip"]) == (depth, prism, shape, flip)
-        assert not any(cfg[k] for k in LAYERS), name
+        assert cfg["layer"] == "none", name
     assert list(b)[:4] == list(old)
-    layered = [n for n, c in b.items() if any(c[k] for k in LAYERS)]
-    for k in LAYERS:                                  # one look per layer
-        assert any(b[n][k] and sum(b[n][j] for j in LAYERS) == 1 for n in layered), k
-    assert any(all(b[n][k] for k in LAYERS) for n in layered)   # and all together
+    assert LAYER_OPTIONS[0] == "none" and set(LAYER_OPTIONS[1:]) == set(LAYERS)
+    assert sorted(c["layer"] for c in list(b.values())[4:]) == sorted(LAYERS)
+    assert len(b) <= 7
 
 
-def test_a_still_room_with_every_layer_is_the_live_frame():
-    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(lines=True, web=True, chrome=True))
+@pytest.mark.parametrize("layer", LAYERS)
+def test_a_still_room_with_every_layer_is_the_live_frame(layer):
+    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(**{layer: True}))
     grain = LAG["grain"] * 255 / 2
     try:
         worst_mean = worst_max = 0.0
@@ -298,7 +304,7 @@ def test_a_still_room_with_every_layer_is_the_live_frame():
             d = np.abs(out.astype(np.float32) - _live(f).astype(np.float32))
             worst_mean = max(worst_mean, float(d.mean()))
             worst_max = max(worst_max, float(d.max()))
-        assert not [k for k in m.gl.web.tracks if k.alpha > 0.0]
+        assert m.gl.web is None or not [k for k in m.gl.web.tracks if k.alpha > 0.0]
         assert m.gl.garden is None or not m.gl.garden.roots
     finally:
         m.stop()
@@ -405,12 +411,13 @@ def test_lines_reach_past_the_mover_then_fade():
     assert _mad(got[True][-1], got[False][-1]) < 0.05
 
 
-def test_the_layers_add_no_flash_to_a_body_arriving():
+@pytest.mark.parametrize("layer", LAYERS)
+def test_the_layers_add_no_flash_to_a_body_arriving(layer):
     def arrive(i):
         return _still(i, 192, 108) if i < 20 else _big_mover(i)
 
     m, _ = _rig(res=(192, 108), lg_depth=2.0, lg_prism=1.0,
-                **_layers(lines=True, web=True, chrome=True))
+                **_layers(**{layer: True}))
     try:
         lums = [_lum(m.step(arrive(i), None, DT)) for i in range(120)]
     finally:
@@ -418,14 +425,15 @@ def test_the_layers_add_no_flash_to_a_body_arriving():
     assert _jumps(lums) <= 1 + 4 * 3, _jumps(lums)
 
 
-def test_the_layers_add_no_flash_to_a_strobing_subject():
+@pytest.mark.parametrize("layer", LAYERS)
+def test_the_layers_add_no_flash_to_a_strobing_subject(layer):
     def strobe(i):
         on = (i // 2) % 2 == 0
         x = 60 + 4 * (i % 50)
         return _noisy(_disc(_backdrop(), x, HH * 0.5, HH * 0.35,
                             (250, 250, 250) if on else (5, 5, 5)), i)
 
-    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(lines=True, web=True, chrome=True))
+    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(**{layer: True}))
     try:
         outs = [(m.step(strobe(i), None, DT), strobe(i)) for i in range(120)]
     finally:
@@ -433,3 +441,19 @@ def test_the_layers_add_no_flash_to_a_strobing_subject():
     out_j = _jumps([_lum(o) for o, _f in outs])
     src_j = _jumps([_lum(_live(f)) for _o, f in outs])
     assert out_j <= src_j, (out_j, src_j)
+
+
+def test_switching_layers_crossfades_without_a_flash():
+    """Stepping the Layer cycle mid-move (none, then each layer in turn,
+    every half second) eases one layer out as the next eases in: the
+    picture never jumps in brightness."""
+    m, host = _rig(res=(192, 108), lg_depth=1.4, lg_prism=0.15, lg_shape_idx=0)
+    try:
+        lums = []
+        for i in range(150):
+            host.ui.lg_layer_idx = (i // 15) % len(LAYER_OPTIONS)
+            lums.append(_lum(m.step(_big_mover(i), None, DT)))
+    finally:
+        m.stop()
+    src = [_lum(_live(_big_mover(i))) for i in range(150)]
+    assert _jumps(lums) <= _jumps(src), (_jumps(lums), _jumps(src))
