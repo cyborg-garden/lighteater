@@ -43,6 +43,7 @@ small, composable operator — the "node graph as code":
 | `hands.py`         | hands as a shared input: landmark maths, smoothing, the published `Hands`, the GLSL uniforms |
 | `hands_track.py`   | `Tracker` — hand detection on a worker thread (MediaPipe, optional) |
 | `hands_knobs.py`   | `PinchKnobs` — a held pinch grabs one slider per hand               |
+| `hands_model.py`   | the one explicit fetch of the hand model (`lighteater hands-model`) |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
@@ -83,6 +84,7 @@ these; **[docs/AGENT.md](docs/AGENT.md)** is the guide for an agent using it):
 | `assist.py`        | the caller's side: a near-miss id, value or name matched or the nearest named, advice per refusal, the picture-change measure in words |
 | `recipes.py`       | recipes: named cue lists in `docs/recipes/*.json`, written in fractions and expanded to any length |
 | `mcp.py`           | `lighteater mcp`: a stdio MCP server over the same surface, always the agent (stdlib only) |
+| `gui.py`           | the browser control page: serves `gui_static/` under `/gui/`, the skins (Stage by default), the one-time sign-in (docs/GUI.md) |
 | `framesource.py`   | camera-free frame sources: `SyntheticSource`, `FileSource`          |
 | `consent.py`       | camera and microphone consent (a terminal, or `LIGHTEATER_ALLOW_CAMERA=1` / `LIGHTEATER_ALLOW_MIC=1`), and the rule for a command acting as the person (`LIGHTEATER_AS_PERSON=1`) |
 | `paths.py`         | the per-user data and runtime folders                               |
@@ -423,8 +425,9 @@ in one draw.
 - **Overlay panel is ASCII-only.** cv2's Hershey font renders `•/■/≡/—` as `???`; use ASCII or
   draw shapes.
 - **Tkinter doesn't paint** when launched headless on macOS — that's why the panel is drawn on the
-  cv2 frame, not a Tk window. (`gui.py` was a drifted Tk duplicate of the instrument and is
-  **deleted**; the overlay panel is the one UI — DESIGN.md §4.3.)
+  cv2 frame, not a Tk window. (An old Tk `gui.py` drifted from the instrument and was
+  deleted; the overlay panel is the one UI in the window, DESIGN.md §4.3. Today's `gui.py`
+  is something else: the browser control page, a client of the control server.)
 - **Quit** is the panel's Quit button, the window's close box (detected via
   `WND_PROP_VISIBLE < 0`, which does NOT fire on minimize), or **`q` twice within 2 s** — a
   single `q` only toasts `q again to quit`, so a mis-hit mid-set can't end the show. `Esc` never
