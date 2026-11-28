@@ -558,7 +558,7 @@ def test_a_cast_key_does_not_take_the_controls(rig):
     """Casts and toggles lean on the picture without taking it over: the
     same rule the autopilot follows."""
     rig.at(3, lambda: rig.core.set("toy.gain", 1.01))
-    rig.at(5, lambda: rig.host._route_key(ord("u")))       # toy.poke
+    rig.at(5, lambda: rig.host._route_key(ord("w")))       # toy.poke
     rig.at(5, lambda: rig.host._route_key(ord("g")))       # glitch toggle
     rig.at(6, lambda: rig.core.status(), "st")
     rig.run()

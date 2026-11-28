@@ -67,7 +67,9 @@ class Toy:
                         toy_bits=2.0, toy_depth=0.5)
     BUILTIN = {"plain": {"gain": 1.0, "shape": "bars"},
                "hot": {"gain": 1.8, "shape": "dots"}}
-    COMMAND_HELP = {"toy.poke": ("u", "Poke"), "toy.flip": ("n", "Flip the shape")}
+    # w and z: letters only a mode binds for itself (Physarum), so a real
+    # mode's switch key never lands on them
+    COMMAND_HELP = {"toy.poke": ("w", "Poke"), "toy.flip": ("z", "Flip the shape")}
 
     def __init__(self):
         self.host = None
@@ -112,8 +114,8 @@ class Toy:
 
         def flip():
             ui.toy_shape_idx = (int(ui.toy_shape_idx) + 1) % 3
-        return {"toy.poke": Command("toy.poke", "Poke", "u", poke),
-                "toy.flip": Command("toy.flip", "Flip the shape", "n", flip)}
+        return {"toy.poke": Command("toy.poke", "Poke", "w", poke),
+                "toy.flip": Command("toy.flip", "Flip the shape", "z", flip)}
 
     def configure_ui(self, ui):
         for k, v in self._UI_DEFAULTS.items():
