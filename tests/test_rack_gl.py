@@ -29,6 +29,7 @@ from dtouch.circuit_bent import CircuitBent
 from dtouch.modes.physarum import PhysarumMode, _colorize, _palette_lut
 from dtouch.modes.particles import composite_video_bg
 from dtouch.overlay_ui import sync_signal
+from dtouch import oscompat
 
 H, W = 288, 512          # rack-level test frames
 OUT_RES = (640, 368)     # mode-level output
@@ -45,7 +46,7 @@ def _frames(n=8, seed=3):
 def gl_ctx():
     moderngl = pytest.importorskip("moderngl")
     try:
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                       # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     yield ctx

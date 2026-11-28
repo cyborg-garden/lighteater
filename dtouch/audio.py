@@ -116,8 +116,10 @@ class LiveMic:
     input loudness. Degrades gracefully: if the mic can't open (no permission / no device),
     `start()` returns False and `levels()` stays at zero — visuals just don't react.
 
-    Needs Microphone permission for the host terminal (macOS: System Settings > Privacy &
-    Security > Microphone).
+    On macOS the app that launched this (the terminal, or LightEater itself when
+    installed) needs Microphone permission: System Settings > Privacy & Security >
+    Microphone. The shell says so when the device does not open
+    (`dtouch.oscompat.microphone_settings_hint`).
     """
 
     def __init__(self, sr: int = 44100, block: int = 1024, smoothing: float = 0.35, device=None):

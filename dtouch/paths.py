@@ -79,6 +79,30 @@ def recordings_dir(environ=None, platform=None, home=None):
     return os.path.join(data_dir(environ, platform, home), "recordings")
 
 
+def models_dir(environ=None, platform=None, home=None):
+    """Where a model fetched at run time is kept (the person matte's): a
+    folder in the user data folder, never the app's own files."""
+    return os.path.join(data_dir(environ, platform, home), "models")
+
+
+def fallback_dir(launch_dir=None, frozen=None):
+    """Where looks and state go when the user data folder cannot be made.
+
+    A checkout falls back to the launch folder, as it always has. The
+    installed app has no launch folder worth the name (the Finder starts it
+    in ``/``, an AppImage inside a read-only image), and so does a launch
+    folder that cannot be written: those get a folder under the system's
+    temporary directory, which lasts for the session at least."""
+    if frozen is None:
+        frozen = bool(getattr(sys, "frozen", False))
+    launch_dir = os.getcwd() if launch_dir is None else launch_dir
+    if not frozen and os.access(launch_dir, os.W_OK):
+        return launch_dir
+    uid = getattr(os, "getuid", lambda: None)()
+    name = "lighteater-data" if uid is None else "lighteater-data-%d" % uid
+    return os.path.join(tempfile.gettempdir(), name)
+
+
 def runtime_dir(environ=None, platform=None):
     """The per-user folder for session files (not created here)."""
     environ = os.environ if environ is None else environ

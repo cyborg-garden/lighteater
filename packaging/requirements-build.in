@@ -1,0 +1,14 @@
+# What the build and the test run need on top of the project's own
+# dependencies (pyproject.toml). `packaging/lock.sh` resolves both into
+# requirements-lock.txt.
+pyinstaller>=6.10
+pyinstaller-hooks-contrib
+pytest>=8.0
+
+# Held at the OpenCV the test bounds were measured on. With 4.14.0.94 the
+# CPU and GPU signal racks drift apart past the bound in tests/test_rack_gl.py
+# (1.3 to 1.4 percent of pixels off by more than one code, against 1 percent);
+# 4.13.0.92 passes with the rest of the lock unchanged. The two wheels ship
+# the same cv2 module, so they move together.
+opencv-python==4.13.0.92
+opencv-contrib-python==4.13.0.92

@@ -281,8 +281,9 @@ class PhysarumFieldGL:
     # ----- GL setup -----
     def _build(self):
         import moderngl
+        from .oscompat import create_gl_context
         self._gl = moderngl
-        ctx = self.ctx = moderngl.create_standalone_context()
+        ctx = self.ctx = create_gl_context(moderngl)
         gw, gh, aw, ah = self.gw, self.gh, self.aw, self.ah
 
         fs_vs = load_shader("fullscreen.vert")

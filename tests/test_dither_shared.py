@@ -19,6 +19,7 @@ from dtouch.dither_looks import (GOLDENS_PATH, LOOKS_PATH, dumps_goldens,
 from dtouch.modes.dithergirl import (LEGIBILITY_FLOOR, PALETTES, DitherGirlMode,
                                      contrast_ratio, palette_pair)
 from dtouch.rack_gl import load_shared_shader
+from dtouch import oscompat
 
 from test_physarum_gl import _lint_es300
 
@@ -66,7 +67,7 @@ def test_shared_frag_stays_inside_glsl_es_300():
 def test_shared_frag_compiles_under_330_core():
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     try:
@@ -148,7 +149,7 @@ def test_shared_frag_reproduces_the_core_goldens_with_identity_enc(looks, golden
     RGBA8 texture. `.r * 255` must be every core golden's level index."""
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     from dtouch.rack_gl import _nearest, load_rack_shader

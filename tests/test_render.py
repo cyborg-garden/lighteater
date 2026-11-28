@@ -4,12 +4,13 @@ import pytest
 
 from dtouch import (SyntheticSource, make_grid, displace_z, random_scale,
                     random_euler, pack_instances, Renderer, ShadowRenderer)
+from dtouch import oscompat
 
 
 def _gl_available():
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
         ctx.release()
         return True
     except Exception:

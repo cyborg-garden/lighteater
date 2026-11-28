@@ -12,6 +12,13 @@ two things:
 pytest only the explicit ``=1`` counts, so a test run in a terminal cannot
 open one by accident.
 
+The installed app is opened from the Finder, the Start menu or a launcher,
+where there is no terminal. It opens its window with the camera off and a
+card that says so, and a person pressing C in that window is their own
+consent, the same way the A key is for the microphone. It holds for that
+run and is asked again the next time the app is opened: nothing saved to
+disk switches a camera on.
+
 The microphone follows the same rule with ``LIGHTEATER_ALLOW_MIC``. A person
 pressing A in the window (or clicking the Sound react row) is their own
 consent and is not asked twice. Nothing else is: not a launch flag, not a
@@ -109,8 +116,26 @@ def person_allowed(environ=None, stdin=None):
                    % PERSON_ENV)
 
 
-def require_camera(environ=None, stdin=None):
-    ok, why = camera_allowed(environ, stdin)
+def camera_forbidden(environ=None):
+    """The reason the camera is switched off outright (``=0``), or None.
+    This is the one no that a person's own key press does not lift."""
+    environ = os.environ if environ is None else environ
+    if str(environ.get(CAMERA_ENV, "")).strip() == "0":
+        return "%s=0: the camera is switched off here" % CAMERA_ENV
+    return None
+
+
+def require_camera(environ=None, stdin=None, person=False):
+    """Raise `NotAllowed` unless the camera may be opened. `person` says a
+    person asked for it in the window (their own consent); only
+    ``LIGHTEATER_ALLOW_CAMERA=0`` refuses that."""
+    if person:
+        no = camera_forbidden(environ)
+        if no is None:
+            return
+        ok, why = False, no
+    else:
+        ok, why = camera_allowed(environ, stdin)
     if not ok:
         raise NotAllowed(
             "LightEater will not open the camera unasked: %s. To run with no "

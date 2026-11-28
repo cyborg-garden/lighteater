@@ -239,14 +239,18 @@ def build_run_parser(prog="lighteater run", control_default=True):
 
 
 def run_instrument(argv=None, deps=None, control_default=True,
-                   prog="lighteater run"):
+                   prog="lighteater run", desktop=False):
     """Parse launch flags and run the instrument. Returns an exit status.
 
     `deps` is where the heavy names are looked up (Host, the mode classes,
     `live`, `resolve_preset`): this module by default, the legacy launcher
     module when it calls in, so its tests can stand fakes in.
+
+    `desktop` is the installed app opened with a double click
+    (`dtouch.app`): there is no terminal to give consent from, so the
+    window opens with the camera off and asks for it there.
     """
-    from . import paths
+    from . import oscompat, paths
     from .consent import NotAllowed, mic_allowed
     deps = deps if deps is not None else sys.modules[__name__]
     ap = build_run_parser(prog, control_default)
@@ -258,10 +262,14 @@ def run_instrument(argv=None, deps=None, control_default=True,
     if args.list_cameras:
         cams = deps.list_cameras()
         if not cams:
-            print("  (camera enumeration unavailable on this platform)")
+            print("  (no camera found, or cameras cannot be listed here; "
+                  "--device 0 is the first one)")
         for i, name, dtype in cams:
             tag = dtype.replace("AVCaptureDeviceType", "")
             print(f"  [{i}] {name}  ({tag})")
+        if any(dtype == "windows" for _i, _n, dtype in cams) and len(cams) > 1:
+            print("  (Windows lists names in its own order; if a name opens "
+                  "the wrong camera, use --device with a number)")
         return 0
     if args.smoke:
         return smoke(as_json=args.json)
@@ -280,12 +288,18 @@ def run_instrument(argv=None, deps=None, control_default=True,
         files = paths.user_files(args.presets, args.state, args.rec_dir)
     except OSError as e:
         # a data folder that cannot be made costs the saved looks, not the
-        # show (DESIGN.md §6.4): fall back to files beside the launch folder
-        print("note: user data folder unavailable (%s) - using the launch "
-              "folder" % e)
-        files = {"presets_path": args.presets or "presets.json",
-                 "state_path": args.state or "state.json",
-                 "rec_dir": args.rec_dir}
+        # show (DESIGN.md §6.4): fall back to the launch folder, or to a
+        # temporary one where there is none to write (paths.fallback_dir)
+        base = paths.fallback_dir()
+        try:
+            os.makedirs(base, exist_ok=True)
+        except OSError:
+            pass                  # nowhere to save: the show still starts
+        print("note: user data folder unavailable (%s) - using %s"
+              % (e, base))
+        files = {"presets_path": args.presets or os.path.join(base, "presets.json"),
+                 "state_path": args.state or os.path.join(base, "state.json"),
+                 "rec_dir": args.rec_dir or os.path.join(base, "recordings")}
     # --preset resolves against a mode's real looks; with no mode-implying
     # flag, the mode that owns the named look is the one that boots
     boot, preset = deps.resolve_preset(args.preset, boot,
@@ -340,6 +354,8 @@ def run_instrument(argv=None, deps=None, control_default=True,
         kw["fps_cap"] = HEADLESS_FPS
     if args.frames is not None:
         kw["max_frames"] = args.frames
+    if desktop and source is None and not args.headless:
+        kw["camera_ask"] = True
     host = deps.Host(mode, **kw)
 
     server = None
@@ -371,6 +387,10 @@ def run_instrument(argv=None, deps=None, control_default=True,
     except NotAllowed as e:
         print("lighteater: %s" % e, file=sys.stderr)
         return 2
+    except oscompat.GLUnavailable as e:
+        # no mode can draw: one sentence, not a traceback
+        print("lighteater: %s" % e, file=sys.stderr)
+        return 3
     except KeyboardInterrupt:
         return 130
     finally:
@@ -948,14 +968,10 @@ def cmd_doctor(args):
         found = importlib.util.find_spec(mod) is not None
         add(mod, found, ("installed" if found else "not installed")
             + (" - " + why if why else ""), required)
-    try:
-        import moderngl
-        ctx = moderngl.create_standalone_context()
-        add("gl context", True, "%s" % ctx.info.get("GL_RENDERER", "ok"))
-        ctx.release()
-    except Exception as e:                            # noqa: BLE001
-        add("gl context", False, "none (%s): GPU modes fall back or fail" % e,
-            required=False)
+    from . import oscompat
+    gl_ok, gl_detail = oscompat.gl_probe()
+    add("gl context", gl_ok, gl_detail if gl_ok else
+        "none (%s): GPU modes fall back or fail" % gl_detail, required=False)
     try:
         d = paths.ensure_dir(paths.data_dir())
         probe = os.path.join(d, ".write-test")

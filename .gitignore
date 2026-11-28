@@ -23,6 +23,10 @@ presets.v1.bak.json
 dtouch.egg-info/
 *.egg-info/
 
+# packaging outputs (packaging/build_*.sh)
+/build/
+/dist/
+
 # git worktrees for parallel branches
 .worktrees/
 

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LightEater
+GenericName=Live visuals
+Comment=Turns a camera and the sound in the room into live visuals
+Exec=LightEater
+Icon=lighteater
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=visuals;VJ;camera;live;

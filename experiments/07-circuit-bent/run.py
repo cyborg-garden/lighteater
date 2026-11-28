@@ -45,8 +45,11 @@ def _read_camera(cap):
 
 
 def _open_capture(device):
+    """A camera by number (consent first, then the capture backend for this
+    OS: dtouch.camera), or a video file by path."""
     if isinstance(device, int):
-        return cv2.VideoCapture(device, cv2.CAP_AVFOUNDATION)
+        from dtouch.camera import open_camera
+        return open_camera(device)[0]
     return cv2.VideoCapture(device)
 
 

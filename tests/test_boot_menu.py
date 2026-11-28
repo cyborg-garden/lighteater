@@ -16,6 +16,7 @@ import pytest
 from dtouch import presets
 from dtouch.modes.dithergirl import DitherGirlMode
 from dtouch.shell import Host
+from dtouch import oscompat
 
 RES = (192, 108)
 
@@ -25,7 +26,7 @@ DOORS_HINT = "m menu - TAB panel - ? keys"
 def _gl_available():
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
         ctx.release()
         return True
     except Exception:

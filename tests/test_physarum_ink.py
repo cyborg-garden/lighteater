@@ -14,6 +14,7 @@ from dtouch.modes.physarum import PALETTES_PH, PhysarumMode, _lut_rows
 from dtouch.physarum_alive import AliveGL, scene_size
 from dtouch.physarum_gl import PhysarumFieldGL, PhysarumGLUnavailable
 from dtouch.shell import Host
+from dtouch import oscompat
 
 from test_shell import SyntheticSource
 
@@ -399,7 +400,7 @@ def test_ink_and_rack_survive_a_foreign_context(tmp_path):
         pytest.skip("no GL context available (CI)")
     host.ui.glitch = True
     frame = np.full((108, 192, 3), 90, np.uint8)
-    ctx2 = moderngl.create_standalone_context()      # now the current one
+    ctx2 = oscompat.create_gl_context(moderngl)      # now the current one
     try:
         fbo = ctx2.framebuffer(color_attachments=[ctx2.texture((8, 8), 4)])
         for i in range(10):
