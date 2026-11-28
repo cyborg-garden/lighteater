@@ -265,33 +265,27 @@ def test_macos_and_windows_ask_once():
 
 def test_linux_falls_back_to_egl_with_no_x11():
     gl = FakeGL({"egl"})
-    env = {}
-    ctx = oscompat.create_gl_context(gl, "linux", env)
+    ctx = oscompat.create_gl_context(gl, "linux", {})
     assert ctx.backend == "egl"
     assert gl.calls == [{}, {"backend": "egl"}]
-    # no display of either kind: EGL is asked for a context with no surface
-    assert env["EGL_PLATFORM"] == "surfaceless"
 
 
 def test_linux_with_x11_uses_it_and_never_touches_egl():
     gl = FakeGL({"default", "egl"})
-    env = {"DISPLAY": ":0"}
-    assert oscompat.create_gl_context(gl, "linux", env).backend == "default"
-    assert gl.calls == [{}] and "EGL_PLATFORM" not in env
+    assert oscompat.create_gl_context(gl, "linux",
+                                      {"DISPLAY": ":0"}).backend == "default"
+    assert gl.calls == [{}]
 
 
-def test_a_wayland_session_keeps_its_own_egl_platform():
-    gl = FakeGL({"egl"})
-    env = {"WAYLAND_DISPLAY": "wayland-0"}
-    assert oscompat.create_gl_context(gl, "linux", env).backend == "egl"
-    assert "EGL_PLATFORM" not in env
-
-
-def test_an_egl_platform_someone_set_is_left_alone():
-    gl = FakeGL({"egl"})
-    env = {"EGL_PLATFORM": "device"}
-    oscompat.create_gl_context(gl, "linux", env)
-    assert env["EGL_PLATFORM"] == "device"
+@pytest.mark.parametrize("env", [{}, {"WAYLAND_DISPLAY": "wayland-0"},
+                                 {"EGL_PLATFORM": "device"}])
+def test_asking_for_a_context_leaves_the_environment_alone(env):
+    """glcontext's EGL backend picks a device itself (eglQueryDevicesEXT,
+    device 0) and never reads EGL_PLATFORM, so there is nothing to set,
+    and a change here would reach every child process too."""
+    before = dict(env)
+    oscompat.create_gl_context(FakeGL({"egl"}), "linux", env)
+    assert env == before
 
 
 def test_linux_told_to_use_egl_goes_straight_there():

@@ -301,18 +301,15 @@ def gl_attempts(platform=None, environ=None):
 def create_gl_context(moderngl=None, platform=None, environ=None):
     """A standalone OpenGL context, or `GLUnavailable` in plain words.
 
-    On Linux a failed first try is followed by EGL. With neither an X11
-    nor a Wayland display in the environment, EGL is asked for a context
-    with no surface (``EGL_PLATFORM=surfaceless``, unless that is already
-    set to something)."""
+    On Linux a failed first try is followed by EGL. glcontext's EGL
+    backend needs no display: it takes a graphics device straight from the
+    EGL device platform (device 0; ``GLCONTEXT_DEVICE_INDEX`` picks
+    another). The environment is read, never changed."""
     if moderngl is None:
         import moderngl
     environ = os.environ if environ is None else environ
     errors = []
     for kwargs in gl_attempts(platform, environ):
-        if kwargs.get("backend") == "egl" and not environ.get("DISPLAY") \
-                and not environ.get("WAYLAND_DISPLAY"):
-            environ.setdefault("EGL_PLATFORM", "surfaceless")
         try:
             return moderngl.create_standalone_context(**kwargs)
         except Exception as e:                        # noqa: BLE001
