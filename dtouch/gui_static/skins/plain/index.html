@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LightEater (plain)</title>
+<script type="module" src="plain.js"></script>
+</head>
+<body>
+<h1>LightEater</h1>
+<p id="link" role="status">Connecting.</p>
+<p id="status"></p>
+<p><img id="preview" alt="The live output" width="480" height="270"></p>
+
+<section>
+<h2>Who is flying</h2>
+<p id="pilot"></p>
+<p><button id="handback" type="button">Hand back to the agent</button></p>
+</section>
+
+<section>
+<h2>Output</h2>
+<p>
+<label><input id="record" type="checkbox"> Record</label>
+<label><input id="blackout" type="checkbox"> Blackout</label>
+<label><input id="autopilot" type="checkbox"> Autopilot</label>
+</p>
+<p>
+<button id="panic" type="button">Panic: back to a safe picture</button>
+<button id="stop" type="button">Stop the instrument</button>
+</p>
+</section>
+
+<section>
+<h2>Mode</h2>
+<p id="modes"></p>
+<p id="about"></p>
+</section>
+
+<section>
+<h2>Looks</h2>
+<p id="looks"></p>
+</section>
+
+<section>
+<h2>Main controls</h2>
+<div id="heroes"></div>
+</section>
+
+<section>
+<h2>All controls</h2>
+<div id="groups"></div>
+</section>
+
+<section>
+<h2>Commands</h2>
+<p id="commands"></p>
+<details>
+<summary>Every command</summary>
+<p id="shell"></p>
+</details>
+</section>
+
+<p id="said" role="status"></p>
+<p><a href="/gui/skins/">Other skins</a></p>
+</body>
+</html>
