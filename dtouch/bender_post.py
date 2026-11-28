@@ -233,22 +233,17 @@ def mosh_reach(vx, vy, moving, reach=None):
         return vx, vy, moving
     bh, bw = vx.shape
     pad = ((r, r), (r, r))
-    px_, py_ = np.pad(vx, pad), np.pad(vy, pad)
-    plen = np.pad(vx * vx + vy * vy, pad, constant_values=-1)
-    pmov = np.pad(moving, pad)
-    bx, by, best = vx.copy(), vy.copy(), vx * vx + vy * vy
-    mov = moving.copy()
-    for dy in range(-r, r + 1):
-        for dx in range(-r, r + 1):
-            if dx == 0 and dy == 0:
-                continue
-            sl = (slice(r + dy, r + dy + bh), slice(r + dx, r + dx + bw))
-            take = plen[sl] > best
-            bx[take] = px_[sl][take]
-            by[take] = py_[sl][take]
-            best[take] = plen[sl][take]
-            mov |= pmov[sl]
-    return bx, by, mov
+    planes = (np.pad(vx, pad), np.pad(vy, pad),
+              np.pad(vx * vx + vy * vy, pad, constant_values=-1), np.pad(moving, pad))
+    # the block itself first, then its neighbours in scan order: argmax
+    # takes the first of equal lengths, which is the tie rule
+    offs = [(0, 0)] + [(dy, dx) for dy in range(-r, r + 1)
+                       for dx in range(-r, r + 1) if (dy, dx) != (0, 0)]
+    near = [np.stack([a[r + dy:r + dy + bh, r + dx:r + dx + bw] for dy, dx in offs])
+            for a in planes]
+    pick = np.argmax(near[2], axis=0)[None]
+    return (np.take_along_axis(near[0], pick, 0)[0],
+            np.take_along_axis(near[1], pick, 0)[0], near[3].any(axis=0))
 
 
 def mosh_thresholds(bw, bh, hold):
