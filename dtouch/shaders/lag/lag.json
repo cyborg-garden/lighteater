@@ -51,6 +51,7 @@
   ],
   "markCells": 54.0,
   "markFrom": 0.3,
+  "markMinPx": 5.0,
   "markStroke": 0.045,
   "onLag": [
    0.15,

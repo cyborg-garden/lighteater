@@ -310,6 +310,7 @@ class LagGL:
             self._set(prog, "u_marks", float(lv["marks"]))
             self._set(prog, "u_res", (float(ow), float(oh)))   # the marks' cells
             self._set(prog, "u_markCells", float(LAG["markCells"]))
+            self._set(prog, "u_markMinPx", float(LAG["markMinPx"]))
             self._set(prog, "u_markFrom", float(LAG["markFrom"]))
             self._set(prog, "u_markStroke", float(LAG["markStroke"]))
             self._set(prog, "u_markApart", tuple(map(float, LAG["markApart"])))
@@ -337,7 +338,7 @@ class LagGL:
                 fresh = np.frombuffer(self.fresh[1].read(components=1, dtype="f2", alignment=1),
                                       np.float16).astype(np.float32).reshape(
                                           self.fresh[0].height, self.fresh[0].width)
-                fresh = lag_web.motion_map(fresh, self.flow.fields()["flow"], dt,
+                fresh = lag_web.motion_map(fresh, floor, self.flow.fields()["flow"], dt,
                                            self.fresh[0].width)
             buf = final.read(components=3, alignment=1)
         self.frames += 1
@@ -345,7 +346,7 @@ class LagGL:
         if fresh is not None:
             if self.web is None:
                 self.web = lag_web.WebTracker(fw / float(fh))
-            self.web.step(fresh, floor, dt)
+            self.web.step(fresh, 0.0, dt)          # the floor is already off
             img = lag_web.draw(img.copy(), self.web, crop, gain=lv["web"])
         elif self.web is not None:
             self.web = None
@@ -353,9 +354,11 @@ class LagGL:
 
     def _step_levels(self, p, dt):
         """Each layer's strength one frame on, toward its toggle, linear
-        over LAG["layerTau"]; a layer at Depth 0 is off."""
+        over LAG["layerTau"]; a layer at Depth 0 is off. On the first frame
+        the strengths start at their toggles: there is no picture yet for a
+        layer to cut into."""
         on = float(p.get("depth", 0.0)) > 0.0
-        step = max(float(dt), 0.0) / LAG["layerTau"]
+        step = max(float(dt), 0.0) / LAG["layerTau"] if self.frames else 1.0
         self.wanted = {}
         for k in LAYERS:
             want = 1.0 if (on and p.get(k)) else 0.0

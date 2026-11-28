@@ -49,7 +49,7 @@ WEB = {
     # frames of motion in a row before a box shows
     "birthFrames": 4,
     # s: a box fades in over alphaRise, out over alphaFall
-    "alphaRise": 0.35,
+    "alphaRise": 0.25,
     "alphaFall": 0.5,
     # s: the smoothing of a box's centre and size
     "posTau": 0.09,
@@ -111,13 +111,15 @@ def _toward(current, target, dt, rise, fall):
     return max(target, current - dt / fall)
 
 
-def motion_map(fresh, flow, dt, width):
-    """What the web tracks, at the flow grid: fresh motion (0..1, it
-    saturates over a moving body) times the flow's speed in units of
-    `speedFull` flow texels a frame (held under 2), so a body's fastest
-    parts stand out as peaks: hands, feet, a head."""
+def motion_map(fresh, floor, flow, dt, width):
+    """What the web tracks, at the flow grid: fresh motion above the
+    motion floor (as the delay map takes it; 0..1, it saturates over a
+    moving body) times the flow's speed in units of `speedFull` flow
+    texels a frame (held under 2), so a body's fastest parts stand out as
+    peaks: hands, feet, a head."""
     speed = np.hypot(flow[..., 0], flow[..., 1]) * max(float(dt), 1e-6) * width
-    return np.asarray(fresh, np.float32) * np.minimum(speed / WEB["speedFull"], 2.0)
+    above = np.maximum(np.asarray(fresh, np.float32) - float(floor), 0.0)
+    return above * np.minimum(speed / WEB["speedFull"], 2.0)
 
 
 def detect(field, floor):

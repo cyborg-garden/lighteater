@@ -33,6 +33,7 @@ uniform float u_gradeFull;    // slices: the delay that takes the full grade
 uniform float u_marks;        // 0..1, the marks layer's strength
 uniform vec2 u_res;           // this target's size in pixels
 uniform float u_markCells;    // mark cells down the picture
+uniform float u_markMinPx;    // and at least this many pixels
 uniform float u_markFrom;     // share of u_gradeFull where marks start
 uniform float u_markStroke;   // a stroke's half width, in cells
 uniform vec2 u_markApart;     // how far the past is from now where marks start, are full
@@ -65,16 +66,18 @@ float seg(vec2 p, vec2 a, vec2 b) {
 
 // A mark's stroke at brightness l: its half length and half width, in
 // cells. Brighter cells get longer, thicker strokes, long enough to run
-// into the next cell's; a cell near black gets none (length 0).
-vec2 markSize(float l) {
+// into the next cell's, and never under 0.6 pixels wide; a cell near
+// black gets none (length 0).
+vec2 markSize(float l, float cellPx) {
   float len = l < 0.06 ? 0.0 : 0.15 + 0.4 * smoothstep(0.06, 0.6, l);
-  return vec2(len, u_markStroke * (0.7 + 0.6 * l));
+  return vec2(len, max(u_markStroke * (0.7 + 0.6 * l), 0.6 / cellPx));
 }
 
 // A mark's ink (0..1) at q (-0.5..0.5 in its cell): a stroke along dir,
 // with a second beside it on the brightest cells (a double hatch).
-float markInk(vec2 q, vec2 dir, float l, float aa) {
-  vec2 size = markSize(l);
+float markInk(vec2 q, vec2 dir, float l, float cellPx) {
+  float aa = 0.75 / cellPx;
+  vec2 size = markSize(l, cellPx);
   if (size.x <= 0.0) {
     return 0.0;
   }
@@ -89,8 +92,8 @@ float markInk(vec2 q, vec2 dir, float l, float aa) {
 
 // The share of a cell a mark inks, for the probe (which is too small to
 // draw marks): the strokes' areas.
-float markCover(float l) {
-  vec2 size = markSize(l);
+float markCover(float l, float cellPx) {
+  vec2 size = markSize(l, cellPx);
   return min(4.0 * size.x * size.y * (1.0 + 0.8 * step(0.62, l)), 1.0);
 }
 
@@ -105,7 +108,7 @@ float markCover(float l) {
 // brightness budget holds the marks too. With `probe` at 1 each texel is
 // its own cell and the mark is its average ink.
 vec3 marks(vec3 col, float keep, float probe) {
-  float cellPx = probe > 0.5 ? 1.0 : max(u_res.y / u_markCells, 1.0);
+  float cellPx = probe > 0.5 ? 1.0 : max(u_res.y / u_markCells, u_markMinPx);
   vec2 cell = floor(gl_FragCoord.xy / cellPx);
   vec2 cuv = probe > 0.5 ? v_uv : clamp((cell + 0.5) * cellPx / u_res, 0.0, 1.0);
   float dc = texture(u_delay, cuv).r;
@@ -129,7 +132,7 @@ vec3 marks(vec3 col, float keep, float probe) {
   vec3 pen = mix(u_pale, u_dark, smoothstep(u_switch - 0.08, u_switch + 0.08, l));
   float ink;
   if (probe > 0.5) {
-    ink = markCover(l);
+    ink = markCover(l, max(u_res.y / u_markCells, u_markMinPx));
   } else {
     vec2 step1 = cellPx / u_res * u_crop.zw;
     float lx = dot(mix(texture(u_cam, cc + vec2(step1.x, 0.0)).rgb,
@@ -149,7 +152,7 @@ vec3 marks(vec3 col, float keep, float probe) {
     float ang = length(both) > 1e-4 ? 0.5 * atan(both.y, both.x) : slant;
     vec2 dir = vec2(cos(ang), sin(ang));
     vec2 q = (gl_FragCoord.xy - (cell + 0.5) * cellPx) / cellPx;
-    ink = markInk(q, dir, l, 0.75 / cellPx);
+    ink = markInk(q, dir, l, cellPx);
   }
   vec3 drawn = mix(col, pen, 0.9 * ink);
   return mix(col, drawn, m);

@@ -178,20 +178,30 @@ def _small_mover(i, stop=None):
 
 
 def test_lines_reach_past_the_mover_then_fade():
+    """The roots grow out past the part that moves, where nothing lags,
+    and are gone a few seconds after it stops."""
     base = dict(lg_depth=1.4, lg_prism=0.15, lg_shape_idx=0)
     got = {}
     for lines in (False, True):
         m, _ = _rig(**base, **_layers(lines=lines))
         try:
-            outs = [m.step(_small_mover(i, stop=60), None, DT).astype(np.float32)
-                    for i in range(60 + 150)]
+            outs = []
+            for i in range(60 + 150):
+                outs.append(m.step(_small_mover(i, stop=60), None, DT).astype(np.float32))
+                if i == 59:
+                    late = m.gl.delay()
+                    # body lines start at this delay (slices)
+                    body = LAG["onLag"][0] * 1.4 / m.gl.hist.slice_s
         finally:
             m.stop()
         got[lines] = outs
-    # at 2 s: lines out past the mover, which never leaves x < 0.2 W
-    far = (slice(None), slice(int(W * 0.32), int(W * 0.6)))
-    diff = np.abs(got[True][59] - got[False][59])[far].mean()
-    assert diff > 0.25, diff
+    # at 2 s: the disc never leaves x < 0.23 W; from 0.3 W to 0.45 W
+    # too little lags for body lines, and the roots are there
+    lo, hi = int(W * 0.3), int(W * 0.45)
+    dlo, dhi = int(late.shape[1] * 0.3), int(late.shape[1] * 0.45)
+    assert float(late[:, dlo:dhi].max()) < body
+    diff = np.abs(got[True][59] - got[False][59])[:, lo:hi].mean()
+    assert diff > 0.2, diff
     # 5 s after it stopped: back to the plain picture
     assert _mad(got[True][-1], got[False][-1]) < 0.05
 

@@ -184,6 +184,7 @@ LAG = {
     # on light) over the picture. A cell turns once its age passes its own
     # share of the way from markFrom of gradeFull to gradeFull
     "markCells": 54.0,
+    "markMinPx": 5.0,          # a cell is at least this many pixels
     "markFrom": 0.3,
     "markStroke": 0.045,       # a stroke's half width, in cells
     # marks show only where the past is this far from now in some channel
