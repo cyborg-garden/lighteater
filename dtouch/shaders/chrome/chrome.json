@@ -31,6 +31,8 @@
    "blur_tight": 3.5,
    "blur_runny": 6.0,
    "src_tau": 0.05,
+   "matte_tau_sure": 0.02,
+   "matte_tau_unsure": 0.3,
    "crease_tight": 0.9,
    "crease_runny": 1.8,
    "wave_c2": 0.42,

@@ -94,6 +94,7 @@ class ChromeMode:
         self.treble = 0.0
         self.src = None               # the eased body source (dtouch.chrome.smooth_source)
         self.arrived = None           # the metal poured so far (dtouch.chrome.pour_step)
+        self.matte = None             # the eased matte (dtouch.chrome.steady_matte)
 
     # ----- lifecycle -----
     def start(self, host):
@@ -233,7 +234,8 @@ class ChromeMode:
             matte = matte[..., 0]
         if matte.shape != (MATTE_H, MATTE_W):
             matte = cv2.resize(matte, (MATTE_W, MATTE_H), interpolation=cv2.INTER_AREA)
-        matte = np.clip(matte, 0.0, 1.0)
+        matte = C.steady_matte(self.matte, np.clip(matte, 0.0, 1.0), dt)
+        self.matte = matte
         luma = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
 
         mp = C.melt_params(self._ui("cr_melt"), self.bass)

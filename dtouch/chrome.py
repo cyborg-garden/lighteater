@@ -47,8 +47,9 @@ CHROME = {
     "slide_tight": 0.0, "slide_runny": 9.0,
     "drag_tight": 0.35, "drag_runny": 1.0,
     "blur_tight": 3.5, "blur_runny": 6.0,
-    # and a short time constant (s) on the source, against sensor flicker
-    "src_tau": 0.05,
+    # and a short time constant (s) on the source, against sensor flicker;
+    # the matte's own time constant (s) where it is sure and where it is not
+    "src_tau": 0.05, "matte_tau_sure": 0.02, "matte_tau_unsure": 0.3,
     "crease_tight": 0.9, "crease_runny": 1.8,
     # waves: c^2 of the explicit scheme (stable under 0.5), what a ripple
     # keeps a second, and how hard motion (uv per second) pushes the metal
@@ -151,6 +152,23 @@ def body_source(luma, matte, blur, table=None):
                                    + t["body_pillow"] * np.clip(pillow, 0.0, 1.0)
                                    + t["body_luma"] * np.clip(lu, 0.0, 1.0))
     return src.astype(np.float32)
+
+
+def steady_matte(prev, matte, dt, table=None):
+    """The matte eased per pixel by how sure it is: a pixel near 0 or 1
+    follows within a frame (`matte_tau_sure`), one near 0.5 settles over
+    `matte_tau_unsure`. A busy room leaves a band of the person matte near
+    0.5 that flips every frame; eased, it no longer shimmers the metal of a
+    performer who holds still, and a moving edge, which is sure on both
+    sides, is not held back."""
+    t = CHROME if table is None else table
+    m = np.asarray(matte, np.float32)
+    if prev is None or prev.shape != m.shape:
+        return m
+    unsure = 1.0 - np.abs(2.0 * m - 1.0)
+    tau = t["matte_tau_sure"] + (t["matte_tau_unsure"] - t["matte_tau_sure"]) * unsure * unsure
+    a = 1.0 - np.exp(-max(float(dt), 0.0) / tau)
+    return (prev + (m - prev) * a).astype(np.float32)
 
 
 def smooth_source(prev, src, dt, table=None):

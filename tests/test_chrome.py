@@ -420,6 +420,53 @@ def test_pre_blur_holds_on_a_noisy_webcam():
     assert flicker < 1.5, flicker
 
 
+def test_steady_matte_calms_unsure_pixels_and_follows_sure_ones():
+    """Where the matte is unsure (near 0.5) it settles slowly, so its noise
+    averages out; where it is sure (near 0 or 1) it follows at once, so a
+    performer who moves is not held back."""
+    rng = np.random.default_rng(5)
+    prev, changes = None, []
+    for _ in range(60):
+        m = np.clip(0.5 + rng.normal(0, 0.12, (20, 20)), 0, 1).astype(np.float32)
+        cur = C.steady_matte(prev, m, DT)
+        if prev is not None:
+            changes.append(float(np.abs(cur - prev).mean()))
+        prev = cur
+    assert np.mean(changes[10:]) < 0.25 * 0.12
+    sure = C.steady_matte(np.zeros((4, 4), np.float32), np.ones((4, 4), np.float32), DT)
+    assert sure.min() > 0.75
+    assert C.steady_matte(None, np.full((2, 2), 0.5, np.float32), DT).min() == 0.5
+
+
+class _BusyMatte:
+    """The synthetic body as a soft, noisy person matte: a fifth of the body
+    sits near 0.5 with fresh noise every frame, as on a busy room."""
+
+    def __init__(self, seed=11):
+        self.rng = np.random.default_rng(seed)
+        _, mask = body()
+        self.mask = mask
+        self.unsure = (np.indices(mask.shape)[0] % 10 < 2) & (mask > 0.5)
+
+    def compute(self, frame_bgr):
+        m = self.mask.copy()
+        m[self.unsure] = 0.5 + self.rng.normal(0, 0.12, int(self.unsure.sum()))
+        m = cv2.resize(np.clip(m, 0, 1).astype(np.float32),
+                       (frame_bgr.shape[1], frame_bgr.shape[0]))
+        return m
+
+
+def test_a_still_performer_on_a_busy_matte_does_not_shimmer():
+    m = _mode()
+    m.mat = _BusyMatte()
+    try:
+        frames = _run(m, _still(int(3 / DT)))
+    finally:
+        m.stop()
+    shimmer = np.mean([_mad(a, b) for a, b in zip(frames[-30:], frames[-29:])])
+    assert shimmer < 0.3, shimmer
+
+
 # ----- flash -----------------------------------------------------------------
 
 def _jumps(frames):
