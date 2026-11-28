@@ -187,6 +187,22 @@ def test_an_empty_silent_room_does_not_move_at_all():
     assert all(np.array_equal(frames[0], f) for f in frames[1:])
 
 
+def test_an_empty_room_shows_a_quiet_sand_figure_not_static():
+    """Switching to Sand with nobody in view showed flat 'no signal' snow.
+    The sand starts already gathered on the first figure's lines (the
+    plate not ringing), and that figure holds still."""
+    m = _mode()
+    room = np.full((234, 416, 3), 90, np.uint8)
+    frames = _run(m, 30, lambda i: room)
+    lum = cv2.GaussianBlur(frames[0].mean(axis=2), (0, 0), 2.0)
+    lines = S.chladni(S.PAIRS[0][0], S.PAIRS[0][1], RES[0], RES[1]) < 0.06
+    c = float(np.corrcoef(lum.ravel(), lines.ravel().astype(np.float32))[0, 1])
+    assert c > 0.3, c
+    assert np.array_equal(frames[0], frames[-1])
+    f = S.SandField()
+    assert f.total() == pytest.approx(f.w * f.h, rel=1e-4)
+
+
 def test_a_still_scene_settles_and_stays_calm():
     m = _mode()
     m.mat = _FixedMatte(_figure_mask())

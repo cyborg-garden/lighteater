@@ -57,8 +57,10 @@ SAND = {
     "cap": 0.9,
     # the most a cell may give away in a substep, all faces together
     "budget": 0.95,
-    # diffusion a face, a substep: always (a slow settle), and where
-    # motion shakes the sand loose (times the flow unit's energy)
+    # diffusion a face, a substep: a slow settle wherever something touches
+    # the sand (the plate's drive, a body's basin, motion), and where motion
+    # shakes it loose (times the flow unit's energy). Untouched sand lies
+    # exactly where it is
     "settle": 0.004,
     "shake": 0.05,
     # how far the flow pushes sand, as a multiple of the body's own motion
@@ -118,6 +120,12 @@ SAND = {
     # and how far it reaches (plate units, the frame is 2 tall)
     "drift": 0.15,
     "drift_reach": 0.5,
+    # the landing: the sand starts already gathered on PAIRS[0]'s nodal
+    # lines (the plate not ringing), so an empty room shows a quiet figure.
+    # The lines' width (in plate amplitude) and the sand left between them
+    # (against the lines' peak, before the total is set to one a cell)
+    "landing_width": 0.09,
+    "landing_floor": 0.06,
     # grain share of a level field (density 1)
     "fill": 0.22,
     # raking light: strength, and direction (x right, y down)
@@ -288,6 +296,16 @@ class FigureFade:
     @staticmethod
     def _ease(t):
         return t * t * (3.0 - 2.0 * t)
+
+
+def landing_density(w, h, pair=PAIRS[0]):
+    """The sand at rest before anything has touched it: gathered on the
+    figure's nodal lines with a little left between them, centred on the
+    frame, mean exactly 1 a cell. float32 (h, w)."""
+    a = chladni(pair[0], pair[1], w, h)
+    lines = np.exp(-(a / np.float32(SAND["landing_width"])) ** 2)
+    d = np.float32(SAND["landing_floor"]) + lines
+    return (d * np.float32(w * h / float(d.sum(dtype=np.float64)))).astype(np.float32)
 
 
 # ----- the flux step ------------------------------------------------------
@@ -461,7 +479,7 @@ class SandField:
 
         sand = SandField()
         sand.step(dt, energy=..., charge=..., flow=..., drive=..., pair=...)
-        sand.d        # float32 (h, w), mean 1 at the start
+        sand.d        # float32 (h, w), mean 1 (landing_density at the start)
     """
 
     def __init__(self, grid=SAND["grid"]):
@@ -469,7 +487,7 @@ class SandField:
         self.reset()
 
     def reset(self):
-        self.d = np.ones((self.h, self.w), np.float32)
+        self.d = landing_density(self.w, self.h)
         self.fade = FigureFade()
         self.drive = np.float32(0.0)
         self.phase = 0.0
@@ -605,10 +623,13 @@ class SandField:
             uy = f[..., 1] * np.float32(h) * s
         else:
             ux = uy = np.zeros((h, w), np.float32)
-        diff = np.full((h, w), SAND["settle"], np.float32)
+        touched = np.maximum(reach, self.drive)
         if energy is not None:
             e = cv2.resize(np.clip(energy, 0.0, 1.0).astype(np.float32), (w, h),
                            interpolation=cv2.INTER_LINEAR)
+            touched = np.maximum(touched, e)
+        diff = np.float32(SAND["settle"]) * np.clip(touched, 0.0, 1.0)
+        if energy is not None:
             diff += np.float32(SAND["shake"]) * e
         for _ in range(n):
             self.d = flux_step(self.d, self.V, ux, uy, diff)
