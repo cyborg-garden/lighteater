@@ -275,7 +275,6 @@ class BenderMode:
         self.kick = 0.0                # LINE STREAK's onset burst (B.kick_step)
         self._rng = np.random.default_rng()
         self.mosh_state = Mosh()       # MOSH's last output, timers and flow
-        self.mosh_ms = 0.0             # its main-thread cost, smoothed
 
     # ----- lifecycle -----
     def start(self, host):
@@ -680,15 +679,11 @@ class BenderMode:
             if self.mosh_state.prev is not None:
                 self.mosh_state.reset()
             return pic
-        t0 = time.perf_counter()
         h, w = pic.shape[:2]
         freeze, wipe = self._hand_rules(frame_bgr, w, h)
-        out = self.mosh_state.step(pic, cover_crop(frame_bgr, w / h), dt,
-                                   self.melt(), self.hold(), self.blocks(),
-                                   freeze, wipe, self.bleed())
-        ms = (time.perf_counter() - t0) * 1000
-        self.mosh_ms = ms if self.mosh_ms == 0 else self.mosh_ms + (ms - self.mosh_ms) * 0.1
-        return out
+        return self.mosh_state.step(pic, cover_crop(frame_bgr, w / h), dt,
+                                    self.melt(), self.hold(), self.blocks(),
+                                    freeze, wipe, self.bleed())
 
     def _step(self, frame_bgr, audio_levels, dt, now):
         rw, rh = self.host.res
