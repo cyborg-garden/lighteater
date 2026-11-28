@@ -888,6 +888,18 @@ def test_cues_may_name_any_modes_parameters_and_looks(rig):
     assert rig.out["r"]["result"] == "checked" and rig.out["r"]["cues"] == 4
 
 
+def test_a_check_says_the_same_length_play_does(rig):
+    cues = [{"at": 0, "set": {"toy.gain": 0.5}},
+            {"at": 2, "ramp": {"toy.gain": 1.5}, "over": 10},
+            {"at": 5, "do": "toy.poke"}]
+    rig.at(2, lambda: rig.core.cue(cues, action="check"), "check")
+    rig.at(3, lambda: rig.core.cue(cues), "play")
+    rig.run()
+    assert rig.out["check"]["duration_s"] == 12.0
+    assert "12.0 s" in rig.out["check"]["message"]
+    assert rig.out["play"]["cue"]["duration_s"] == 12.0
+
+
 def test_cue_writes_are_muted_while_a_person_flies_and_the_clock_runs(
         tmp_path, monkeypatch):
     rig = Rig(tmp_path, monkeypatch, frames=80)

@@ -1471,9 +1471,13 @@ class ControlCore:
                             % (len(problems), "" if len(problems) == 1 else "s",
                                problems[0]), problems=problems)
         if action == "check":
+            # the same length play reports: the last cue, or the end of
+            # the last ramp when that is later
+            length = max((c.at + (c.seconds if c.kind == "ramp" else 0.0)
+                          for c in parsed), default=0.0)
             return _ok("checked", "checked: %d cues, %.1f s, no problems"
-                       % (len(parsed), max((c.at for c in parsed), default=0)),
-                       cues=len(parsed))
+                       % (len(parsed), length), cues=len(parsed),
+                       duration_s=round(length, 3))
         lease = self._lease(actor)
         if lease is not None:
             return self._note(lease, "cue")
