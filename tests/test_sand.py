@@ -326,6 +326,23 @@ def test_deep_quiet_sound_rings_a_simple_figure_and_loud_treble_a_fine_one():
     assert S.PAIRS.index(S.pick_pair(0.5, 0.2)) < S.PAIRS.index(S.pick_pair(0.5, 0.8))
 
 
+def _nodal(pair, w=320, h=180):
+    return S.chladni(pair[0], pair[1], w, h) < 0.04
+
+
+def test_no_line_is_shared_by_every_figure():
+    """The plain antisymmetric form is zero on both diagonals for every
+    (n, m), so all nine figures carried the same big X and a figure change
+    left the strongest lines where they were."""
+    masks = [_nodal(p) for p in S.PAIRS]
+    every = np.logical_and.reduce(masks)
+    assert every.mean() < 0.001, every.mean()
+    # and the figures a change can step between share few of their lines
+    for a, b in zip(masks, masks[1:]):
+        iou = (a & b).sum() / float((a | b).sum())
+        assert iou < 0.15, iou
+
+
 def test_grains_are_static_blue_noise():
     """A grain only appears or goes where the sand moved: the threshold
     plane is the same every frame."""

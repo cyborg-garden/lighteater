@@ -131,6 +131,17 @@ SAND = {
 # each reads as a distinct figure at 16:9 and none is a plain grid.
 PAIRS = ((2, 3), (1, 4), (3, 4), (2, 5), (3, 5), (4, 5), (2, 7), (4, 7), (5, 6))
 
+# Each figure's form and turn: the sign joins the two cosine products (-1
+# the antisymmetric form, +1 the symmetric one) and the turn (degrees)
+# turns the figure about its origin. The antisymmetric form alone is zero
+# on both diagonals for every (n, m), so every figure carried the same X;
+# mixed forms and turns move the strongest lines at each change.
+FORMS = {
+    (2, 3): (-1, 0.0), (1, 4): (1, 21.0), (3, 4): (1, -13.0),
+    (2, 5): (-1, 27.0), (3, 5): (1, 8.0), (4, 5): (-1, -24.0),
+    (2, 7): (1, 15.0), (4, 7): (-1, -31.0), (5, 6): (1, 33.0),
+}
+
 # The brightest a lit grain gets, as a multiple of its ink colour.
 SHADE_MAX = 1.6
 
@@ -200,12 +211,27 @@ def plate_axes(w, h, offset=(0.0, 0.0)):
 
 def chladni(n, m, w, h, offset=(0.0, 0.0)):
     """The Chladni figure (n, m) on a w x h grid, 0 on the nodal lines and
-    1 at the strongest antinodes. float32 (h, w). Separable, so cheap."""
-    xs, ys = plate_axes(w, h, offset)
-    px, py = np.pi * xs, np.pi * ys
-    f = (np.outer(np.cos(m * py), np.cos(n * px))
-         - np.outer(np.cos(n * py), np.cos(m * px)))
-    return (np.abs(f) * 0.5).astype(np.float32)
+    1 at the strongest antinodes, in its form and turn (FORMS), turned
+    about the plate's origin and then shifted by `offset`. float32 (h, w).
+    An unturned figure is separable, so cheap."""
+    sign, turn = FORMS.get((n, m), (-1, 0.0))
+    xs, ys = plate_axes(w, h)
+    if turn == 0.0:
+        px = np.pi * (xs + offset[0])
+        py = np.pi * (ys + offset[1])
+        f = (np.outer(np.cos(m * py), np.cos(n * px))
+             + sign * np.outer(np.cos(n * py), np.cos(m * px)))
+        return (np.abs(f) * 0.5).astype(np.float32)
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    x = xs.astype(np.float32)[None, :]
+    y = ys.astype(np.float32)[:, None]
+    px = np.float32(np.pi) * (x * np.float32(c) + y * np.float32(s)
+                              + np.float32(offset[0]))
+    py = np.float32(np.pi) * (y * np.float32(c) - x * np.float32(s)
+                              + np.float32(offset[1]))
+    f = (np.cos(m * py) * np.cos(n * px)
+         + np.float32(sign) * np.cos(n * py) * np.cos(m * px))
+    return (np.abs(f) * np.float32(0.5)).astype(np.float32)
 
 
 def drift_offset(phase):
