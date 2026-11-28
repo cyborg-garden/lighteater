@@ -682,21 +682,62 @@ def _post(args, path, body):
                    args)
 
 
+def _asker(args):
+    """The function `dtouch.assist` talks to the instrument with: one
+    session, and the person's credential when --as human was given."""
+    sess = _session_for(args)
+    person = getattr(args, "actor", None) == "human"
+    if person:
+        _as_person(sess)
+
+    def ask(method, path, body):
+        # reads always go as the agent: only the write is the person's
+        return _request(sess, method, path, body,
+                        person=person and method == "POST")
+    return ask
+
+
+def _finish_helped(reply, notes, args):
+    """Print a reply that `dtouch.assist` may have helped along: a match
+    is said in the sentence, the nearest names on a line of their own."""
+    if getattr(args, "json", False) or not notes:
+        return _finish(reply, args)
+    text = reply.get("message") or json.dumps(reply)
+    matched = [n for n in notes if n.startswith("matched ")]
+    other = [n for n in notes if not n.startswith("matched ")]
+    if matched:
+        text = "%s (%s)" % (text, "; ".join(matched))
+    if not reply.get("ok") and reply.get("hint"):
+        text = "%s. %s" % (text, reply["hint"])
+    return _finish(reply, args, "\n".join([text] + other))
+
+
 def cmd_set(args):
-    return _post(args, "/set", {"id": args.id, "value": _value(args.value),
-                                "glide": args.glide})
+    """Set a parameter. A near-miss id or value is matched to the real one
+    when it can only mean one; otherwise the nearest are named."""
+    from . import assist
+    reply, notes = assist.set_with_help(_asker(args), args.id,
+                                        _value(args.value), args.glide)
+    return _finish_helped(reply, notes, args)
+
+
+def _named(args, kind, path, field, asked):
+    from . import assist
+    reply, notes = assist.named_with_help(_asker(args), kind, path, field,
+                                          asked)
+    return _finish_helped(reply, notes, args)
 
 
 def cmd_do(args):
-    return _post(args, "/do", {"command": args.command})
+    return _named(args, "command", "/do", "command", args.command)
 
 
 def cmd_mode(args):
-    return _post(args, "/mode", {"name": args.name})
+    return _named(args, "mode", "/mode", "name", args.name)
 
 
 def cmd_look(args):
-    return _post(args, "/look", {"name": args.name})
+    return _named(args, "look", "/look", "name", args.name)
 
 
 def cmd_handback(args):
