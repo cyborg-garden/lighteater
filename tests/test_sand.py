@@ -415,13 +415,17 @@ def _blob(cx, cy, area=0.05, w=208, h=117):
 
 def test_motion_rings_the_plate_around_the_body_not_the_whole_frame():
     """A body that covers 5% of the frame rang 54% of the frame at full
-    strength: the figure was wallpaper. The far side stays plain sand."""
+    strength: the figure was wallpaper. Now the plate rings fully only
+    near the body; the far side rings only at SAND["far"] of the level,
+    enough to settle it on the same figure, slowly."""
     m = _blob(0.25, 0.5)
     level, ring = S.motion_drive(m, m)
+    far = S.SAND["far"]
     assert level == 1.0
     assert (ring >= 0.99).mean() < 0.25, (ring >= 0.99).mean()
-    assert (ring > 0.05).mean() < 0.6, (ring > 0.05).mean()
-    assert ring[:, -40:].max() < 0.05
+    assert (ring > far + 0.05).mean() < 0.6, (ring > far + 0.05).mean()
+    assert ring[:, -40:].max() == pytest.approx(far)
+    assert ring.min() == pytest.approx(far)
 
 
 def test_the_figure_radiates_from_the_performer_and_follows_them():
@@ -876,3 +880,26 @@ def test_the_pitch_range_spreads_a_narrow_song_and_holds_one_note():
     assert max(breakdown[30:]) < 0.2, breakdown[30:][:5]
     assert chorus[-1] < max(chorus)           # it drifts back, slowly
     assert pr.step(0.9, 0.0, DT) == breakdown[-1]   # silence holds
+
+
+def test_far_from_the_performer_the_sand_moves_on_to_the_new_figure():
+    """The plate used to ring only in a disc about the performer, so the
+    far side kept soft, half-formed remnants of earlier figures. Now the
+    whole plate rings weakly whenever any of it rings: change the figure
+    while a small body moves at one side, and within 6 s the sand on the
+    far side lies on the new figure's lines, not the old one's."""
+    old, new = S.PAIRS[2], S.PAIRS[5]
+    f = S.SandField()
+    m = _blob(0.75, 0.5, area=0.03)
+    level, drive = S.motion_drive(m * 0.1, m)
+    assert 0.3 < level < 1.0                  # a moderate dance, not a storm
+    for _ in range(30 * 4):
+        f.step(DT, drive=drive, pair=old, matte=m)
+    for _ in range(30 * 6):
+        f.step(DT, drive=drive, pair=new, matte=m)
+    far = np.zeros((f.h, f.w), bool)
+    far[:, : f.w // 3] = True                 # the third of the frame away
+    d = cv2.GaussianBlur(f.d, (0, 0), 1.0)[far]
+    on_old = -np.corrcoef(d, S.figure(old, f.w, f.h, f.origin)[far])[0, 1]
+    on_new = -np.corrcoef(d, S.figure(new, f.w, f.h, f.origin)[far])[0, 1]
+    assert on_new > 0.4 and on_new > on_old + 0.2, (on_old, on_new)

@@ -109,11 +109,15 @@ SAND = {
     # how much of the plate a still body flattens inside itself
     "calm_inside": 1.0,
     # motion rings the plate in a disc about the performer: full out to the
-    # body's reach plus `near`, fading to nothing over a further `fall`
-    # (shares of the height), so the figure ripples out from the body and
-    # the far side of the frame stays plain sand
+    # body's reach plus `near`, fading over a further `fall` (shares of the
+    # height) down to `far` of the level, which rings the rest of the
+    # plate. So the figure ripples out from the body, and the far side
+    # settles on the same figure more slowly instead of keeping soft
+    # remnants of earlier ones (below the plate's settle_drive the lines'
+    # width does not depend on the drive, only how fast they form)
     "near": 0.1,
     "fall": 0.35,
+    "far": 0.15,
     # the plate's origin eases to the matte's centre over this long (s), so
     # the figure radiates from the performer and follows them; a matte
     # under `follow_min` of the frame leaves it where it was
@@ -647,17 +651,18 @@ def hand_field(hs, w, h):
 
 
 def motion_drive(energy, matte=None, near=SAND["near"], fall=SAND["fall"],
-                 full=SAND["motion_full"]):
+                 full=SAND["motion_full"], far=SAND["far"]):
     """How hard the performer's motion rings the plate: (level, map).
 
     `level` (0..1) is the flow unit's energy inside the matte (the whole
     frame with no matte), over `full`, on a square-root curve so a gentle
     sway already rings it a little. `map` (float32, the energy's size) is
     that level in a disc about the matte's centre: full out to the body's
-    reach (twice its spread) plus `near`, then fading to nothing over a
-    further `fall` (shares of the frame height). A disc, not the body's
-    outline, so the figure ripples out from the performer as one round
-    patch of the plate."""
+    reach (twice its spread) plus `near`, then fading over a further
+    `fall` (shares of the frame height) to `far` of the level, which rings
+    the rest of the plate. A disc, not the body's outline, so the figure
+    ripples out from the performer as one round patch of the plate, and
+    the far side follows on the same figure."""
     e = np.clip(np.asarray(energy, np.float32), 0.0, 1.0)
     fh, fw = e.shape
     if matte is None:
@@ -680,6 +685,7 @@ def motion_drive(energy, matte=None, near=SAND["near"], fall=SAND["fall"],
     r = np.sqrt((xs[None, :] - cx) ** 2 + (ys[:, None] - cy) ** 2)
     t = np.clip((r - (2.0 * spread + near)) / max(fall, 1e-6), 0.0, 1.0)
     reach = 1.0 - t * t * (3.0 - 2.0 * t)
+    reach = np.float32(far) + np.float32(1.0 - far) * reach
     return lv, (reach * np.float32(lv)).astype(np.float32)
 
 
