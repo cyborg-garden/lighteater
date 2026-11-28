@@ -955,8 +955,34 @@ def test_growth_breathes_calmly_on_a_still_performer(look):
     d_still = np.mean([_mad(a, b) for a, b in zip(tail, tail[1:])])
     d_moving = np.mean([_mad(a, b) for a, b in zip(busy, busy[1:])])
     assert d_still < 0.35 * d_moving, (d_still, d_moving)
-    assert _mad(tail[0], tail[-1]) > FLOOR, "the growth froze"
     assert _tile_flash_rate(tail) == 0.0
+
+
+def _grow_drift(look, a_s=4.0, b_s=8.0):
+    """How much the growth field changes between `a_s` and `b_s` seconds
+    of a performer holding still."""
+    m = _mode(look=look, cr_fold_idx=0)
+    try:
+        _run(m, _still(int(a_s / DT)))
+        a = m.gl.fields()["grow"]
+        _run(m, _still(int((b_s - a_s) / DT)))
+        b = m.gl.fields()["grow"]
+    finally:
+        m.stop()
+    return float(np.abs(a - b).mean())
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_growth_keeps_moving_on_a_still_performer(look, monkeypatch):
+    """Alive when still: the spines creep and breathe on their own clocks.
+    The growth also reaches further while the performer stays, so a still
+    picture changes even with the clocks stopped; the clocks must add
+    clearly more change than that on top."""
+    live = _grow_drift(look)
+    monkeypatch.setitem(C.CHROME, "grow_breath_hz", 0.0)
+    monkeypatch.setitem(C.CHROME, "grow_crawl_hz", 0.0)
+    frozen = _grow_drift(look)
+    assert live > 2.0 * frozen + 0.004, (live, frozen)
 
 
 @pytest.mark.parametrize("look", GROW_LOOKS)
