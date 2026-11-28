@@ -24,6 +24,17 @@
     "atlas_w": 1280,
     "atlas_h": 720,
     "bytes": 3686400
+   },
+   "sharp": {
+    "cols": 8,
+    "rows": 4,
+    "tile_w": 960,
+    "tile_h": 540,
+    "stride": 2,
+    "slices": 32,
+    "atlas_w": 7680,
+    "atlas_h": 2160,
+    "bytes": 66355200
    }
   }
  }

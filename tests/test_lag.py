@@ -594,6 +594,49 @@ def test_a_strobing_room_gains_no_flash(look, flip, period, swing):
     assert o <= s, (look, flip, o, s)
 
 
+def _fine(w, h, seed, lo=30, hi=130):
+    """Fine texture: noise in three-pixel blocks, finer than a 480 x 270
+    history tile can hold at 720p and as fine as a 960 x 540 one can."""
+    rng = np.random.default_rng(seed)
+    small = rng.integers(lo, hi, (h // 3 + 1, w // 3 + 1, 3)).astype(np.uint8)
+    return np.repeat(np.repeat(small, 3, 0), 3, 1)[:h, :w]
+
+
+def _sharpness(rgb):
+    g = cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2GRAY)
+    return float(cv2.Laplacian(g, cv2.CV_64F).var())
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_moving_keeps_the_picture_sharp(flip):
+    """At 720p a finely textured room with a finely textured body swinging
+    through it, against Depth 0. The past is stored at 960 x 540; where the
+    room has not changed over its delay the live detail is put back on it.
+    With Flip the still room lags and keeps 80% of the detail. Without it
+    the late body copies cover a third of the frame and are softer than a
+    live body: the frame keeps over half (a 480 x 270 history kept 26%)."""
+    w, h = 1280, 720
+    room, body = _fine(w, h, 1), _fine(260, 560, 2, 150, 250)
+
+    def scene(i):
+        img = room.copy()
+        x = int(w * (0.5 + 0.3 * np.sin(i / 7.0))) - 130
+        img[80:640, x:x + 260] = body
+        return img
+
+    got = {}
+    for depth in (0.0, 1.0):
+        m, _ = _rig(res=(w, h), lg_depth=depth, lg_flip=flip)
+        try:
+            outs = [m.step(scene(i), None, DT) for i in range(60)]
+            if depth:
+                assert float(m.gl.delay().max()) > 5.0
+        finally:
+            m.stop()
+        got[depth] = np.mean([_sharpness(o) for o in outs[40:]])
+    assert got[1.0] >= (0.8 if flip else 0.55) * got[0.0], got
+
+
 def test_a_fixed_delay_moves_on_every_frame():
     """The history writes every second frame. Each channel's age takes the
     ring's phase off, so a held delay plays the past on every frame instead

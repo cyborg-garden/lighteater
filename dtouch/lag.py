@@ -109,6 +109,15 @@ LAG = {
     "keepReturn": 0.5,
     # the probe the budget is measured on: out.frag at this size
     "probeW": 128, "probeH": 72,
+    # the frame history Lag reads (dtouch.history): 960 x 540 slices, so a
+    # late limb at 720p is scaled up by 1.33, not 2.67
+    "historyTier": "sharp",
+    # between two stored slices, blend only where the fraction is within
+    # this of a half: a fast limb shows one moment, not two see-through ones
+    "sliceEdge": 0.2,
+    # the live frame's fine detail goes back on the past where the past is
+    # within [0] of the newest slice in every channel, fading out by [1]
+    "sameLo": 0.03, "sameHi": 0.09,
 }
 
 PRISM_MAX = LAG["prismMax"]

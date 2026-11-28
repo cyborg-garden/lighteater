@@ -30,11 +30,14 @@ from the texture origin. Each tile holds one **slice**: one stored frame.
 |------|-------|------|-------|--------|--------|-------------|
 | `full` | 8 x 4 | 480 x 270 | 3840 x 1080 | 16,588,800 B | 2 | 64 |
 | `low` | 4 x 4 | 320 x 180 | 1280 x 720 | 3,686,400 B | 4 | 64 |
+| `sharp` | 8 x 4 | 960 x 540 | 7680 x 2160 | 66,355,200 B | 2 | 64 |
 
-`stride` is frames per slice: the host writes every stride-th frame. Both
-tiers hold 64 frames (2.13 s at 30 frames a second), so a delay in seconds
-means the same on either; `low` holds half the slices at two thirds the
-width and height, for 22% of the memory.
+`stride` is frames per slice: the host writes every stride-th frame. Every
+tier holds 64 frames (2.13 s at 30 frames a second), so a delay in seconds
+means the same on each; `low` holds half the slices at two thirds the
+width and height, for 22% of the memory. `sharp` is for a desktop mode
+that shows the past full screen (Lag): twice the width and height of
+`full`, for four times the memory. A page uses `full` or `low`.
 
 ## The ring
 
@@ -135,7 +138,7 @@ do this in the shader.
 
 **Rule for consumers:** what a pixel shows moves by at most one slice per
 frame, so time never cuts. A fixed delay through the formula above keeps the
-rule on both tiers whatever the frame times. A consumer that changes a
+rule on every tier whatever the frame times. A consumer that changes a
 pixel's delay holds its own change to one slice per frame.
 
 Changing a uniform name, the tile numbering, or the table's shape here is an

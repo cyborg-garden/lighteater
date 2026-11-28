@@ -19,6 +19,7 @@
   "floorPercentile": 30.0,
   "grain": 0.012,
   "handRadius": 1.2,
+  "historyTier": "sharp",
   "keepReturn": 0.5,
   "liveBelow": 1.0,
   "prismMax": 0.5,
@@ -30,6 +31,9 @@
   "rise": 0.6,
   "rowGain": 4.0,
   "rows": 18,
+  "sameHi": 0.09,
+  "sameLo": 0.03,
+  "sliceEdge": 0.2,
   "smoothGain": 8.0
  },
  "looks": {

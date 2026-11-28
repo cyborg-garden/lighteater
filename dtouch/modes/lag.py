@@ -7,8 +7,10 @@ Hands on, an open palm is a window onto the past and a pinch closes it.
 
 How it differs from the two time effects that already exist: Circuit
 Bender's long exposure and the web page's Echo BLEND frames together (a
-smear). Lag blends nothing: each pixel shows one moment, so a late limb is
-as sharp as a live one, only somewhere else.
+smear). Lag shows each pixel one moment, so a late limb is a whole limb,
+only somewhere else. Two moments mix only in a short step between stored
+frames. The past is stored at 960 x 540, so a late limb is a little softer
+than a live one; the still room keeps the live detail.
 
 The engine is `dtouch.lag_gl.LagGL` (GPU, its own context, built in start()
 and freed in stop()); the numbers are in `dtouch.lag.LAG`. Without a GPU the

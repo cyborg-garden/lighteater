@@ -98,7 +98,7 @@ class LagGL:
                 self._build()
             from .flow_gl import FlowGL
             self.flow = FlowGL(self.ctx)
-            self.hist = HistoryGL(self.ctx)
+            self.hist = HistoryGL(self.ctx, LAG["historyTier"])
         except Exception as e:                          # noqa: BLE001
             self.release()
             raise LagGLUnavailable(f"GPU lag unavailable: {e}") from e
@@ -272,6 +272,8 @@ class LagGL:
             self._set(prog, "u_grain", LAG["grain"])
             self._set(prog, "u_seed", float(p.get("seed", self.frames) % 97))
             self._set(prog, "u_phase", float(hist.phase))
+            self._set(prog, "u_sliceEdge", LAG["sliceEdge"])
+            self._set(prog, "u_same", (LAG["sameLo"], LAG["sameHi"]))
             self._set(prog, "u_probe", 1.0)
             ptex, pfbo = self.probe
             self._draw(self.p_out, pfbo, ptex.size)

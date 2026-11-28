@@ -2,9 +2,13 @@
 // The picture: each pixel shows the camera as it was D slices ago, red a
 // little further back than green and green than blue, so whatever moved
 // fans into colour ghosts. Where D is under u_liveBelow the live frame
-// shows, sharp and current. u_keep (the brightness budget) is the share of
-// the past that shows. A light grain covers both, so the softer history
-// does not read as a seam. With u_probe at 1 the pass writes, instead, the
+// shows, sharp and current. The past is stored smaller than the camera, so
+// where a part of the room has not changed over its delay, the live frame's
+// fine detail is put back on it; a late limb is softer than a live one.
+// Between two stored slices the past blends only near the middle
+// (u_sliceEdge), so a fast limb shows one moment, not two see-through ones.
+// u_keep (the brightness budget) is the share of the past that shows. A
+// light grain covers both, so the softer history does not read as a seam. With u_probe at 1 the pass writes, instead, the
 // luminance the past adds at full share: the host draws it small and takes
 // its mean for the budget. The host prepends history.glsl (hist).
 in vec2 v_uv;
@@ -19,6 +23,8 @@ uniform float u_seed;         // changes every frame
 uniform float u_phase;        // the history's phase: the newest slice's age
 uniform float u_keep;         // 0..1, the share of the past that shows
 uniform float u_probe;        // 1: write the past's luminance change instead
+uniform float u_sliceEdge;    // half the width of the blend between slices
+uniform vec2 u_same;          // past within .x of now: detail back; past .y
 
 // hash without sine (Dave Hoskins, MIT): 0..1 from a pixel position
 float grainHash(vec2 p) {
@@ -27,14 +33,30 @@ float grainHash(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+// The frame `age` slices ago, mostly one slice: the two either side mix
+// only where the fraction is within u_sliceEdge of a half.
+vec3 histNear(vec2 uv, float age) {
+  float a = clamp(age, 0.0, u_histGrid.x * u_histGrid.y - 1.0);
+  float k = floor(a);
+  float f = smoothstep(0.5 - u_sliceEdge, 0.5 + u_sliceEdge, a - k);
+  return mix(histSlice(uv, k), histSlice(uv, k + 1.0), f).rgb;
+}
+
 void main() {
   vec2 c = u_crop.xy + v_uv * u_crop.zw;
   float d = texture(u_delay, v_uv).r;
   float last = u_histGrid.x * u_histGrid.y - 1.0;
   vec3 live = texture(u_cam, c).rgb;
-  vec3 past = vec3(hist(c, min(d * (1.0 + 2.0 * u_prism), last) - u_phase).r,
-                   hist(c, min(d * (1.0 + u_prism), last) - u_phase).g,
-                   hist(c, min(d, last) - u_phase).b);
+  vec3 past = vec3(histNear(c, min(d * (1.0 + 2.0 * u_prism), last) - u_phase).r,
+                   histNear(c, min(d * (1.0 + u_prism), last) - u_phase).g,
+                   histNear(c, min(d, last) - u_phase).b);
+  // the newest slice is the live frame at the history's size: where the
+  // past matches it, the room has not changed, and the live detail is the
+  // past's detail too
+  vec3 newest = histSlice(c, 0.0).rgb;
+  vec3 gap = abs(past - newest);
+  float same = 1.0 - smoothstep(u_same.x, u_same.y, max(gap.r, max(gap.g, gap.b)));
+  past = clamp(past + (live - newest) * same, 0.0, 1.0);
   float w = smoothstep(0.0, u_liveBelow, d);
   if (u_probe > 0.5) {
     o = vec4(w * dot(past - live, vec3(0.2126, 0.7152, 0.0722)), 0.0, 0.0, 1.0);

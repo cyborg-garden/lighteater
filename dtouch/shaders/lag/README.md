@@ -68,6 +68,15 @@ reads hands (`../hands/`) when the host has them.
   falls replays the past faster, and a strobing room replayed faster (or
   out of step across the frame) would flash; the budget cuts the past back
   there instead.
+- **One moment, mostly.** Between two stored slices the past blends only
+  where the age's fraction is within `sliceEdge` of a half, so a fast limb
+  shows one moment, not two see-through copies.
+- **Detail back on the still room.** Lag reads the `sharp` history tier
+  (`historyTier`, 960 x 540 slices). Where the past matches the newest
+  slice within `sameLo` in every channel (fading out by `sameHi`), the room
+  has not changed over the delay, and the live frame minus the newest
+  slice (the fine detail the history drops) is added back to the past. A
+  late limb keeps the tier's detail only.
 - **Camera uv.** The flow fields, the history and hands are in the camera
   picture's uv (x right, y down the rows). D and the output are in output
   uv; `u_crop` maps one to the other, cover-fit (`dtouch.lag.cover_crop`).
@@ -83,5 +92,6 @@ reads hands (`../hands/`) when the host has them.
 
 `out.frag`: `u_cam`, `u_delay` (samplers), `u_crop`, `u_prism` (a),
 `u_liveBelow`, `u_grain`, `u_seed`, `u_phase` (the history's phase),
-`u_keep` (0..1), `u_probe` (0 or 1), and the history include's `u_hist`,
+`u_keep` (0..1), `u_probe` (0 or 1), `u_sliceEdge`, `u_same` (sameLo,
+sameHi), and the history include's `u_hist`,
 `u_histGrid`, `u_histTile`, `u_histHead`.
