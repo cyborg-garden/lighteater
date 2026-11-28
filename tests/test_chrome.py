@@ -840,11 +840,12 @@ def test_fold_and_look_changes_fade():
         for fold_idx in (2, 0, 1):
             ui.cr_fold_idx = fold_idx
             frames += _run(m, [f] * 20)
-        for look in ("slick", "gilt", "mercury", "moth"):
+        for look in ("slick", "thorn", "gilt", "tendril", "mercury", "moth"):
             cfg = C.LOOKS[look]
             ui.cr_melt, ui.cr_sheen, ui.cr_void = cfg["melt"], cfg["sheen"], cfg["void"]
             ui.cr_fold_idx = C.FOLD_LABELS.index(cfg["fold"])
             ui.cr_metal_idx = C.METAL_NAMES.index(cfg["metal"])
+            ui.cr_grow = cfg["grow"]
             frames += _run(m, [f] * 20)
     finally:
         m.stop()
@@ -1055,3 +1056,25 @@ def test_growth_adds_no_local_flashes_to_a_fast_dance(look):
         finally:
             m.stop()
     assert rates[1] <= rates[0], rates
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_turning_grow_to_zero_draws_the_spines_back(look):
+    """Grow to 0 mid-performance: the spines draw back over several frames,
+    never vanish in one, and then the pass stops and leaves nothing."""
+    f, _ = body()
+    m = _mode(look=look)
+    try:
+        before = _run(m, [f] * int(4 / DT))
+        m.host.ui.cr_grow = 0.0
+        after = _run(m, [f] * int(2 / DT))
+        grow = m.gl.fields()["grow"]
+        stopped = not m.gl._growing
+    finally:
+        m.stop()
+    total = _mad(before[-1], after[-1])
+    steps = [_mad(a, b) for a, b in zip([before[-1]] + after, after)]
+    assert total > 2 * FLOOR
+    assert max(steps) < total / 3.0, (max(steps), total)
+    assert max(_jumps(before[-1:] + after)) < 0.1
+    assert stopped and float(grow.max()) == 0.0

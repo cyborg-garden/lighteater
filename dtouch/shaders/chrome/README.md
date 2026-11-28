@@ -63,7 +63,8 @@ flow unit (float targets) needs too.
    (the flow's energy) lengthens it and wakes resting ones. The result
    changes at most `grow_rise_per_s` / `grow_fall_per_s` a second. With
    Grow at 0 the pass does not run and the metal is exactly as before.
-4. `fold.frag` joins the growth to the metal (a smooth union, so a spine
+4. `fold.frag` softens the growth over about three texels, joins it to
+   the metal (a smooth union, so a spine
    meets the body in a fillet), unions that with its mirror about the seam
    (the matte's centroid, eased) with weights for off, 2 and 4 that fade
    over `fold_fade_s`, and writes surface = height + crease + wave.
@@ -82,7 +83,7 @@ flow unit (float targets) needs too.
 `u_cell`, `u_breath`, `u_phase`, `u_crawl`, `u_rise`, `u_fall`, `u_root`,
 and the flow include's `u_flow`, `u_energy`, `u_charge`.
 
-`fold.frag`: `u_state`, `u_grow`, `u_growH`, `u_seam`, `u_foldW`, `u_crease`,
+`fold.frag`: `u_state`, `u_grow`, `u_growH`, `u_texel`, `u_seam`, `u_foldW`, `u_crease`,
 `u_ripple`.
 
 `shade.frag`: `u_surf`, `u_texel`, `u_relief`, `u_void`, `u_voidSoft`,

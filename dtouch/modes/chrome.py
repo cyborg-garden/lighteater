@@ -112,6 +112,7 @@ class ChromeMode:
         self.seen = None              # where something moved lately (dtouch.chrome.presence_step)
         self.grown = 0.0              # how far the growth has reached (dtouch.chrome.grown_step)
         self.stir = 0.0               # how much the performer moves (dtouch.chrome.stir_step)
+        self.drain = 0.0              # s the growth pass runs on after Grow goes to 0
         self.phase = 0.0              # the growth's breathing clock, cycles
         self.crawl = 0.0              # the growth's crawl clock, cycles
 
@@ -262,7 +263,8 @@ class ChromeMode:
         return C.auto_matte(motion, self.mat.saliency.compute(small), self.seen)
 
     def _grow(self, mp, matte, dt, root):
-        """The growth pass's uniforms this frame, or None while Grow is 0.
+        """The growth pass's uniforms this frame, or None while Grow is 0
+        and the spines have drawn back.
         The spines root in the metal that has poured in (the host's
         estimate, `arrived`), so they come and go with it."""
         T = C.CHROME
@@ -271,10 +273,20 @@ class ChromeMode:
         self.phase += T["grow_breath_hz"] * dt
         self.crawl += T["grow_crawl_hz"] * dt
         reach = C.grow_reach(self._ui("cr_grow"), self.grown, self.bass, self.stir)
-        if reach <= 0.0:
-            return None
+        fall = T["grow_fall_per_s"]
+        if reach > 0.0:
+            self.drain = 1.0 / T["grow_drain_per_s"] + 0.2
+            sd = C.signed_distance(self.arrived, 0.15)
+        else:
+            # Grow turned to 0: the pass runs on, growing nothing, until the
+            # spines have drawn back at their own rate, then stops
+            self.drain -= dt
+            if self.drain <= 0.0:
+                return None
+            sd = np.ones((C.SD_H, C.SD_W), np.float32)
+            fall = T["grow_drain_per_s"]
         gp = C.grow_params(mp["melt"])
-        return dict(sd=C.signed_distance(self.arrived, 0.15),
+        return dict(sd=sd,
                     height=T["grow_height"], sdMax=T["grow_sd_max"],
                     reach=reach, surge=T["grow_surge"], sweep=T["grow_sweep"],
                     curl=gp["curl"], droop=gp["droop"], width=gp["width"], rest=gp["rest"],
@@ -282,7 +294,7 @@ class ChromeMode:
                     breath=T["grow_breath"], phase=self.phase, crawl=self.crawl,
                     root=root,
                     sprout=T["grow_sprout"],
-                    rise=T["grow_rise_per_s"] * dt, fall=T["grow_fall_per_s"] * dt)
+                    rise=T["grow_rise_per_s"] * dt, fall=fall * dt)
 
     def step(self, frame_bgr, audio_levels, dt):
         T = C.CHROME

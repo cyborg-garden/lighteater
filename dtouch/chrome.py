@@ -100,7 +100,7 @@ CHROME = {
     # and their height under the shade
     "grow_width_tight": 6.5, "grow_width_runny": 4.5,
     "grow_rest_tight": 0.4, "grow_rest_runny": 0.45,
-    "grow_cell": 26.0, "grow_height": 0.75,
+    "grow_cell": 26.0, "grow_height": 0.85,
     # Melt shapes the growth too: tight metal grows straight spines, runny
     # metal curling tendrils that hang down
     "grow_curl_tight": 0.1, "grow_curl_runny": 0.9,
@@ -115,6 +115,8 @@ CHROME = {
     # over a few frames at least
     "grow_breath": 0.1, "grow_breath_hz": 0.1, "grow_crawl_hz": 0.012,
     "grow_bass": 0.3, "grow_rise_per_s": 4.0, "grow_fall_per_s": 3.0,
+    # Grow turned to 0 draws the spines back at this rate (a second)
+    "grow_drain_per_s": 1.2,
 }
 
 # Metal palettes: chrome tint, the two film colours, how far the film is a

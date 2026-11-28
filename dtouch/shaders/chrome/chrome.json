@@ -73,7 +73,7 @@
    "grow_rest_tight": 0.4,
    "grow_rest_runny": 0.45,
    "grow_cell": 26.0,
-   "grow_height": 0.75,
+   "grow_height": 0.85,
    "grow_curl_tight": 0.1,
    "grow_curl_runny": 0.9,
    "grow_droop_tight": 0.0,
@@ -86,7 +86,8 @@
    "grow_crawl_hz": 0.012,
    "grow_bass": 0.3,
    "grow_rise_per_s": 4.0,
-   "grow_fall_per_s": 3.0
+   "grow_fall_per_s": 3.0,
+   "grow_drain_per_s": 1.2
   },
   "metals": {
    "ember": {

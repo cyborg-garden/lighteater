@@ -155,8 +155,9 @@ class ChromeGL:
         `frame_bgr` and `matte` feed the flow unit, `steps` is (count,
         step_s), `sim` the height pass's uniforms per step (keep, rise,
         slide, drag, c2, waveKeep, push, creaseR), `shade` the fold and
-        shade uniforms. `grow` is None (no growth: the pass is skipped and
-        the metal is left as it is) or the growth pass's uniforms with its
+        shade uniforms. `grow` is None (no growth: the pass is skipped, its
+        targets cleared, and the metal is left as it is) or the growth
+        pass's uniforms with its
         signed distance under "sd" (SIM_H x SIM_W float32) and its height
         under "height". Returns the chrome as RGB uint8 at the output size."""
         import moderngl
@@ -182,7 +183,7 @@ class ChromeGL:
                 self.vao["height"].render(ctx.TRIANGLES, vertices=3)
                 self._i = 1 - self._i
             grow_h = 0.0
-            if grow is not None and grow.get("reach", 0.0) > 0.0:
+            if grow is not None:
                 self._grow(grow, dt)
                 grow_h = float(grow["height"])
             elif self._growing:
@@ -190,7 +191,8 @@ class ChromeGL:
                     fbo.clear(0.0, 0.0, 0.0, 0.0)
                 self._growing = False
             F = self.prog["fold"]
-            self._set(F, state=0, grow=1, growH=grow_h, seam=shade["seam"],
+            self._set(F, state=0, grow=1, growH=grow_h,
+                      texel=(1.0 / SIM_W, 1.0 / SIM_H), seam=shade["seam"],
                       foldW=shade["foldW"], crease=shade["crease"],
                       ripple=shade["ripple"])
             self._draw("fold", self.f_surf, self.state[self._i][0],

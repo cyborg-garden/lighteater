@@ -16,6 +16,19 @@ uniform float u_crease;      // how much the crease folds the surface
 uniform float u_ripple;      // how much the wave moves the surface
 uniform sampler2D u_grow;    // r: the growth's height profile, 0..1
 uniform float u_growH;       // the growth's height; 0 leaves the metal as it is
+uniform vec2 u_texel;        // one sim texel in uv
+
+// the growth softened over about three texels: each texel of it lands on
+// the rim on its own, so unsoftened its edges crumble under the shade
+float growAt(vec2 uv) {
+  vec2 o = 1.25 * u_texel;
+  float g = 0.25 * texture(u_grow, uv).r;
+  g += 0.125 * (texture(u_grow, uv + vec2(o.x, 0.0)).r + texture(u_grow, uv - vec2(o.x, 0.0)).r
+              + texture(u_grow, uv + vec2(0.0, o.y)).r + texture(u_grow, uv - vec2(0.0, o.y)).r);
+  g += 0.0625 * (texture(u_grow, uv + o).r + texture(u_grow, uv - o).r
+               + texture(u_grow, uv + vec2(o.x, -o.y)).r + texture(u_grow, uv - vec2(o.x, -o.y)).r);
+  return g;
+}
 
 vec4 at(vec2 uv) {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec4(0.0);
@@ -23,7 +36,7 @@ vec4 at(vec2 uv) {
   if (u_growH > 0.0) {
     // a smooth union: where a spine meets the body the two blend into a
     // fillet, as poured metal would; only where both are metal
-    float g = texture(u_grow, uv).r * u_growH;
+    float g = growAt(uv) * u_growH;
     float k = 0.12;
     float w = max(k - abs(s.r - g), 0.0) / k;
     s.r = max(s.r, g) + w * w * k * 0.25 * smoothstep(0.02, 0.15, min(s.r, g));
