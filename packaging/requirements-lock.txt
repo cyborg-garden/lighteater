@@ -664,30 +664,31 @@ numpy==2.5.5 \
     #   mediapipe
     #   opencv-contrib-python
     #   opencv-python
-opencv-contrib-python==4.14.0.94 \
-    --hash=sha256:20f1fc01919fd2116d4fc19d9656c9137d735acdccd64207ba302a17289e5d01 \
-    --hash=sha256:5388c5915a759a543bd7979211c79045cd713de35d6baad5a6fdd2f4c3b359af \
-    --hash=sha256:626617c1e66b2537d075e00adba62bd7566df37f7878d185e047bfd49a6d50c7 \
-    --hash=sha256:6fc25b60cc0fcc6ce9c82d14cf45921b68b9ca15b9458a708bda7874cd486527 \
-    --hash=sha256:8171c172e412721d5e53347cfbd393bcfbd1441d88b8c0cea50cfde0a60cf8e8 \
-    --hash=sha256:9fb4deb9bcb93d41fb2a31c938f47b0d24a8e2b8418f566f939be309e3becb2f \
-    --hash=sha256:ac2e796be65ee8eee56f4f0a6514183f193264f4dc22f9e3a648a261e37f7ebe \
-    --hash=sha256:b36cd24d7e2bd5159bc9f6572c3ccfe333640ab28e123017f366ef286cae7514 \
-    --hash=sha256:f2e58020b9f54d68b49553a161327ae1bbc47da68e147231d444c915ee4cab4c
+opencv-contrib-python==4.13.0.92 \
+    --hash=sha256:1973d0fc773873f9d1b5bf0d1b65895da2f47b06ba033b7d58393f5c28ba0778 \
+    --hash=sha256:53c8ab81376210dda5836307eb6bda7266f39a3820a9a070c7131510ba815fe1 \
+    --hash=sha256:5f9cb522dd9e465dfca3536c15288f7936b9827432fb9c885eaf94dc5f88c2a3 \
+    --hash=sha256:a3c54377c5cf9c45d9b1a207df26dc8fe4f1042d07036cb17d80930c04b25d97 \
+    --hash=sha256:cb694dcf76bb2c8d7fa573fc1a99339e8b6640194d7778381e74cc3445369e45 \
+    --hash=sha256:f5d02357f4d5575c300eab3ec1c7ecfed3a9a53e55a76927bab7cfc9e0a67b68 \
+    --hash=sha256:f9ceec5886419860a31b518991a99e978e5a6a78dca1470103ad4ede0155f156 \
+    --hash=sha256:fc5ee50e2be9d40e913536f7f20cc6f87f25d8e413ebb32a3335ab6edf245d3e
     # via
+    #   -r packaging/requirements-build.in
     #   lighteater (pyproject.toml)
     #   mediapipe
-opencv-python==4.14.0.94 \
-    --hash=sha256:04456937c8f12ca64ff94df8bfd813ca98f5c9767da792948969a759c716ebe2 \
-    --hash=sha256:3198fcbcb8f98fd68063bf2c75d129b0f50d46e555a4e47578a6eb086eb38e1f \
-    --hash=sha256:4ae0b5a2acbcfb9813035f1644cfba751edd02797fac994e32180813eeef8420 \
-    --hash=sha256:549c2401f8654708c702bdf0e26d45816b9c411369a0efa41907ec2b4ec0e707 \
-    --hash=sha256:6a49842cc0ba9f43e35a289e61c0e15a1f8be8df60145ee5c7d42593b0d4f4b8 \
-    --hash=sha256:726a2b40c1120a0bbd0116394c6a5b2aa0a4dfa4e609a81ee10d12c6a34cd372 \
-    --hash=sha256:ace53616cdffc9643e17e075397b493e607c427d388c7508798ef7ad2ed577cc \
-    --hash=sha256:add600736d0d65a39e797a9ceeb494f3cdc5736d4bd96b4f89d65a8c92451528 \
-    --hash=sha256:afadc76a38a07713a4c2b4702da917cf0ed489be57e2a40a34e670189731de7d
-    # via lighteater (pyproject.toml)
+opencv-python==4.13.0.92 \
+    --hash=sha256:0bc2596e68f972ca452d80f444bc404e08807d021fbba40df26b61b18e01838a \
+    --hash=sha256:372fe164a3148ac1ca51e5f3ad0541a4a276452273f503441d718fab9c5e5f59 \
+    --hash=sha256:402033cddf9d294693094de5ef532339f14ce821da3ad7df7c9f6e8316da32cf \
+    --hash=sha256:423d934c9fafb91aad38edf26efb46da91ffbc05f3f59c4b0c72e699720706f5 \
+    --hash=sha256:5868a8c028a0b37561579bfb8ac1875babdc69546d236249fff296a8c010ccf9 \
+    --hash=sha256:620d602b8f7d8b8dab5f4b99c6eb353e78d3fb8b0f53db1bd258bb1aa001c1d5 \
+    --hash=sha256:bccaabf9eb7f897ca61880ce2869dcd9b25b72129c28478e7f2a5e8dee945616 \
+    --hash=sha256:caf60c071ec391ba51ed00a4a920f996d0b64e3e46068aac1f646b5de0326a19
+    # via
+    #   -r packaging/requirements-build.in
+    #   lighteater (pyproject.toml)
 packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
     --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
