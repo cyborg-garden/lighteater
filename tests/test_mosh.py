@@ -26,6 +26,7 @@ import pytest
 
 import dtouch.mosh as MO
 import dtouch.shell as shell_mod
+from dtouch import oscompat
 from dtouch.flow import FLOW_H, FLOW_W
 from dtouch.mosh import (RackMosh, bleed_weight, mosh, mosh_blocks,
                          mosh_reach, mosh_thresholds, mosh_vectors)
@@ -771,7 +772,7 @@ def test_circuit_bender_has_no_mosh_of_its_own():
 def gl_ctx():
     moderngl = pytest.importorskip("moderngl")
     try:
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                       # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     yield ctx

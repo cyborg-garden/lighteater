@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from dtouch import hands as H
+from dtouch import oscompat
 from dtouch.lag import (LAG, PRISM_MAX, SHAPES, activity, cover_crop, keep_step, motion_floor, prism_a, slew,
                         step_delay, step_prism)
 from dtouch.modes import REGISTRY, mode_by_id
@@ -768,7 +769,7 @@ def test_lag_json_matches_its_exporter():
 def test_every_program_compiles_under_330_core():
     moderngl = pytest.importorskip("moderngl")
     try:
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     try:
