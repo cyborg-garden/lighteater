@@ -262,14 +262,15 @@
   "hold": [0.3,6.0],
   "bleed": [0.0,0.5],
   "spread_s": 1.2,
+  "reach": 1,
   "tick_hz": 30,
   "timer_max": 255,
   "off": {
    "mosh": "off",
-   "melt": 1.2,
+   "melt": 2,
    "hold": 1.5,
-   "blocks": 16,
-   "bleed": 0.15
+   "blocks": 32,
+   "bleed": 0.05
   },
   "looks": {
    "mosh": {
@@ -280,10 +281,10 @@
     "copy": 0,
     "long": 0,
     "mosh": "on",
-    "melt": 1.2,
+    "melt": 2,
     "hold": 1.5,
-    "blocks": 16,
-    "bleed": 0.15
+    "blocks": 32,
+    "bleed": 0.05
    },
    "mosh thermal": {
     "effect": "thermal",
@@ -293,10 +294,10 @@
     "copy": 0,
     "long": 0,
     "mosh": "on",
-    "melt": 1.6,
+    "melt": 2,
     "hold": 2.5,
     "blocks": 32,
-    "bleed": 0.12
+    "bleed": 0.05
    },
    "mosh shatter": {
     "effect": "bent",
@@ -306,10 +307,10 @@
     "copy": 0,
     "long": 0,
     "mosh": "on",
-    "melt": 2,
+    "melt": 3,
     "hold": 0.8,
-    "blocks": 32,
-    "bleed": 0.2
+    "blocks": 16,
+    "bleed": 0.1
    }
   },
   "safe_look": "mosh"

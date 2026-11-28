@@ -20,13 +20,13 @@ import pytest
 
 from dtouch import bender as B
 from dtouch.bender_post import (Mosh, bleed_weight, mosh, mosh_blocks,
-                                mosh_thresholds, mosh_vectors)
+                                mosh_reach, mosh_thresholds, mosh_vectors)
 from dtouch.flow import FLOW_H, FLOW_W
 from dtouch.modes import bender as M
 from dtouch.modes.bender import BenderMode
 
 from conftest import assert_within, best_ms
-from flow_scenes import DotScene, backdrop, to_bgr
+from flow_scenes import DancerScene, DotScene, backdrop, to_bgr
 
 DT = 1.0 / 30.0
 W, H = 320, 180                     # the working size these tests bend at
@@ -171,6 +171,34 @@ def test_the_block_vector_is_flow_times_melt_in_whole_pixels():
     assert (vy == math.floor(-0.1 * H * DT * 1.5 + 0.5)).all()
 
 
+def test_a_block_takes_the_longest_drag_within_reach():
+    """One moving block drags its neighbours within MOSH_REACH the same way
+    and makes them move; past the reach nothing moves. A longer drag next
+    door wins over a block's own; on a tie the block keeps its own."""
+    vx = np.zeros((7, 9), np.int32)
+    vy = np.zeros((7, 9), np.int32)
+    moving = np.zeros((7, 9), bool)
+    vx[3, 4], vy[3, 4], moving[3, 4] = 5, -2, True
+    bx, by, mov = mosh_reach(vx, vy, moving, reach=1)
+    near = np.zeros((7, 9), bool)
+    near[2:5, 3:6] = True
+    assert np.array_equal(mov, near)
+    assert (bx[near] == 5).all() and (by[near] == -2).all()
+    assert (bx[~near] == 0).all() and (by[~near] == 0).all()
+    # a longer drag next door wins; an equal one does not
+    vx[3, 5], vy[3, 5], moving[3, 5] = -6, 0, True
+    vx[3, 3], vy[3, 3], moving[3, 3] = 0, 6, True
+    bx, by, _ = mosh_reach(vx, vy, moving, reach=1)
+    # both 36 beat its own 29; on the tie the left one is first in the scan
+    assert (bx[3, 4], by[3, 4]) == (0, 6)
+    vx[3, 4], vy[3, 4] = 0, -6                     # its own 36: it keeps it
+    bx, by, _ = mosh_reach(vx, vy, moving, reach=1)
+    assert (bx[3, 4], by[3, 4]) == (0, -6)
+    # zero reach is the block's own drag
+    bx, by, mov = mosh_reach(vx, vy, moving, reach=0)
+    assert np.array_equal(bx, vx) and np.array_equal(mov, moving)
+
+
 def test_hold_spreads_each_block_over_its_own_threshold():
     thr = mosh_thresholds(40, 23, 1.0)
     assert thr.min() >= 30 * 1.0 - 1e-3
@@ -310,14 +338,14 @@ def test_melt_hold_and_blocks_draw_only_while_mosh_is_on():
 
 # ---------- the mode answers the performer ----------
 
-def _mode_run(frames, mosh_on, hands=None):
+def _mode_run(frames, mosh_on, hands=None, ui_set=None, res=(W, H)):
     """The real mode, every frame bent in the caller (InlineWorker), on a
-    stub host at W x H; the outputs."""
+    stub host at `res`; the outputs. `ui_set` sets panel values first."""
     from types import SimpleNamespace
     from dtouch.bender_worker import InlineWorker
 
     ui = SimpleNamespace()
-    host = SimpleNamespace(ui=ui, res=(W, H), hud=SimpleNamespace(
+    host = SimpleNamespace(ui=ui, res=res, hud=SimpleNamespace(
         toasts=SimpleNamespace(flash=lambda *a, **k: None, hint=lambda *a, **k: None)))
     if hands is not None:
         host.hands = hands
@@ -327,6 +355,8 @@ def _mode_run(frames, mosh_on, hands=None):
     m._worker.kill()
     m._worker = InlineWorker()
     ui.bd_mosh_idx = 1 if mosh_on else 0
+    for k, v in (ui_set or {}).items():
+        setattr(ui, k, v)
     outs = []
     try:
         for cam in frames:
@@ -352,15 +382,50 @@ def test_the_mode_answers_motion_and_stays_calm_when_still():
         assert np.array_equal(a, b), f"MOSH moved a still room on frame {i}"
     xs = np.linspace(30, 180, 45)
     moving = [room.frame(x, 58) for x in xs]
-    off, on = _mode_run(moving, False), _mode_run(moving, True)
+    # 8 px blocks: at this small working size they are what 32 px blocks are
+    # at 720p, so the band below is not a sixth of the frame per block
+    blocks = {"bd_blocks_idx": B.MOSH_BLOCKS.index(8)}
+    off = _mode_run(moving, False, ui_set=blocks)
+    on = _mode_run(moving, True, ui_set=blocks)
     tail = [_mad(a, b) for a, b in zip(off[-10:], on[-10:])]
     assert min(tail) > 1.0, tail
-    # where it differs: the dot's band of rows, not the rest of the room
+    # where it differs: the dot's band of rows and the blocks the tear
+    # reaches past it, not the rest of the room
     d = np.abs(off[-1].astype(int) - on[-1].astype(int)).sum(-1) > 30
-    band = slice(int((58 - 25) * H / FLOW_H), int((58 + 25) * H / FLOW_H))
+    reach = (B.MOSH_REACH + 1) * 8
+    band = slice(int((58 - 25) * H / FLOW_H) - reach,
+                 int((58 + 25) * H / FLOW_H) + reach)
     inside = d[band].mean()
     outside = np.concatenate([d[:band.start], d[band.stop:]]).mean()
     assert inside > 5 * max(outside, 1e-3), (inside, outside)
+
+
+def _changed(a, b):
+    """Share of pixels whose RGB moved by more than 90 in sum: a change
+    anyone sees at a glance."""
+    return float((np.abs(a.astype(np.int16) - b.astype(np.int16)).sum(-1) > 90).mean())
+
+
+def test_mosh_clearly_answers_one_dancer_on_a_fixed_camera():
+    """A webcam's view: one performer, a fixed camera, no pillarbox and no
+    captions, moving at a dancer's everyday pace. With MOSH on (W, as it
+    comes) at least a tenth of the picture differs from the plain bend at a
+    glance on most frames once they are moving. A tear that only follows
+    the live motion rebuilds the live picture and stays near 2%."""
+    scene = DancerScene(cam=(640, 360))
+    frames = [scene.frame(i * DT) for i in range(75)]
+    off, on = _mode_run(frames, False), _mode_run(frames, True)
+    shares = [_changed(a, b) for a, b in zip(off[15:], on[15:])]
+    assert np.median(shares) >= 0.10, np.median(shares)
+    assert np.percentile(shares, 10) >= 0.06, np.percentile(shares, 10)
+
+
+def test_mosh_stays_the_plain_bend_while_the_dancer_holds_a_pose():
+    scene = DancerScene(cam=(640, 360), sway=0.0, swing=0.0)
+    frames = [scene.frame(0.0)] * 60
+    off, on = _mode_run(frames, False), _mode_run(frames, True)
+    for i, (a, b) in enumerate(zip(off, on)):
+        assert np.array_equal(a, b), f"MOSH moved a still dancer on frame {i}"
 
 
 def test_the_tear_rebuilds_once_the_performer_holds_still():

@@ -222,6 +222,35 @@ def mosh_vectors(flow, w, h, block, dt, melt):
     return vx, vy, moving
 
 
+def mosh_reach(vx, vy, moving, reach=None):
+    """Each block's drag after the reach: the longest drag (squared length,
+    in whole pixels) among the block and its neighbours within `reach`
+    blocks (B.MOSH_REACH), and whether any of them moves. On a tie the block
+    keeps its own drag, then the first neighbour in rows from the top, left
+    to right, as mosh.frag scans them. Returns new (vx, vy, moving)."""
+    r = B.MOSH_REACH if reach is None else int(reach)
+    if r <= 0:
+        return vx, vy, moving
+    bh, bw = vx.shape
+    pad = ((r, r), (r, r))
+    px_, py_ = np.pad(vx, pad), np.pad(vy, pad)
+    plen = np.pad(vx * vx + vy * vy, pad, constant_values=-1)
+    pmov = np.pad(moving, pad)
+    bx, by, best = vx.copy(), vy.copy(), vx * vx + vy * vy
+    mov = moving.copy()
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            if dx == 0 and dy == 0:
+                continue
+            sl = (slice(r + dy, r + dy + bh), slice(r + dx, r + dx + bw))
+            take = plen[sl] > best
+            bx[take] = px_[sl][take]
+            by[take] = py_[sl][take]
+            best[take] = plen[sl][take]
+            mov |= pmov[sl]
+    return bx, by, mov
+
+
 def mosh_thresholds(bw, bh, hold):
     """Per block, the ticks it must stay still before it shows the live bend
     again: (hold + MOSH_SPREAD_S x its own hash) x MOSH_TICK_HZ, float32."""
@@ -259,17 +288,19 @@ def mosh(prev, timer, bent, flow, dt, ticks, melt, hold, block,
     `ticks` is how many MOSH_TICK_HZ ticks this frame closed (an int);
     `bleed` is a whole 0..256 weight (bleed_weight).
 
-    A block whose centre moves starts its timer again; a still one counts
-    `ticks` more, up to MOSH_TIMER_MAX (not while `freeze`: a closed pinch
-    holds the tear). Blocks inside `wipe` (an open palm) are healed at once.
-    A block whose timer reached its threshold shows `bent`; the rest show
-    `prev` read back along their drag, clamped at the frame's edge, and a
-    moving one takes `bleed` / 256 of the bend on top, in integers:
+    Each block takes the longest drag within MOSH_REACH blocks (mosh_reach)
+    and moves when any of those blocks' centres moves. A moving block starts
+    its timer again; a still one counts `ticks` more, up to MOSH_TIMER_MAX
+    (not while `freeze`: a closed pinch holds the tear). Blocks inside
+    `wipe` (an open palm) are healed at once. A block whose timer reached
+    its threshold shows `bent`; the rest show `prev` read back along their
+    drag, clamped at the frame's edge, and a moving one takes `bleed` / 256
+    of the bend on top, in integers:
     (held x (256 - bleed) + bent x bleed + 128) >> 8. Returns (out, timer),
     both new arrays."""
     h, w = bent.shape[:2]
     bw, bh, _, _ = mosh_blocks(w, h, block)
-    vx, vy, moving = mosh_vectors(flow, w, h, block, dt, melt)
+    vx, vy, moving = mosh_reach(*mosh_vectors(flow, w, h, block, dt, melt))
     t = timer.astype(np.int32)
     if not freeze:
         t = np.minimum(t + int(ticks), B.MOSH_TIMER_MAX)

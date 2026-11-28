@@ -6,9 +6,12 @@
 // mosh); the tables are dtouch/bender.py MOSH_*.
 //
 // Per block: the shared flow under the block's centre (dtouch/shaders/flow,
-// uv per second) times the frame time and Melt, rounded to whole pixels,
-// drags the last output along. The block's alpha in u_prev counts the ticks
-// it has held still; at its own threshold it shows the live bend again.
+// uv per second) times the frame time and Melt, rounded to whole pixels, is
+// its drag. Each block takes the longest drag within u_reach blocks (itself
+// first on a tie, then rows from the top, left to right) and drags the last
+// output along by it; it moves if any of those centres moves. The block's
+// alpha in u_prev counts the ticks it has held still; at its own threshold
+// it shows the live bend again.
 // Texel space throughout: row 0 is the image top, as uploaded.
 uniform sampler2D u_bent;    // this frame's bend (RGBA8)
 uniform sampler2D u_prev;    // last output: rgb, and a = the block's still ticks / 255
@@ -16,6 +19,7 @@ uniform sampler2D u_flow;    // the shared flow (RG, uv per second, y down)
 uniform ivec2 u_size;        // working size
 uniform ivec2 u_flowSize;    // the flow grid
 uniform int u_block;         // block size in working pixels (8, 16, 32)
+uniform int u_reach;         // blocks: a block takes the longest drag this near
 uniform float u_dt;          // this frame's time, seconds
 uniform float u_melt;        // how far motion drags, times the flow
 uniform int u_ticks;         // timer ticks this frame closed
@@ -33,15 +37,40 @@ float hash(vec3 p) {
   return fract((p.x + p.y) * p.z);
 }
 
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
-  ivec2 b = p / u_block;
+// One block's own drag in whole pixels; `moving` is whether its centre's
+// flow is not zero.
+ivec2 drag(ivec2 b, out bool moving) {
   ivec2 c = min(b * u_block + u_block / 2, u_size - 1);
   // the flow texel under the centre, in integers: ((2c + 1) F) / (2 W)
   ivec2 ft = ((2 * c + 1) * u_flowSize) / (2 * u_size);
   vec2 f = texelFetch(u_flow, ft, 0).rg;
-  bool moving = f.x != 0.0 || f.y != 0.0;
-  vec2 v = floor(f * vec2(u_size) * (u_dt * u_melt) + 0.5);
+  moving = f.x != 0.0 || f.y != 0.0;
+  return ivec2(floor(f * vec2(u_size) * (u_dt * u_melt) + 0.5));
+}
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 b = p / u_block;
+  ivec2 c = min(b * u_block + u_block / 2, u_size - 1);
+  ivec2 nb = (u_size + u_block - 1) / u_block;
+  bool moving;
+  ivec2 v = drag(b, moving);
+  int best = v.x * v.x + v.y * v.y;
+  for (int dy = -u_reach; dy <= u_reach; dy++) {
+    for (int dx = -u_reach; dx <= u_reach; dx++) {
+      ivec2 n = b + ivec2(dx, dy);
+      if ((dx == 0 && dy == 0) || any(lessThan(n, ivec2(0))) || any(greaterThanEqual(n, nb)))
+        continue;
+      bool m;
+      ivec2 d = drag(n, m);
+      moving = moving || m;
+      int len = d.x * d.x + d.y * d.y;
+      if (len > best) {
+        best = len;
+        v = d;
+      }
+    }
+  }
 
   int t = int(floor(texelFetch(u_prev, b * u_block, 0).a * 255.0 + 0.5));
   if (u_freeze == 0) t = min(t + u_ticks, 255);
@@ -57,7 +86,7 @@ void main() {
   vec4 live = texelFetch(u_bent, p, 0);
   vec3 rgb = live.rgb;
   if (float(t) < thr) {
-    ivec2 q = clamp(p - ivec2(v), ivec2(0), u_size - 1);
+    ivec2 q = clamp(p - v, ivec2(0), u_size - 1);
     rgb = texelFetch(u_prev, q, 0).rgb;
     if (moving && u_bleed > 0) {
       ivec3 h = ivec3(floor(rgb * 255.0 + 0.5));

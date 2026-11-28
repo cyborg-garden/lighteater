@@ -131,6 +131,7 @@ def looks_payload():
         "mosh": {"ladder": list(B.MOSH_LADDER), "blocks": list(B.MOSH_BLOCKS),
                  "melt": list(B.MOSH_MELT), "hold": list(B.MOSH_HOLD),
                  "bleed": list(B.MOSH_BLEED), "spread_s": B.MOSH_SPREAD_S,
+                 "reach": B.MOSH_REACH,
                  "tick_hz": B.MOSH_TICK_HZ, "timer_max": B.MOSH_TIMER_MAX,
                  "off": _look(B.MOSH_OFF),
                  "looks": {k: _look(v) for k, v in B.MOSH_LOOKS.items()},

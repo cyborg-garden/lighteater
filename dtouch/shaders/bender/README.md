@@ -33,9 +33,15 @@ the page does not run it yet.
 MOSH is one ping-pong pass after the bend and before COPY and SPLIT. Per
 block (`u_block` working pixels), the shared flow (`../flow/`, uv per
 second) under the block's centre, times `u_dt` and `u_melt`, rounded half
-up to whole pixels, drags the last output along; whole pixels and whole
-ticks keep the GPU and numpy exact. The output's alpha holds each block's
-still ticks: a moving block starts again at 0, a still one counts `u_ticks`
+up to whole pixels, is the block's own drag. Each block then takes the
+longest drag (squared length) among itself and the blocks within
+`u_reach` of it, keeping its own on a tie and otherwise the first in rows
+from the top, left to right, and drags the last output along by it; it
+moves if any of those centres moves. So the tear reaches a block past the
+moving edge and pulls the room and the stale body across each other.
+Whole pixels and whole ticks keep the GPU and numpy exact. The output's
+alpha holds each block's still ticks: a moving block starts again at 0, a
+still one counts `u_ticks`
 more (not while `u_freeze`), and one inside `u_wipe` is set to 255. A block
 at `(u_hold + u_spread x hash) x u_tickHz` ticks or more shows the live
 bend; the rest show the dragged picture, and a moving one takes `u_bleed` /
@@ -53,7 +59,8 @@ pixels), `u_copy` (0..1), `u_seed`, `u_block` (int, 16); `stack.frag`
 `u_cur`, `u_prev`, `u_alpha`, `u_dither` (0 on a float target, else 1/255),
 `u_seed`; `view.frag` `u_src`, `u_size`, `u_canvas` (ivec2), `u_blackout`;
 `mosh.frag` `u_bent`, `u_prev` (RGBA8, alpha = ticks / 255), `u_flow` (RG
-float), `u_size`, `u_flowSize` (ivec2), `u_block` (int), `u_dt`, `u_melt`,
+float), `u_size`, `u_flowSize` (ivec2), `u_block`, `u_reach` (int),
+`u_dt`, `u_melt`,
 `u_ticks` (int), `u_hold`, `u_spread`, `u_tickHz`, `u_freeze` (int),
 `u_wipe` (vec3: uv centre, radius in frame heights, off at 0), `u_bleed`
 (int, 0..256).
@@ -87,7 +94,7 @@ rerun with nothing changed is a no-op.
   and attack per step, motion energy, glow, dim, and the gap that restarts
   it),
   `stack_weights`, `mosh` (the ladder, block sizes, the Melt, Hold and
-  Bleed ranges, the spread, the tick rate and the timer's ceiling, the
+  Bleed ranges, the spread, the reach, the tick rate and the timer's ceiling, the
   off values, the MOSH looks and the default one), and `loop` (bend rate,
   stall window, and the lost-worker
   respawn gap, its doubling ceiling and the losses in a row before giving up).

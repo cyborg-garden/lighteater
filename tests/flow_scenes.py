@@ -97,3 +97,50 @@ def window_room(w, h):
 def texels_per_frame(flow, dt=DT):
     """flow (uv per second) -> fine texels per frame, (H, W, 2)."""
     return flow * np.array([FLOW_W, FLOW_H], np.float32) * np.float32(dt)
+
+
+class DancerScene:
+    """One performer in front of a fixed camera, the way a webcam sees a
+    dancer a few metres away: a textured room, a striped body that sways
+    side to side and two arms that swing. The body is about a fifth of the
+    frame wide with its arms out. `frame(t)` is the picture at t seconds;
+    `sway` and `swing` scale the motion (0 holds the pose of t = 0)."""
+
+    def __init__(self, cam=CAM, seed=3, sway=1.0, swing=1.0):
+        self.w, self.h = cam
+        self.sway, self.swing = sway, swing
+        room = backdrop(self.w, self.h, seed, contrast=0.35, level=0.45)
+        yy = np.mgrid[0:self.h, 0:self.w][0].astype(np.float32)
+        floor = yy > 0.72 * self.h
+        self.bg = np.where(floor, room * 0.7 + 0.15, room).astype(np.float32)
+        self._yy, self._xx = np.mgrid[0:self.h, 0:self.w].astype(np.float32)
+
+    def _limb(self, x0, y0, x1, y1, r):
+        """Coverage of a thick segment from (x0, y0) to (x1, y1), radius r."""
+        dx, dy = x1 - x0, y1 - y0
+        t = np.clip(((self._xx - x0) * dx + (self._yy - y0) * dy)
+                    / max(dx * dx + dy * dy, 1e-6), 0.0, 1.0)
+        d = np.hypot(self._xx - (x0 + t * dx), self._yy - (y0 + t * dy))
+        return np.clip(r - d + 0.5, 0.0, 1.0)
+
+    def frame(self, t):
+        w, h = float(self.w), float(self.h)
+        cx = w * (0.5 + 0.05 * self.sway * np.sin(t * 1.6))
+        top, hip = 0.30 * h, 0.78 * h
+        # the body: a striped torso and legs, a head
+        torso = self._limb(cx, top, cx, hip, 0.065 * w)
+        head = disc(self.w, self.h, cx, 0.2 * h, 0.06 * w)
+        stripes = 0.5 + 0.5 * np.sin(self._yy * (0.9 * 234.0 / h)
+                                     + self._xx * (0.3 * 416.0 / w))
+        body = np.clip(torso + head, 0.0, 1.0)
+        shade = 0.12 + 0.55 * stripes
+        img = self.bg * (1.0 - body) + shade * body
+        # the arms swing from the shoulders
+        for side in (-1.0, 1.0):
+            a = 0.4 + 0.7 * self.swing * np.sin(t * 2.4 + (0.0 if side > 0 else 1.7))
+            sx, sy = cx + side * 0.05 * w, top + 0.03 * h
+            ex = sx + side * 0.17 * w * np.cos(a)
+            ey = sy - 0.17 * w * np.sin(a)
+            arm = self._limb(sx, sy, ex, ey, 0.022 * w)
+            img = img * (1.0 - arm) + 0.9 * arm
+        return to_bgr(img)
