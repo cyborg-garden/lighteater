@@ -76,7 +76,6 @@ export const SAY = {
   close: 'Back to the stage',
   more: 'More',
   blackout: 'Blackout',
-  blackoutOn: 'Blackout on',
   panic: 'Panic',
   panicName: 'Panic: back to a safe picture',
   pilot: {

@@ -65,6 +65,21 @@ function drawFrame(img) {
   paint.drawImage(f, (cw - w) / 2, (ch - h) / 2, w, h);
 }
 
+// on the home screen, the tile of the mode that is playing shows it live
+function drawLive(img) {
+  if (body.dataset.view !== 'home') return;
+  const live = document.querySelector('.mode-tile[aria-pressed="true"] .mode-live');
+  if (!live || !img.naturalWidth) return;
+  const box = live.getBoundingClientRect();
+  const w = Math.round(box.width * 2), h = Math.round(box.height * 2);
+  if (live.width !== w || live.height !== h) { live.width = w; live.height = h; }
+  const g = live.getContext('2d', { alpha: false });
+  const k = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+  g.drawImage(img, (w - img.naturalWidth * k) / 2, (h - img.naturalHeight * k) / 2,
+    img.naturalWidth * k, img.naturalHeight * k);
+  live.classList.add('lit');
+}
+
 let feed = null, feedWidth = 0;
 function sizeCanvas() {
   const box = canvas.getBoundingClientRect();
@@ -84,7 +99,7 @@ function startFeed(width) {
   feedWidth = width;
   feed = le.preview($('preview'), {
     fps: 12, width, quality: 78,
-    onframe: (img) => { drawFrame(img); body.dataset.frames = 'yes'; },
+    onframe: (img) => { drawFrame(img); drawLive(img); body.dataset.frames = 'yes'; },
   });
 }
 
@@ -155,6 +170,9 @@ function buildModes(model) {
       && Object.values(le.thumbs.looks[id])[0]
       && '/gui/shared/thumbs/' + Object.values(le.thumbs.looks[id])[0]);
     if (first) { const img = el('img'); img.alt = ''; img.src = first; pic.append(img); }
+    const live = el('canvas', 'mode-live');
+    live.setAttribute('aria-hidden', 'true');
+    pic.append(live);
     return modeTile(id, m.title, words.blurb, pic, () => pickMode(id));
   });
   // the instrument playing itself, pictured by a still from each mode
@@ -314,7 +332,6 @@ function status(s) {
   const black = !!s.blackout;
   body.dataset.blackout = black ? 'on' : 'off';
   $('blackout').setAttribute('aria-checked', String(black));
-  $('blackout').querySelector('.blackout-words').textContent = black ? SAY.blackoutOn : SAY.blackout;
 
   if (s.recording && !recordingSince) recordingSince = Date.now();
   if (!s.recording) recordingSince = 0;
@@ -456,6 +473,8 @@ function openHome() {
 function closeHome() {
   if (body.dataset.view !== 'home') return;
   store.set('stage.seen', '1');
+  // the window's own home menu goes with this one: the page replaces it
+  if (le.state && le.state.menu_open) le.do('menu.open');
   body.dataset.view = 'stage';
   app.inert = false;
   settle();
@@ -466,6 +485,14 @@ function closeHome() {
 }
 
 $('mode-button').addEventListener('click', openHome);
+
+// a mouse wheel scrolls the look row sideways
+$('looks').addEventListener('wheel', (e) => {
+  const row = $('looks');
+  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || row.scrollWidth <= row.clientWidth) return;
+  row.scrollLeft += e.deltaY;
+  e.preventDefault();
+}, { passive: false });
 $('home-close').addEventListener('click', closeHome);
 
 // ------------------------------------------------------------ the More sheet
