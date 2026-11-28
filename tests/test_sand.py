@@ -698,18 +698,18 @@ def test_louder_sound_draws_sharper_lines():
 
 
 def test_the_figure_follows_pitch():
-    """The spectral centroid of the three bands picks the figure: a deep
-    tone rings a simple figure, a bright one a fine one, at any loudness."""
+    """The pitch picks most of the figure and the performer's motion the
+    rest: a deep tone rings a simple figure, a bright one a finer one, and
+    dancing moves it finer still. (S.centroid is the coarse pitch for a
+    source that reports only the three bands.)"""
     assert S.centroid(1.0, 0.0, 0.0) == 0.0
     assert S.centroid(0.0, 0.0, 1.0) == 1.0
     assert 0.3 < S.centroid(0.5, 0.5, 0.5) < 0.7
     assert S.centroid(0.0, 0.0, 0.0) == 0.5
-    lo = S.PAIRS.index(S.pick_pair(0.8, 0.1))
-    hi = S.PAIRS.index(S.pick_pair(0.8, 0.9))
-    assert hi - lo >= 5
-    # loudness alone barely moves it: pitch picks, loudness sharpens
-    assert abs(S.PAIRS.index(S.pick_pair(0.2, 0.5))
-               - S.PAIRS.index(S.pick_pair(1.0, 0.5))) <= 1
+    rung = lambda e, p: S.PAIRS.index(S.pick_pair(e, p))
+    assert rung(0.0, 1.0) - rung(0.0, 0.0) >= 4       # pitch alone
+    assert rung(1.0, 0.5) - rung(0.0, 0.5) >= 2       # motion alone
+    assert rung(0.0, 0.0) == 0 and rung(1.0, 1.0) == len(S.PAIRS) - 1
 
 
 def _tone(bass, mid, treble, amp=0.8):
@@ -723,7 +723,9 @@ def test_a_deep_tone_and_a_bright_tone_ring_different_figures_in_the_mode():
     _run(bright, 120, lambda i: room, audio=_tone(0.0, 0.2, 1.0))
     i_deep = S.PAIRS.index(deep.sand.fade.nxt)
     i_bright = S.PAIRS.index(bright.sand.fade.nxt)
-    assert i_deep <= 1 and i_bright >= 6, (i_deep, i_bright)
+    # nobody moves, so the bright tone reaches the pitch's share of the
+    # ladder (SAND["pitch_share"]); dancing would take it the rest of the way
+    assert i_deep <= 1 and i_bright >= 4, (i_deep, i_bright)
 
 
 def test_the_figure_does_not_chatter_on_a_boundary():
@@ -746,7 +748,9 @@ def test_a_steady_tone_holds_one_figure_while_the_grains_dance():
     picture does not freeze."""
     m = _mode()
     room = np.full((234, 416, 3), 90, np.uint8)
-    _run(m, 30 * 6, lambda i: room, audio=STEADY)
+    # from the landing figure the ladder takes two steps down to this
+    # tone's figure, each a fade and a hold: give it time to arrive
+    _run(m, 30 * 9, lambda i: room, audio=STEADY)
     d0 = m.sand.d.copy()
     frames = _run(m, 30 * 2, lambda i: room, audio=STEADY)
     c = float(np.corrcoef(cv2.GaussianBlur(d0, (0, 0), 2.0).ravel(),
@@ -778,3 +782,97 @@ def test_the_round_plate_is_a_look_and_a_knob():
     assert SandMode.DEFAULTS["plate"] == "square"
     assert any(look.get("plate") == "round" for look in SandMode.BUILTIN.values())
     assert "gold fold" not in SandMode.BUILTIN
+
+
+# ----- round 3: live music, the far field, the engine's hop ----------------
+#
+# The review fed a real song through the real mic code: the three bands are
+# each auto-gained against their own peak, so a full mix sat at one coarse
+# centroid and the figure never moved. The audio now reports a real
+# spectral centroid, and Sand reads it against the range the music has used.
+
+def _song(seconds, melody, sr=44100, seed=3):
+    """A small synthetic song: kick on the beat, snare on two and four,
+    noise hats on the off-beat, a two-note bass line and a melody (a
+    harmonic tone) at `melody(t)` Hz."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * sr)
+    t = np.arange(n) / sr
+    sig = np.zeros(n)
+    beat = 0.5
+    for k in range(int(seconds / beat) + 1):
+        t0 = k * beat
+        on = t >= t0
+        sig += 0.8 * np.exp(-np.maximum(t - t0, 0) * 18) * on * np.sin(2 * np.pi * 55 * t)
+        h0 = t0 + beat / 2
+        sig += (0.15 * np.exp(-np.maximum(t - h0, 0) * 60) * (t >= h0)
+                * rng.standard_normal(n))
+        if k % 2:
+            sig += 0.3 * np.exp(-np.maximum(t - t0, 0) * 25) * on * rng.standard_normal(n)
+    ph = 2 * np.pi * np.cumsum(melody(t)) / sr
+    sig += 0.35 * (np.sin(ph) + 0.4 * np.sin(2 * ph) + 0.2 * np.sin(3 * ph))
+    bass = np.where((t % 2) < 1, 82.4, 110.0)
+    sig += 0.3 * np.sin(2 * np.pi * np.cumsum(bass) / sr)
+    return (sig / np.abs(sig).max() * 0.8).astype(np.float32), sr
+
+
+def _play_through_the_mic(m, sig, sr, scene, block=1024):
+    """Step the mode at 30 fps on the levels of a real LiveMic fed `sig`
+    through its own callback (no device): what the shell hands a mode.
+    Returns the figure asked for each frame."""
+    from dtouch.audio import LiveMic
+    mic = LiveMic(sr=sr, block=block)
+    fed, asked = 0, []
+    for i in range(int(len(sig) / sr * 30)):
+        upto = int((i + 1) * sr / 30)
+        while fed + block <= upto:
+            mic._callback(sig[fed:fed + block].reshape(-1, 1), block, None, None)
+            fed += block
+        m.step(scene(i), mic.levels(), DT)
+        asked.append(m.sand.fade.nxt)
+    return asked
+
+
+def test_a_rising_melody_over_drums_walks_the_figures_through_the_real_mic():
+    """A melody climbing three octaves over a steady beat, through the
+    real mic's levels, with nobody moving: the figure follows the pitch
+    through at least three figures in 20 s, finer as it climbs."""
+    sig, sr = _song(20.0, lambda t: 220.0 * 2.0 ** (3.0 * t / 20.0))
+    m = _mode()
+    room = np.full((234, 416, 3), 90, np.uint8)
+    asked = _play_through_the_mic(m, sig, sr, lambda i: room)
+    rungs = [S.PAIRS.index(p) for p in asked]
+    assert len(set(rungs)) >= 3, sorted(set(rungs))
+    assert np.mean(rungs[-150:]) > np.mean(rungs[90:240]) + 1, rungs[::30]
+
+
+def test_with_sound_on_the_performer_still_changes_the_figure():
+    """One steady song: standing still and dancing hard ring different
+    figures, so turning Sound react on does not take the figure away from
+    the body."""
+    sig, sr = _song(8.0, lambda t: 440.0 + 0.0 * t)
+    still, dancing = _mode(), _mode()
+    room = np.full((234, 416, 3), 90, np.uint8)
+    a = _play_through_the_mic(still, sig, sr, lambda i: room)
+    b = _play_through_the_mic(dancing, sig, sr, lambda i: _dot_frame(i, True))
+    ra = np.mean([S.PAIRS.index(p) for p in a[-60:]])
+    rb = np.mean([S.PAIRS.index(p) for p in b[-60:]])
+    assert rb >= ra + 2, (ra, rb)
+
+
+def test_the_pitch_range_spreads_a_narrow_song_and_holds_one_note():
+    """Real mixes move their centroid only a little between sections: the
+    range spreads that over the ladder. One held note sits in the middle,
+    and a quiet moment holds the place. A long section drifts back toward
+    the middle over about SAND["pitch_memory"] s, so the next change still
+    has somewhere to go."""
+    pr = S.PitchRange()
+    for _ in range(30 * 8):
+        held = pr.step(0.40, 0.5, DT)
+    assert abs(held - 0.5) < 0.05
+    chorus = [pr.step(0.46, 0.5, DT) for _ in range(30 * 6)]   # brighter
+    breakdown = [pr.step(0.36, 0.5, DT) for _ in range(30 * 4)]  # darker
+    assert max(chorus) > 0.75 and np.mean(chorus) > 0.65, (max(chorus), np.mean(chorus))
+    assert max(breakdown[30:]) < 0.2, breakdown[30:][:5]
+    assert chorus[-1] < max(chorus)           # it drifts back, slowly
+    assert pr.step(0.9, 0.0, DT) == breakdown[-1]   # silence holds

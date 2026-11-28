@@ -20,9 +20,9 @@ The potential has three parts:
   down the figure's slope onto its nodal lines, and a grain hops as far as
   the plate under it shakes (SAND["hop"]), so the sand leaves the
   antinodes and rests on the nodes, as it does on a real plate. The figure
-  follows the music's pitch (the spectral centroid of the bass, mid and
-  treble), or with no sound how hard the performer moves; louder draws
-  sharper lines. A new figure fades in over SAND["fade_s"] seconds, so the
+  follows the music's pitch (the audio's spectral centroid, against the
+  range the music has used lately: PitchRange) and how hard the performer
+  moves, or with no sound the motion alone; louder draws sharper lines. A new figure fades in over SAND["fade_s"] seconds, so the
   sand flows from the old lines to the new ones, never a cut.
 - the body. Where the performer is (the matte) the plate is damped and
   sinks into a basin with a wide skirt; where they hold still (the flow
@@ -144,6 +144,18 @@ SAND = {
     # this long before the next may start
     "fade_s": 1.5,
     "hold_s": 2.0,
+    # the music's pitch (the audio's spectral centroid, PitchRange): eased
+    # over `pitch_tau` s, then read against the range it has used over
+    # about the last `pitch_memory` s, never narrower than `pitch_span`
+    # (about two thirds of an octave), so a verse, a chorus and a breakdown
+    # land on different figures. It only moves while the sound is over
+    # `pitch_gate` loud. With sound, the pitch sets `pitch_share` of the
+    # rung and the performer's motion the rest
+    "pitch_tau": 0.5,
+    "pitch_memory": 10.0,
+    "pitch_span": 0.08,
+    "pitch_gate": 0.05,
+    "pitch_share": 0.6,
     # the landing: the sand starts already gathered on PAIRS[LANDING]'s nodal
     # lines (the plate not ringing), so an empty room shows a quiet figure.
     # The lines' width (in plate amplitude) and the sand left between them
@@ -386,16 +398,49 @@ def centroid(bass, mid, treble):
     return float(np.clip((0.5 * float(mid) + float(treble)) / tot, 0.0, 1.0))
 
 
-def ladder_pos(energy, pitch=None):
+class PitchRange:
+    """The music's pitch as a place on the ladder, 0..1: the audio's
+    spectral centroid, eased over SAND["pitch_tau"] s, against the range it
+    has used lately. The range's ends jump out to meet a new low or high
+    and relax back toward the pitch over SAND["pitch_memory"] s; it is
+    never narrower than SAND["pitch_span"], so one held note sits in the
+    middle and does not wander. A quiet moment (under SAND["pitch_gate"])
+    holds the last place. Starts in the middle (0.5)."""
+
+    def __init__(self):
+        self.c = self.lo = self.hi = None
+        self.pos = 0.5
+
+    def step(self, centroid, loud, dt):
+        dt = max(float(dt), 0.0)
+        if float(loud) < SAND["pitch_gate"]:
+            return self.pos
+        c = float(np.clip(centroid, 0.0, 1.0))
+        if self.c is None:
+            self.c = self.lo = self.hi = c
+        else:
+            k = 1.0 - math.exp(-dt / SAND["pitch_tau"])
+            km = 1.0 - math.exp(-dt / SAND["pitch_memory"])
+            self.c += (c - self.c) * k
+            self.lo = self.c if self.c < self.lo else self.lo + (self.c - self.lo) * km
+            self.hi = self.c if self.c > self.hi else self.hi + (self.c - self.hi) * km
+        mid = 0.5 * (self.lo + self.hi)
+        half = max(0.5 * (self.hi - self.lo), 0.5 * SAND["pitch_span"])
+        self.pos = float(np.clip((self.c - mid + half) / (2.0 * half), 0.0, 1.0))
+        return self.pos
+
+
+def ladder_pos(energy, pitch=None, share=SAND["pitch_share"]):
     """Where on the ladder of figures (0 simplest, 1 finest) a drive asks
-    to be. With sound the pitch picks the rung, as on a real plate, and
-    the loudness only leans on it a little; with no sound (pitch None) how
-    hard the performer moves picks it."""
+    to be. `energy` is how hard the performer moves (0..1). With no sound
+    (pitch None) it picks the rung; with sound the pitch (0..1) picks
+    `share` of it, as on a real plate, and the motion the rest, so a
+    dancer still changes the figure while the music plays."""
     e = float(np.clip(energy, 0.0, 1.0))
     if pitch is None:
         return e
     p = float(np.clip(pitch, 0.0, 1.0))
-    return float(np.clip(p * 7.0 / 8.0 + e / 8.0, 0.0, 1.0))
+    return float(np.clip(share * p + (1.0 - share) * e, 0.0, 1.0))
 
 
 def pick_pair(energy, pitch=None):

@@ -3,8 +3,9 @@
 Hold still and sand slides in until you appear in it; move and you scatter
 yourself, and your motion (or the music, with Sound react on) rings the
 plate so the loose sand hops off the shaking parts and settles on the
-still ones: a Chladni figure around you. The music's pitch picks the
-figure and its loudness how sharp the lines are. A silent, empty room has
+still ones: a Chladni figure around you. The music's pitch picks most of
+the figure and your motion the rest; the loudness sets how sharp the
+lines are. A silent, empty room has
 no plate and nothing moves.
 
 The engine is dtouch.sand (numpy, no GL), fed by the shared flow unit
@@ -143,6 +144,7 @@ class SandMode:
         self.matte_area = 0.0         # the share of the frame the matte used covers
         self.steady = None            # the steadied person matte
         self.ladder = S.Ladder()      # which figure, with memory
+        self.pitch = S.PitchRange()   # the music's pitch, against its range
         self.tick = 0                 # frames drawn: the dancing grains' clock
 
     # ----- lifecycle -----
@@ -266,17 +268,23 @@ class SandMode:
         return f"src {cam_name[:16]}"
 
     # ----- per-frame -----
-    def _sound(self, audio):
+    def _sound(self, audio, dt):
         """(drive, pitch, level) from the audio levels, or None: the drive
-        is the level on a square-root curve, the pitch the spectral
-        centroid of the three bands (S.centroid)."""
+        is the level on a square-root curve, the pitch the audio's spectral
+        centroid against the range it has used lately (S.PitchRange), or,
+        from a source without one, the coarse centroid of the three bands
+        (S.centroid)."""
         if audio is None:
             return None
         sens = float(self._ui("sens", 1.0))
         amp = float(np.clip(audio.get("amp", 0.0) * sens, 0.0, 1.0))
-        bands = [float(np.clip(audio.get(k, 0.0), 0.0, 1.0))
-                 for k in ("bass", "mid", "treble")]
-        return amp ** 0.5, S.centroid(*bands), amp
+        if "centroid" in audio:
+            pitch = self.pitch.step(audio["centroid"], amp, dt)
+        else:
+            bands = [float(np.clip(audio.get(k, 0.0), 0.0, 1.0))
+                     for k in ("bass", "mid", "treble")]
+            pitch = S.centroid(*bands)
+        return amp ** 0.5, pitch, amp
 
     def _paper(self, dt):
         """What the paper shows this frame. The shown side follows the
@@ -378,11 +386,11 @@ class SandMode:
         f.step(small, m, dt)
 
         self.level, drive = S.motion_drive(f.energy, m)
-        snd = self._sound(audio_levels)
+        snd = self._sound(audio_levels, dt)
         if snd is not None:
             sdrive, pitch, amp = snd
             drive = np.maximum(drive, np.float32(sdrive))
-            pos = S.ladder_pos(max(sdrive, self.level), pitch)
+            pos = S.ladder_pos(self.level, pitch)
         else:
             pos = S.ladder_pos(self.level)
         pair = S.PAIRS[self.ladder.step(pos, dt)]
