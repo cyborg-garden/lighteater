@@ -47,7 +47,12 @@ void main() {
   vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
   float y = r.y + 0.3 * r.x * r.x + 0.08 * sin(TAU * u_drift);
   float upper = 0.5 * (1.0 - smoothstep(-0.9, 0.1, y)) + 2.2 * band(y, -0.5, 0.12);
-  float horizon = 3.0 * band(y, -0.05, 0.03);
+  // the horizon is a sharp line on a slope. On metal facing the viewer it
+  // is wide and dim, so a flat chest the drift carries it over takes a
+  // soft glow, not speckle from the grain of its surface
+  float slope = 1.0 - n.z;
+  float sloped = smoothstep(0.002, 0.02, slope);
+  float horizon = mix(0.15, 3.0, sloped) * band(y, -0.05, mix(0.2, 0.03, sloped));
   float lower = 0.45 * band(y, 0.45, 0.25);
   vec3 warm = mix(u_tint, u_filmA, u_sheen);
   vec3 cool = mix(u_tint, u_filmB, u_sheen);
@@ -56,7 +61,6 @@ void main() {
 
   // thin film: the phase runs with the angle, so the fringes ring the
   // slopes and the silhouette; Sheen spreads them inward from the rim
-  float slope = 1.0 - n.z;
   float ph = 0.15 + (3.0 + 9.0 * u_sheen) * slope + u_film + 0.5 * metal;
   vec3 two = mix(u_filmA, u_filmB, 0.5 + 0.5 * cos(TAU * ph));
   vec3 rain = 0.5 + 0.5 * cos(TAU * (ph + vec3(0.0, 0.33, 0.67)));

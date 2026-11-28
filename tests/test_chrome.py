@@ -494,6 +494,35 @@ def test_every_look_steps_in_without_a_colour_wash(look):
     assert float(_lum(frames[-1]).mean()) > 0.03, "the performer did appear"
 
 
+def test_a_flat_chest_held_through_a_drift_cycle_stays_smooth():
+    """A broad, evenly lit torso held still with fresh sensor noise, for
+    longer than one cycle of the light's drift: at every phase its inside
+    stays a smooth cast. The sharp horizon used to cross the flat metal
+    once a cycle and print the surface's grain on it as white speckle."""
+    assert 1.0 / C.CHROME["drift_hz"] < 30.0
+    res = (384, 216)
+    frame = np.full((180, 320, 3), 18, np.uint8)
+    cv2.ellipse(frame, (160, 95), (70, 80), 0, 0, 360, (150, 150, 150), -1)
+    inner = np.zeros((res[1], res[0]), np.uint8)
+    cv2.ellipse(inner, (res[0] // 2, res[1] * 95 // 180), (res[0] // 8, res[1] // 4),
+                0, 0, 360, 1, -1)
+    rng = np.random.default_rng(3)
+    m = _mode(res=res, cr_fold_idx=0)
+    detail, mean = [], []
+    try:
+        for i in range(int(31 / DT)):
+            f = np.clip(frame + rng.normal(0, 3, frame.shape), 0, 255).astype(np.uint8)
+            out = m.step(f, None, DT)
+            if i >= int(3 / DT) and i % 10 == 0:
+                lum = _lum(out.astype(np.float32)).astype(np.float32)
+                detail.append(float(np.abs(cv2.Laplacian(lum, cv2.CV_32F))[inner > 0].mean()))
+                mean.append(float(lum[inner > 0].mean()))
+    finally:
+        m.stop()
+    assert max(detail) < 0.02, max(detail)
+    assert max(mean) < 0.45, max(mean)
+
+
 def test_a_camera_exposure_jump_is_not_a_flash():
     f, _ = body()
     bright = np.clip(f.astype(np.float32) * 1.8, 0, 255).astype(np.uint8)
