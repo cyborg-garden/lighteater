@@ -95,12 +95,18 @@ def test_faint_motion_and_the_floor_track_nothing():
 
 
 def test_a_flicker_of_motion_never_shows_a_box():
-    """A mover seen for under `birthFrames` frames is noise, not a body."""
+    """A burst of motion three frames long (a tenth of a second at 30 fps)
+    is noise, not a body: no box shows. The burst is fixed here, not read
+    from WEB, so lowering birthFrames under 4 fails this test."""
     t = WebTracker()
     for i in range(200):
-        e = _blob(100, 60) if i % 20 < WEB["birthFrames"] - 1 else np.zeros((FH, FW), np.float32)
+        e = _blob(100, 60) if i % 20 < 3 else np.zeros((FH, FW), np.float32)
         t.step(e, 0.0, DT)
         assert not [k for k in t.tracks if k.alpha > 0.0], i
+    # and the same blob held still on screen does show, so the scene is real
+    for _ in range(10):
+        t.step(_blob(100, 60), 0.0, DT)
+    assert [k for k in t.tracks if k.alpha > 0.0]
 
 
 # ----- the mode (GPU) -------------------------------------------------------
