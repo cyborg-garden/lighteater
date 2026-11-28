@@ -698,7 +698,8 @@ class Host:
         return self.mosh.plan(frame, dt, _mosh.LADDER[idx],
                               float(getattr(ui, "mosh_melt", _mosh.DEFAULT_MELT)),
                               float(getattr(ui, "mosh_hold", _mosh.DEFAULT_HOLD)),
-                              w, h, freeze, wipe)
+                              w, h, freeze, wipe,
+                              bool(getattr(self.mode, "MOSH_SOFT", False)))
 
     # ----- mode switching (DESIGN.md §3 / §8 step 8) -----
     def request_mode(self, mode_id):

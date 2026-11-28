@@ -292,6 +292,9 @@ class PhysarumMode:
     accent = ACCENT
     accepts_still = False
     blurb = "slime-mold veins\neat the light"
+    # the SIGNAL rack's MOSH tears this soft picture with frayed edges and a
+    # stronger bleed (dtouch.mosh), so a torn patch melts into the veins
+    MOSH_SOFT = True
 
     # option lists the shell's panel walker needs
     palettes = list(PALETTES_PH)

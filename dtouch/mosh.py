@@ -21,7 +21,13 @@ across each other. A block still for Hold seconds, plus its own share of
 SPREAD_S, shows the live picture again. A moving block also shows the live
 picture on its style's bleed of its pixels each frame, in short streaks
 along each row (DASH_ROWS), a different scatter of them every frame, so you
-show through your own smear and the drag pulls the streaks out. Every pixel is
+show through your own smear and the drag pulls the streaks out.
+
+A mode with a soft picture (Physarum's veins) asks for a soft tear
+(`MOSH_SOFT` on the mode): each pixel takes the block a hashed offset of
+up to a block lands it in, so torn patches have frayed edges instead of
+box edges, and it bleeds SOFT_BLEED times as much, so a torn patch keeps
+melting back into the moving picture. Every pixel is
 either the live picture or the torn one, never a mix, so a two-tone mode
 (Dither) stays two-tone. Whole pixels, whole ticks and an integer hash keep
 the backends exact.
@@ -54,6 +60,8 @@ STYLES = {
 }
 MIN_BLOCK = 4                 # output pixels: the finest a block gets
 DASH_ROWS = 30                # a bleed streak is the picture's height / this
+SOFT_BLEED = 3.0              # a soft tear's bleed, times its style's
+SOFT_CELL = 4                 # a soft tear frays in cells of a block / this
 MELT = (0.2, 3.0)             # how far motion drags, times the flow
 HOLD = (0.3, 6.0)             # seconds still before blocks return
 DEFAULT_MELT = 2.0
@@ -148,6 +156,39 @@ def bleed_offset(salt):
     return (int(salt) * 157) & 255
 
 
+def ragged_blocks(h, w, block, ragged, cell=1):
+    """Each pixel's block (bx, by int32 planes, h x w) with the grid's
+    edges frayed: the pixel is moved by an offset of at most `ragged`
+    pixels each way, one offset per `cell` x `cell` cell from an integer
+    hash (as mosh.frag computes it), clamped inside the picture, and takes
+    the block it lands in. `ragged` 0 is the plain grid."""
+    cell = max(1, int(cell))
+    key = (h, w, block, ragged, cell)
+    g = _RAGGED_CACHE.get(key)
+    if g is None:
+        ys, xs = np.mgrid[0:h, 0:w]
+        if ragged > 0:
+            v = ((((xs // cell).astype(np.uint32) * np.uint32(0x2C1B3C6D))
+                  ^ ((ys // cell).astype(np.uint32) * np.uint32(0x297A2D39)))
+                 + np.uint32(0x9E3779B9))
+            v ^= v >> np.uint32(16)
+            v *= np.uint32(0x7FEB352D)
+            v ^= v >> np.uint32(15)
+            v *= np.uint32(0x846CA68B)
+            v ^= v >> np.uint32(16)
+            span = np.uint32(2 * ragged + 1)
+            jx = ((((v >> np.uint32(8)) & np.uint32(255)) * span) >> np.uint32(8))
+            jy = (((v >> np.uint32(24)) * span) >> np.uint32(8))
+            xs = np.clip(xs + jx.astype(np.int32) - ragged, 0, w - 1)
+            ys = np.clip(ys + jy.astype(np.int32) - ragged, 0, h - 1)
+        g = ((xs // block).astype(np.int32), (ys // block).astype(np.int32))
+        if len(_RAGGED_CACHE) >= 4:
+            _RAGGED_CACHE.pop(next(iter(_RAGGED_CACHE)))
+        _RAGGED_CACHE[key] = g
+    return g
+
+
+_RAGGED_CACHE = {}
 _HASH_CACHE = {}
 _GRID_CACHE = {}
 
@@ -245,14 +286,17 @@ def bleed_weight(bleed, dt):
 
 
 def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
-         freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1):
+         freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1,
+         ragged=0, cell=1):
     """One frame of MOSH. `prev` is the last torn picture and `live` this
     frame's picture (RGB uint8, h x w); `timer` (uint8, bh x bw) counts each
     block's still ticks; `flow` is the shared flow (uv per second, any grid
     size); `ticks` is how many TICK_HZ ticks this frame closed (an int);
     `bleed` is a whole 0..256 weight (bleed_weight); `salt` picks this
     frame's scatter of bleeding streaks (bleed_offset), each `dash` pixels
-    long (pixel_hash).
+    long (pixel_hash). `ragged` and `cell` fray the grid (ragged_blocks):
+    each pixel is drawn by the block its offset lands in, while each
+    block's timer stays its own.
 
     Each block takes the longest drag within `reach` blocks (mosh_reach)
     and moves when any of those blocks' centres moves. A moving block starts
@@ -277,8 +321,14 @@ def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
     if healed.all():
         return live.copy(), timer
 
-    def px(a):
-        return np.repeat(np.repeat(a, block, 0), block, 1)[:h, :w]
+    if ragged > 0:
+        rbx, rby = ragged_blocks(h, w, block, ragged, cell)
+
+        def px(a):
+            return a[rby, rbx]
+    else:
+        def px(a):
+            return np.repeat(np.repeat(a, block, 0), block, 1)[:h, :w]
 
     if vx.any() or vy.any():
         gx, gy = _grid(h, w)
@@ -294,7 +344,8 @@ def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
     if bleed > 0 and bleeding.any():
         # only the rows of blocks that bleed
         rows = np.flatnonzero(bleeding.any(axis=1))
-        y0, y1 = rows[0] * block, min(h, (rows[-1] + 1) * block)
+        y0 = max(0, rows[0] * block - ragged)
+        y1 = min(h, (rows[-1] + 1) * block + ragged)
         mask = px(bleeding.astype(np.uint8))[y0:y1]
         if bleed < 256:
             # uint8 wraps: (rank - offset) mod 256
@@ -358,6 +409,8 @@ class MoshPlan:
     freeze: bool = False
     wipe: Optional[Tuple[float, float, float]] = None
     dash: int = 1                  # output pixels: a bleed streak's length
+    ragged: int = 0                # output pixels the grid frays (0: crisp)
+    cell: int = 1                  # output pixels: one fray offset's cell
 
 
 class RackMosh:
@@ -424,9 +477,10 @@ class RackMosh:
         return np.clip((luma - lo) * np.float32(g) + lo, 0.0, 1.0)
 
     def plan(self, camera_bgr, dt, style, melt, hold, out_w, out_h,
-             freeze=False, wipe=None):
+             freeze=False, wipe=None, soft=False):
         """Read the camera once (cropped to the output's aspect) and return
-        this frame's MoshPlan for an `out_w` x `out_h` picture."""
+        this frame's MoshPlan for an `out_w` x `out_h` picture. `soft` asks
+        for a soft tear: frayed edges and SOFT_BLEED times the bleed."""
         dt = clamp_dt(dt)
         s = style_of(style)
         luma = flow_luma(cover_crop(camera_bgr, out_w / out_h))
@@ -450,8 +504,11 @@ class RackMosh:
                         dt=dt, ticks=ticks,
                         melt=float(np.clip(melt, *MELT)) * float(s["melt"]),
                         hold=float(np.clip(hold, *HOLD)), block=block, reach=reach,
-                        bleed=bleed_weight(s["bleed"], dt), freeze=bool(freeze),
-                        wipe=wipe, dash=max(1, int(round(out_h / float(DASH_ROWS)))))
+                        bleed=bleed_weight(s["bleed"] * (SOFT_BLEED if soft else 1.0), dt),
+                        freeze=bool(freeze), wipe=wipe,
+                        dash=max(1, int(round(out_h / float(DASH_ROWS)))),
+                        ragged=block if soft else 0,
+                        cell=max(1, block // SOFT_CELL) if soft else 1)
 
     def apply(self, live, plan):
         """The numpy backend: tear `live` (RGB uint8) by `plan`; returns the
@@ -464,7 +521,7 @@ class RackMosh:
         out, self.timer = mosh(self.prev, self.timer, live, plan.flow, plan.dt,
                                plan.ticks, plan.melt, plan.hold, plan.block,
                                plan.freeze, plan.wipe, plan.bleed, plan.reach,
-                               plan.seq, plan.dash)
+                               plan.seq, plan.dash, plan.ragged, plan.cell)
         self.prev = out
         self.last_seq = plan.seq
         return out

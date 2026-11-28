@@ -263,6 +263,8 @@ class SignalRackGL:
         p["u_bleed"].value = int(mp.bleed)
         p["u_salt"].value = int(mp.seq) & 0xFFFF
         p["u_dash"].value = int(mp.dash)
+        p["u_ragged"].value = int(mp.ragged)
+        p["u_cell"].value = int(mp.cell)
         src_tex.use(0)
         self.tex_flow.use(2)
         fresh = (mp.fresh or self._mosh_seq != mp.seq - 1

@@ -14,7 +14,9 @@
 // it shows the live picture again. A moving block shows the live picture
 // on the pixels whose bleed rank, turned by this frame's offset, is under
 // u_bleed: each pixel is live or torn, never a blend. A rank belongs to a
-// streak of u_dash pixels along the row.
+// streak of u_dash pixels along the row. With u_ragged > 0 the grid frays:
+// each pixel is drawn by the block a hashed offset (one per u_cell cell)
+// lands it in, while each block's alpha keeps its own timer.
 // Texel space throughout: row 0 is the image top, as uploaded. Kept inside
 // GLSL 3.30 and ES 3.00 (tests/test_mosh.py lints it).
 uniform sampler2D u_bent;    // this frame's picture (RGBA8)
@@ -35,6 +37,8 @@ uniform vec3 u_wipe;         // uv centre and radius in frame heights; z <= 0 is
 uniform int u_bleed;         // 0..256: the share of a moving block's pixels that show live
 uniform int u_salt;          // this frame's scatter of bleeding streaks (bleed_offset)
 uniform int u_dash;          // output pixels: a bleed streak's length
+uniform int u_ragged;        // output pixels the grid frays; 0 keeps it crisp
+uniform int u_cell;          // output pixels: one fray offset's cell
 layout(location = 0) out vec4 o;
 
 float hash(vec3 p) {
@@ -69,13 +73,27 @@ ivec2 drag(ivec2 b, out bool moving) {
   return ivec2(floor(f * vec2(u_size) * (u_dt * u_melt) + 0.5));
 }
 
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
-  ivec2 b = p / u_block;
+// A pixel's fray offset, each way up to u_ragged: dtouch/mosh.py
+// ragged_blocks, one hash per u_cell x u_cell cell.
+ivec2 fray(ivec2 p) {
+  uvec2 c = uvec2(p / u_cell);
+  uint v = ((c.x * 0x2C1B3C6Du) ^ (c.y * 0x297A2D39u)) + 0x9E3779B9u;
+  v ^= v >> 16u;
+  v *= 0x7FEB352Du;
+  v ^= v >> 15u;
+  v *= 0x846CA68Bu;
+  v ^= v >> 16u;
+  uint span = uint(2 * u_ragged + 1);
+  return ivec2(int((((v >> 8u) & 255u) * span) >> 8u),
+               int(((v >> 24u) * span) >> 8u)) - u_ragged;
+}
+
+// Block b this frame: its drag after the reach (v), whether it moves, its
+// still ticks (t) and whether those reach its threshold (healed).
+void block_state(ivec2 b, out ivec2 v, out bool moving, out int t, out bool healed) {
   ivec2 c = min(b * u_block + u_block / 2, u_size - 1);
   ivec2 nb = (u_size + u_block - 1) / u_block;
-  bool moving;
-  ivec2 v = drag(b, moving);
+  v = drag(b, moving);
   int best = v.x * v.x + v.y * v.y;
   for (int dy = -u_reach; dy <= u_reach; dy++) {
     for (int dx = -u_reach; dx <= u_reach; dx++) {
@@ -93,7 +111,7 @@ void main() {
     }
   }
 
-  int t = int(floor(texelFetch(u_prev, b * u_block, 0).a * 255.0 + 0.5));
+  t = int(floor(texelFetch(u_prev, b * u_block, 0).a * 255.0 + 0.5));
   if (u_freeze == 0) t = min(t + u_ticks, 255);
   if (moving) t = 0;
   if (u_wipe.z > 0.0) {
@@ -103,10 +121,26 @@ void main() {
     if (d.x * d.x + d.y * d.y < u_wipe.z * u_wipe.z) t = 255;
   }
   float thr = (u_hold + u_spread * hash(vec3(float(b.x), float(b.y), 41.0))) * u_tickHz;
+  healed = float(t) >= thr;
+}
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 b = p / u_block;
+  ivec2 v;
+  bool moving;
+  int t;
+  bool healed;
+  block_state(b, v, moving, t, healed);
+  int own = t;                         // this block's timer, kept in alpha
+  if (u_ragged > 0) {
+    ivec2 f = clamp(p + fray(p), ivec2(0), u_size - 1) / u_block;
+    if (f != b) block_state(f, v, moving, t, healed);
+  }
 
   vec4 live = texelFetch(u_bent, p, 0);
   vec3 rgb = live.rgb;
-  if (float(t) < thr) {
+  if (!healed) {
     ivec2 q = clamp(p - v, ivec2(0), u_size - 1);
     rgb = texelFetch(u_prev, q, 0).rgb;
     if (moving && u_bleed > 0) {
@@ -114,5 +148,5 @@ void main() {
       if (int((rank(p) - off) & 255u) < u_bleed) rgb = live.rgb;
     }
   }
-  o = vec4(rgb, float(t) / 255.0);
+  o = vec4(rgb, float(own) / 255.0);
 }

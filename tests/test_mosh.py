@@ -237,6 +237,45 @@ def test_the_bleed_comes_in_short_streaks_along_each_row():
     assert RackMosh().plan(cam, DT, "tear", 2.0, 1.5, 3840, 2160).dash == 72
 
 
+def test_ragged_blocks_fray_the_grid_by_whole_cells():
+    """A frayed pixel takes the block a hashed offset of at most `ragged`
+    pixels lands in, one offset per cell; ragged 0 is the plain grid."""
+    block, ragged, cell = 16, 16, 4
+    bx0, by0 = MO.ragged_blocks(H, W, block, 0, cell)
+    ys, xs = np.mgrid[0:H, 0:W]
+    assert np.array_equal(bx0, xs // block) and np.array_equal(by0, ys // block)
+    bx, by = MO.ragged_blocks(H, W, block, ragged, cell)
+    # the block it takes lies within `ragged` pixels of the pixel
+    assert (bx * block <= np.minimum(xs + ragged, W - 1)).all()
+    assert ((bx + 1) * block > np.maximum(xs - ragged, 0)).all()
+    assert (by * block <= np.minimum(ys + ragged, H - 1)).all()
+    assert ((by + 1) * block > np.maximum(ys - ragged, 0)).all()
+    moved = (bx != bx0) | (by != by0)
+    assert 0.2 < moved.mean() < 0.8, moved.mean()
+
+
+def test_a_soft_tear_has_frayed_edges_not_a_box():
+    """One torn block on a soft mode: the torn pixels spill past the
+    block's square and leave holes inside it, so its edge is ragged."""
+    block = 16
+    prev = np.zeros((H, W, 3), np.uint8)
+    live = np.full((H, W, 3), 255, np.uint8)
+    bw, bh, _, _ = mosh_blocks(W, H, block)
+    timer = np.full((bh, bw), MO.TIMER_MAX, np.uint8)
+    timer[5, 9] = 0                        # the one torn, still block
+    flow = np.zeros((FLOW_H, FLOW_W, 2), np.float32)
+    crisp, _ = mosh(prev, timer, live, flow, DT, 0, 1.2, 1.5, block)
+    torn = crisp[..., 0] == 0
+    box = np.zeros((H, W), bool)
+    box[5 * block:6 * block, 9 * block:10 * block] = True
+    assert np.array_equal(torn, box)
+    soft, _ = mosh(prev, timer, live, flow, DT, 0, 1.2, 1.5, block,
+                   ragged=block, cell=4)
+    torn = soft[..., 0] == 0
+    assert (torn & ~box).sum() > 0.2 * box.sum()
+    assert (box & ~torn).sum() > 0.2 * box.sum()
+
+
 def test_held_still_blocks_keep_their_smear_and_take_no_bleed():
     """Only moving blocks bleed: a torn block that holds still (or is
     frozen by a closed pinch) stays exactly as torn until its threshold."""
@@ -508,11 +547,12 @@ def test_a_still_room_is_exactly_the_mode_with_mosh_on(mode_id, tmp_path, monkey
 
 # Share of the picture MOSH changes at a glance, median over the moving
 # frames, per mode: about two thirds of what tear and shatter measure here
-# (particles 0.046 / 0.050, dither 0.093 / 0.083, physarum 0.17 / 0.15,
-# bender 0.12 / 0.11). Particles draws a mostly black picture, so less of
+# (particles 0.047 / 0.050, dither 0.090 / 0.080, physarum 0.115 / 0.093,
+# bender 0.12 / 0.10). Particles draws a mostly black picture, so less of
 # its frame has anything to tear. Dither's two tones agree on about half
 # their pixels wherever they tear, so it counts about half its torn area.
-ANSWER_FLOOR = {"particles": 0.03, "dithergirl": 0.055, "physarum": 0.10,
+# Physarum's soft tear bleeds faster, so its torn patches show less.
+ANSWER_FLOOR = {"particles": 0.03, "dithergirl": 0.053, "physarum": 0.06,
                 "bender": 0.07}
 
 
@@ -557,6 +597,32 @@ def test_mosh_adds_no_flash(mode_id, tmp_path, monkeypatch):
     calm = [scene.frame(i * DT) for i in range(90)]
     on = _host_run(mode_id, calm, tmp_path, monkeypatch, ui={"mosh_idx": 2})
     assert _jumps([_lum(o) for o in on]) <= 3 * len(on) / 30.0
+
+
+def test_physarum_asks_for_a_soft_tear_and_bender_a_crisp_one(tmp_path, monkeypatch):
+    """A soft picture (Physarum's veins) tears with frayed edges and a
+    stronger bleed, so a torn patch melts into the veins instead of
+    sitting on them as a box; Circuit Bender keeps the crisp grid."""
+    scene = DancerScene(cam=DANCER_CAM)
+    frames = [scene.frame(i * DT) for i in range(4)]
+    plans = {}
+    for mode_id in ("physarum", "bender", "dithergirl"):
+        seen = []
+
+        def spy(host, seen=seen):
+            real = host._plan_mosh
+
+            def wrapped(frame, dt):
+                p = real(frame, dt)
+                seen.append(p)
+                return p
+            host._plan_mosh = wrapped
+        _host_run(mode_id, frames, tmp_path, monkeypatch, ui={"mosh_idx": 1}, spy=spy)
+        plans[mode_id] = [p for p in seen if p is not None][-1]
+    soft, crisp = plans["physarum"], plans["bender"]
+    assert crisp.ragged == 0 and plans["dithergirl"].ragged == 0
+    assert soft.ragged == soft.block and soft.cell == max(1, soft.block // 4)
+    assert soft.bleed > crisp.bleed
 
 
 def test_dither_stays_two_tone_with_mosh_on(tmp_path, monkeypatch):
@@ -717,7 +783,8 @@ def test_mosh_frag_stays_inside_glsl_es_300():
 
 
 def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
-              freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1):
+              freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1,
+              ragged=0, cell=1):
     from dtouch.rack_gl import load_rack_shader
     h, w = live.shape[:2]
     fh, fw = flow.shape[:2]
@@ -743,7 +810,8 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
                     ("u_spread", float(MO.SPREAD_S)), ("u_tickHz", float(MO.TICK_HZ)),
                     ("u_freeze", int(bool(freeze))), ("u_wipe", tuple(map(float, wp))),
                     ("u_bleed", int(bleed)), ("u_salt", int(salt) & 0xFFFF),
-                    ("u_dash", int(dash))):
+                    ("u_dash", int(dash)), ("u_ragged", int(ragged)),
+                    ("u_cell", int(cell))):
         assert name in prog, name
         prog[name].value = v
     tri = ctx.buffer(np.array([-1, -1, 3, -1, -1, 3], np.float32).tobytes())
@@ -760,17 +828,20 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
     return px[..., :3].copy(), per.copy()
 
 
-@pytest.mark.parametrize("block,melt,hold,ticks,freeze,wipe,bleed,reach,salt,dash", [
-    (16, 1.2, 1.5, 1, False, None, 0, 1, 0, 1),
-    (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30), 2, 7, 1),
-    (32, 0.2, 6.0, 0, True, None, 200, 1, 65535, 5),
-    (13, 3.0, 1.0, 1, False, None, 26, 2, 70001, 3),
-    (16, 1.5, 1.5, 1, False, None, 256, 1, 9, 1),
-    (12, 1.8, 1.5, 1, False, None, 60, 1, 31, 7),
+@pytest.mark.parametrize("block,melt,hold,ticks,freeze,wipe,bleed,reach,salt,dash,"
+                         "ragged,cell", [
+    (16, 1.2, 1.5, 1, False, None, 0, 1, 0, 1, 0, 1),
+    (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30), 2, 7, 1, 0, 1),
+    (32, 0.2, 6.0, 0, True, None, 200, 1, 65535, 5, 0, 1),
+    (13, 3.0, 1.0, 1, False, None, 26, 2, 70001, 3, 0, 1),
+    (16, 1.5, 1.5, 1, False, None, 256, 1, 9, 1, 0, 1),
+    (12, 1.8, 1.5, 1, False, None, 60, 1, 31, 7, 0, 1),
+    (16, 2.2, 1.5, 1, False, (0.3, 0.4, 0.2), 60, 1, 5, 4, 16, 4),
+    (9, 2.9, 0.4, 2, False, None, 120, 2, 77, 3, 5, 2),
 ])
 def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, ticks,
                                                     freeze, wipe, bleed, reach, salt,
-                                                    dash):
+                                                    dash, ragged, cell):
     dt = 1 / 30
     rng = np.random.default_rng(block)
     w, h = 150, 86
@@ -784,9 +855,9 @@ def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, t
     frac = drag - np.floor(drag)
     flow[np.any(np.abs(frac - 0.5) < 0.02, axis=-1)] *= np.float32(0.9)
     cpu, cpu_t = mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
-                      freeze, wipe, bleed, reach, salt & 0xFFFF, dash)
+                      freeze, wipe, bleed, reach, salt & 0xFFFF, dash, ragged, cell)
     gpu, gpu_t = _gpu_mosh(gl_ctx, prev, timer, live, flow, dt, ticks, melt, hold,
-                           block, freeze, wipe, bleed, reach, salt, dash)
+                           block, freeze, wipe, bleed, reach, salt, dash, ragged, cell)
     assert np.array_equal(gpu_t, cpu_t)
     assert np.array_equal(gpu, cpu)
     assert not np.array_equal(cpu, prev)
