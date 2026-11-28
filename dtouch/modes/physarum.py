@@ -41,8 +41,9 @@ sigil looks) puts a pen in the ink: a pinched fingertip (or any index
 fingertip, as "finger") writes a tapering brush line, the ink's fold makes
 it a sigil, and the slime grows along it and eats it (dtouch.alive
 pen_step, shaders/alive/pen.frag). With no hands, or the pen off, the ink is
-exactly the look without it. Their camera ground is eased (VIDEO_CALM), so a
-strobing room cannot flash through them.
+exactly the look without it. They are calm by design (CALM): the camera
+ground is eased, so a strobing room cannot flash through them, and a fold
+that follows the performer dissolves instead of cutting.
 
 Two engines run the same model behind the same contract: the GPU field
 (dtouch.physarum_gl — millions of agents on the full grid, moderngl
@@ -198,13 +199,15 @@ INK_LOOKS = ("inkblot",) + AIR_LOOKS
 # with one of WEB_SKIP_KEYS, out of the looks.json the site vendors; and
 # the autopilot leaves them out while they cannot write (auto_skip).
 WEB_SKIP_KEYS = ("pen",)
-# A look with video_calm (the air looks) shows the camera ground calm, by
-# design and not by the shell's limiter: the feed eases toward each new
-# frame over `ease` seconds, so a strobing room or a cut in the light
-# moves the ground a little each frame and never flashes it, and on the
-# molten pool the veil is `mix` times as bright as the Video mix slider
-# says. The paper's grey print reads the same eased feed.
-VIDEO_CALM = {"ease": 0.5, "mix": 0.7}
+# A look with calm (the air looks) is calm by design, not by the shell's
+# limiter. The camera ground eases toward each new frame over `ease`
+# seconds, so a strobing room or a cut in the light moves the ground a
+# little each frame and never flashes it; on the molten pool the veil is
+# `mix` times as bright as the Video mix slider says; the paper's grey
+# print reads the same eased feed. And when the fold's source moves to
+# follow the performer (fold_side) the picture dissolves from the old
+# fold to the new one over `fold` seconds instead of cutting.
+CALM = {"ease": 0.5, "mix": 0.7, "fold": 0.4}
 # The CPU fallback does not run the fractal veins (fractal_available() is
 # the GPU engine only). Its budget is already spent (~21 ms/frame for 100k
 # agents on the 576 grid), and the look is carried by passes numpy cannot
@@ -377,7 +380,7 @@ class PhysarumMode:
                              fractal_on=LOOK_FRACTAL["molten sigil"],
                              video_bg=True, ink_fold=6,
                              pen="finger", pen_weight=0.6, pen_dry=8.0, pen_feed=0.7,
-                             video_calm=True),
+                             calm=True),
         # inkblot with a pen in it: a pinch writes a brush line in the
         # air, folded into a sigil the slime grows along and eats (AIR_LOOKS)
         "air sigil": dict(point_bg="veins", point_fg="fingers", palette="violet",
@@ -386,7 +389,7 @@ class PhysarumMode:
                           fractal=LOOK_FRACTAL["air sigil"], fractal_on=LOOK_FRACTAL["air sigil"],
                           video_bg=True, ink_paper=True, ink_fold=4,
                           pen="pinch", pen_weight=0.5, pen_dry=6.0, pen_feed=0.5,
-                          video_calm=True),
+                          calm=True),
         # any fingertip in view writes, thin and quick, mirrored once: a
         # trace of how the hands moved, for a dancer who never pinches
         "air trace": dict(point_bg="veins", point_fg="fingers", palette="violet",
@@ -395,7 +398,7 @@ class PhysarumMode:
                           fractal=LOOK_FRACTAL["air trace"], fractal_on=LOOK_FRACTAL["air trace"],
                           video_bg=True, ink_paper=True, ink_fold=2,
                           pen="finger", pen_weight=0.3, pen_dry=3.0, pen_feed=0.3,
-                          video_calm=True),
+                          calm=True),
     }
 
     # The autopilot may re-cast onto the ink looks too (the owner's call,
@@ -541,9 +544,15 @@ class PhysarumMode:
         # follows the performer (fold_side).
         self.ink_paper = False
         self.ink_fold = 0
-        # the camera ground eased (VIDEO_CALM) while a look asks for it
-        self.video_calm = False
+        # calm (CALM) while a look asks for it: the eased camera ground, and
+        # the fold's dissolve (the last frame drawn, the frame it dissolves
+        # from, how far in, the fold that frame was drawn with)
+        self.calm = False
         self._calm_cam = None
+        self._calm_last = None
+        self._calm_from = None
+        self._calm_t = 0.0
+        self._calm_fold = None
         self._frame_dt = 1.0 / 30.0
         self._fold = FOLD_START
         self._fold_fresh = False     # a fold just turned on: snap to the performer
@@ -962,8 +971,8 @@ class PhysarumMode:
         if fold and fold != self.ink_fold:
             self._fold_fresh = True
         self.ink_fold = fold
-        # the calm camera ground rides the look too (the air looks)
-        self.video_calm = cfg.get("video_calm") is True
+        # calm (CALM) rides the look too (the air looks)
+        self.calm = cfg.get("calm") is True
         # a look of the performer's own: no ink landing to undo or still to do
         self._ink_landed = None
         self._land_wanted = False
@@ -1479,6 +1488,7 @@ class PhysarumMode:
         if (self.engine == "gl" and pal != "video" and self.alive_enabled
                 and self._gov_level < 1 and pf.alive_display()):
             out = self._step_ink(pf, pal, frame_bgr, rw, rh)
+            out = self._fold_dissolve(out)
             if out is not None:
                 samp = pf.lum_sample()
                 if samp is not None:
@@ -1588,11 +1598,11 @@ class PhysarumMode:
             # the desktop's one video toggle reads as the browser's veil:
             # the feed through the palette, as bright as the mix slider says
             bg = "veil"
-            if self.video_calm:
+            if self.calm:
                 cam = self._calm_ground(cam)
                 if not self.ink_paper:
-                    mix *= VIDEO_CALM["mix"]
-        if cam is None or not self.video_calm:
+                    mix *= CALM["mix"]
+        if cam is None or not self.calm:
             self._calm_cam = None
         if self._rack_gl_ok and self.host is not None and bool(self._ui("glitch", False)):
             self._ink_none = False
@@ -1606,15 +1616,38 @@ class PhysarumMode:
             self.ink_frames += 1
         return img
 
+    def _fold_dissolve(self, out):
+        """On a calm look, a move of the fold's source (it follows the
+        performer) is a dissolve over CALM's `fold` seconds from the last
+        frame drawn, never a cut. Elsewhere, and with nothing drawn, out
+        as it is."""
+        fold = (self.ink_fold, tuple(self._fold[:3]))
+        if not self.calm or out is None:
+            self._calm_last = self._calm_from = self._calm_fold = None
+            return out
+        last = self._calm_last
+        if (self._calm_fold is not None and fold != self._calm_fold and last is not None
+                and last.shape == out.shape):
+            self._calm_from, self._calm_t = last, 0.0
+        self._calm_fold = fold
+        if self._calm_from is not None:
+            self._calm_t += max(self._frame_dt, 0.0)
+            a = 1.0 - self._calm_t / CALM["fold"]
+            if a <= 0.0 or self._calm_from.shape != out.shape:
+                self._calm_from = None
+            else:
+                out = cv2.addWeighted(self._calm_from, a, out, 1.0 - a, 0.0)
+        self._calm_last = out.copy()
+        return out
+
     def _calm_ground(self, cam):
-        """The camera ground eased toward this frame over VIDEO_CALM's
-        `ease` (VIDEO_CALM above): a first frame, or a new size, starts
-        from itself."""
+        """The camera ground eased toward this frame over CALM's `ease`
+        (CALM above): a first frame, or a new size, starts from itself."""
         held = self._calm_cam
         if held is None or held.shape != cam.shape:
             self._calm_cam = cam.astype(np.float32)
             return cam
-        k = 1.0 - float(np.exp(-max(self._frame_dt, 0.0) / VIDEO_CALM["ease"]))
+        k = 1.0 - float(np.exp(-max(self._frame_dt, 0.0) / CALM["ease"]))
         cv2.accumulateWeighted(cam, held, k)
         return held.astype(np.uint8)
 

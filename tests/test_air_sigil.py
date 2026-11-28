@@ -563,9 +563,9 @@ def test_the_air_looks_are_ink_looks_and_the_old_ones_are_untouched():
         assert cfg["fractal"] == cfg["fractal_on"] == LOOK_FRACTAL[name] > 0
     sigil = PhysarumMode.BUILTIN["air sigil"]
     assert {k: v for k, v in sigil.items()
-            if not k.startswith("pen") and k != "video_calm"} == ink
-    assert all(PhysarumMode.BUILTIN[n]["video_calm"] is True for n in AIR_LOOKS)
-    assert not any("video_calm" in PhysarumMode.BUILTIN[n] for n in names[:6])
+            if not k.startswith("pen") and k != "calm"} == ink
+    assert all(PhysarumMode.BUILTIN[n]["calm"] is True for n in AIR_LOOKS)
+    assert not any("calm" in PhysarumMode.BUILTIN[n] for n in names[:6])
     assert sigil["pen"] == "pinch" and sigil["pen_dry"] == 6.0
     assert PhysarumMode().safe_look() == "veinwork"
 
@@ -666,7 +666,7 @@ def test_the_air_looks_stay_off_the_web():
     assert d["defaults"] == {k: v for k, v in PhysarumMode.DEFAULTS.items()
                              if not k.startswith("pen")}
     for look in d["builtin"].values():
-        assert not [k for k in look if k.startswith("pen") or k == "video_calm"]
+        assert not [k for k in look if k.startswith("pen") or k == "calm"]
 
 
 def _auto_posts(host, clock, n):
@@ -779,3 +779,34 @@ def test_a_strobing_room_does_not_strobe_an_air_look(tmp_path, look):
     tr = _transitions(lums)
     worst = max((sum(1 for k in tr if s <= k < s + 30) for s in range(len(lums))), default=0)
     assert worst <= 4, (look, worst, tr)
+
+
+@pytest.mark.parametrize("look", AIR_LOOKS)
+def test_a_fold_that_follows_the_performer_dissolves(tmp_path, look):
+    """The fold's source follows the performer (fold_side): when it moves,
+    the whole picture refolds. On an air look that is a short dissolve,
+    never a cut: the performer crossing the frame moves no frame's mean
+    luminance by 5%."""
+    host, _ = _booted(tmp_path)
+    m = host.mode
+    try:
+        if m.engine != "gl":
+            pytest.skip("no GL context available (CI)")
+        host.ui.hands = True
+        assert host._apply_look(look, PhysarumMode.BUILTIN[look])
+        lit = {}
+        for side, xs in (("left", slice(0, 64)), ("right", slice(128, 192))):
+            f = np.zeros((108, 192, 3), np.uint8)
+            f[:, xs] = 255
+            lit[side] = f
+        for _ in range(90):                     # 3 s on the left: settled, the hold over
+            m.step(lit["left"], None, 1 / 30)
+        seen, lums = [m._fold[:3]], []
+        for i in range(120):                    # then crosses to the right
+            lums.append(_lum(m.step(lit["right"], None, 1 / 30)[..., ::-1]))
+            seen.append(m._fold[:3])
+    finally:
+        m.really_stop()
+    assert len(set(seen)) > 1, "the fold never moved"
+    steps = [abs(b - a) for a, b in zip(lums, lums[1:])]
+    assert max(steps) < 0.05, (look, max(steps))
