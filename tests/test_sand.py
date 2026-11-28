@@ -197,6 +197,49 @@ def test_a_still_scene_settles_and_stays_calm():
     assert max(abs(b - a) for a, b in zip(lums, lums[1:])) < 0.02
 
 
+def _noisy(base, sigma, rng):
+    """`base` with Gaussian sensor noise of `sigma` (uint8 levels)."""
+    n = rng.normal(0.0, sigma, base.shape)
+    return np.clip(base.astype(np.float32) + n, 0, 255).astype(np.uint8)
+
+
+def _noisy_mode(matte):
+    try:
+        return _mode(matte=matte)
+    except Exception as e:                # no [person] extra on this machine
+        pytest.skip(f"{matte} matte unavailable: {e}")
+
+
+@pytest.mark.parametrize("matte", ["person", "luma", "motion", "auto"])
+def test_an_empty_silent_room_with_sensor_noise_stays_calm(matte):
+    """A real camera is never noiseless. On a flat wall the noise must not
+    carve grooves that change every frame (the luma matte boiled at about
+    eight levels a frame, ten times the perceptibility floor)."""
+    rng = np.random.default_rng(0)
+    m = _noisy_mode(matte)
+    if matte == "person" and m.matte_kind != "person":
+        pytest.skip("person matte unavailable")
+    room = np.full((234, 416, 3), 90, np.uint8)
+    frames = _run(m, 180, lambda i: _noisy(room, 2.0, rng))
+    tail = frames[60:]
+    steps = [_mad(a, b) for a, b in zip(tail, tail[1:])]
+    assert np.mean(steps) < 0.25, np.mean(steps)
+    assert max(steps) < FLOOR, max(steps)
+
+
+def test_a_still_body_in_sensor_noise_settles_and_stays_calm():
+    """A person standing still in front of a noisy camera: the portrait
+    grooves must hold still, not redraw themselves from the noise."""
+    rng = np.random.default_rng(1)
+    m = _mode()
+    m.mat = _FixedMatte(_figure_mask())
+    still = _still_frame()
+    frames = _run(m, 240, lambda i: _noisy(still, 3.0, rng))
+    tail = frames[-60:]
+    steps = [_mad(a, b) for a, b in zip(tail, tail[1:])]
+    assert np.mean(steps) < 0.25, np.mean(steps)
+
+
 # ----- 4. with sound it never settles --------------------------------------
 
 STEADY = {"amp": 0.5, "bass": 0.5, "mid": 0.4, "treble": 0.3}

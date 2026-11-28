@@ -75,11 +75,26 @@ SAND = {
     # share of the grid height)
     "level": 0.12,
     "level_reach": 0.10,
-    # how deep a moving body's basin is, against a still one's (1)
+    # how deep a moving body's basin is, against a still one's (1), and
+    # the flow unit's energy that counts as moving fully. A part of the
+    # matte that neither moves nor holds still (a flat, empty wall the
+    # matte took in, or a matte that only flickers with sensor noise) is
+    # no body at all
     "moving_body": 0.5,
+    "moving_full": 0.1,
     # inside a still body, how deep the picture's own edges are as grooves
     # (a share of the body's depth)
     "portrait": 0.35,
+    # the portrait reads a held copy of the luma: a cell follows the camera
+    # (over `portrait_tau` s) only by what it differs past `portrait_band`
+    # (luma 0..1). Sensor noise (a few levels in 255) stays inside the
+    # band, so under a still body the grooves hold still
+    "portrait_tau": 0.5,
+    "portrait_band": 0.03,
+    # the edge scale's floor: four times the mean slope of a normal frame
+    # is about 0.4 to 0.6 (luma 0..1, at the grid); a flat wall's noise is
+    # a tenth of that, so it is never scaled up past 1 / edge_floor
+    "edge_floor": 0.2,
     # how much of the plate a still body flattens inside itself
     "calm_inside": 1.0,
     # the plate rings this far around the performer (a share of the height)
@@ -320,16 +335,20 @@ def body_field(body, w, h, skirt=SAND["skirt"], core=SAND["core"]):
     return inside, reach
 
 
-def edge_field(luma, w, h):
+def edge_field(luma, w, h, floor=SAND["edge_floor"]):
     """The picture's edges at the grid, 0..1: the luma's slope, scaled so a
-    typical edge reads about 1 whatever the exposure. float32 (h, w)."""
-    g = cv2.resize(np.asarray(luma, np.float32), (w, h),
-                   interpolation=cv2.INTER_LINEAR)
+    typical edge reads about 1 whatever the exposure. The scale never goes
+    past 1 / `floor`, so a flat, noisy wall (whose slope is all sensor
+    noise) stays near 0 instead of being boosted to full-depth grooves.
+    float32 (h, w)."""
+    g = np.asarray(luma, np.float32)
+    if g.shape != (h, w):
+        g = cv2.resize(g, (w, h), interpolation=cv2.INTER_LINEAR)
     g = cv2.GaussianBlur(g, (0, 0), 0.8)
     gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
     mag = cv2.magnitude(gx, gy)
-    scale = 1.0 / (4.0 * float(mag.mean()) + 0.02)
+    scale = 1.0 / max(4.0 * float(mag.mean()), float(floor))
     return np.clip(mag * np.float32(scale), 0.0, 1.0)
 
 
@@ -420,6 +439,7 @@ class SandField:
         self.drive = np.float32(0.0)
         self.phase = 0.0
         self.V = np.zeros((self.h, self.w), np.float32)
+        self.luma_avg = None
 
     def total(self):
         return float(self.d.sum(dtype=np.float64))
@@ -442,8 +462,9 @@ class SandField:
 
         energy, charge: the flow unit's fields (any size, 0..1) or None.
         matte: the mode's matte (any size, 0..1) or None. With it, a moving
-        body still holds a shallow basin (SAND["moving_body"]) and a still
-        one a full one; without it the charge alone is the body.
+        body (the energy) holds a shallow basin (SAND["moving_body"]), a
+        still one (the charge) a full one, and a part that does neither
+        none; without it the charge alone is the body.
         flow: the flow unit's flow (uv per second, (h, w, 2)) or None.
         drive: how hard the plate is driven this frame, 0..1 (sound or
         motion): one number for the whole plate, or a map (any size) when
@@ -453,8 +474,10 @@ class SandField:
         sound: the sound level, 0..1 (slides the plate slowly).
         hands_v: the hands' potential (hand_field) or None.
         luma: the camera's luma (any size, 0..1) or None. Inside a still
-        body its edges are shallow grooves, so the sand inside draws the
-        body's own features (a face, the folds of a sleeve)."""
+        body the edges of a held copy of it (SAND["portrait_band"]) are
+        shallow grooves, so the sand inside draws the body's own features
+        (a face, the folds of a sleeve) and sensor noise does not redraw
+        them."""
         dt = max(float(dt), 0.0)
         w, h = self.w, self.h
         tau = SAND["drive_tau"]
@@ -477,7 +500,15 @@ class SandField:
                                (body.shape[1], body.shape[0]),
                                interpolation=cv2.INTER_AREA)
                 base = np.float32(SAND["moving_body"])
-                body = m * (base + (np.float32(1.0) - base) * body)
+                if energy is not None:
+                    e = cv2.resize(np.asarray(energy, np.float32),
+                                   (body.shape[1], body.shape[0]),
+                                   interpolation=cv2.INTER_LINEAR)
+                    act = np.clip(e * np.float32(1.0 / SAND["moving_full"]),
+                                  0.0, 1.0)
+                else:
+                    act = np.zeros_like(body)
+                body = m * np.maximum(base * act, body)
                 calm = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
             inside, reach = body_field(body, w, h)
             if calm is None:
@@ -491,9 +522,21 @@ class SandField:
         V = (np.float32(ring) * plate
              + np.float32((1.0 - ring) * SAND["body_depth"])
              * (np.float32(1.0) - reach))
-        if luma is not None and charge is not None:
+        if luma is not None:
+            g = cv2.resize(np.asarray(luma, np.float32), (w, h),
+                           interpolation=cv2.INTER_AREA)
+            if self.luma_avg is None:
+                self.luma_avg = cv2.GaussianBlur(g, (0, 0), 1.0)
+            else:
+                pt, band = SAND["portrait_tau"], np.float32(SAND["portrait_band"])
+                kl = np.float32(1.0 - math.exp(-dt / pt) if pt > 0 else 1.0)
+                diff = g - self.luma_avg
+                past = diff - np.clip(diff, -band, band)
+                self.luma_avg = self.luma_avg + past * kl
+        if self.luma_avg is not None and charge is not None:
             V = V - np.float32((1.0 - ring) * SAND["body_depth"]
-                               * SAND["portrait"]) * inside * edge_field(luma, w, h)
+                               * SAND["portrait"]) * inside \
+                * edge_field(self.luma_avg, w, h)
         if hands_v is not None:
             V = V + hands_v
         self.V = V.astype(np.float32)
