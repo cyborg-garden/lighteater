@@ -4,8 +4,9 @@ The look is TouchDesigner's blob-tracking plexus: small corner brackets
 around each moving part, a tiny id beside each, and thin curved lines
 between near ones that fade in and out as the parts come and go. It reads
 the same fresh motion the delay map reads (dtouch.lag_gl, the flow grid),
-weighted by the flow's speed so a body's fastest parts stand out, so the
-web sits on whatever is arriving late.
+weighted by the square of the flow's speed so a body's fastest parts
+(its leading hands, feet, head) stand out over the trail it leaves, so
+the web sits on whatever is arriving late.
 
 Calm by design:
   - a part needs `birthFrames` frames of motion in a row before its box
@@ -15,7 +16,13 @@ Calm by design:
   - a box follows its part through two exponential smoothings, so it
     glides instead of jittering, and keeps its id while it is matched;
   - the motion floor (what the whole frame has, as when the camera moves)
-    is taken off first, as for the delay map.
+    is taken off first, as for the delay map;
+  - boxes never stack: a detection inside or over a stronger one is
+    dropped, a new part over a box already shown starts no box of its
+    own, and of two shown boxes that drift onto each other the younger
+    fades out quickly (`alphaMerge`);
+  - at most `maxShown` boxes show at once, the oldest first, so a busy
+    picture still gets a sparse web.
 
 Python only: the tracker is numpy, the drawing is OpenCV on the read-back
 frame. A browser page would port this file, not vendor it.
@@ -34,8 +41,16 @@ WEB = {
     # small blur (flow texels)
     "threshold": 0.025,
     "blurSigma": 2.0,
-    # peaks closer than this many flow texels are one part
-    "peakRadius": 4,
+    # peaks closer than this many flow texels are one part: at least
+    # minBox, so two neighbouring parts' boxes cannot overlap from the start
+    "peakRadius": 6,
+    # a box over a kept one by more than this IoU (or with its centre inside
+    # it) is the same part, and dropped
+    "overlap": 0.1,
+    # a part weaker than this share of the strongest is the trail a faster
+    # part leaves (the speed squared puts a trail at half speed at a
+    # quarter), and gets no box
+    "peakShare": 0.35,
     # at most this many parts at once, the strongest first
     "maxParts": 22,
     # a box spans the part's texels above this share of its peak, inside a
@@ -48,9 +63,13 @@ WEB = {
     "gate": 0.08,
     # frames of motion in a row before a box shows
     "birthFrames": 4,
-    # s: a box fades in over alphaRise, out over alphaFall
+    # at most this many boxes show at once
+    "maxShown": 7,
+    # s: a box fades in over alphaRise, out over alphaFall, and over
+    # alphaMerge when it has drifted onto an older box
     "alphaRise": 0.25,
     "alphaFall": 0.5,
+    "alphaMerge": 0.12,
     # s: the smoothing of a box's centre and size
     "posTau": 0.09,
     "velTau": 0.15,           # s: the smoothing of a part's speed
@@ -114,19 +133,43 @@ def _toward(current, target, dt, rise, fall):
 def motion_map(fresh, floor, flow, dt, width):
     """What the web tracks, at the flow grid: fresh motion above the
     motion floor (as the delay map takes it; 0..1, it saturates over a
-    moving body) times the flow's speed in units of `speedFull` flow
-    texels a frame (held under 2), so a body's fastest parts stand out as
-    peaks: hands, feet, a head."""
+    moving body and lingers on the trail it leaves) times the square of the
+    flow's speed in units of `speedFull` flow texels a frame (held under
+    2), so a body's fastest, leading parts stand out as peaks (hands, feet,
+    a head) and the slower trail behind them falls away."""
     speed = np.hypot(flow[..., 0], flow[..., 1]) * max(float(dt), 1e-6) * width
     above = np.maximum(np.asarray(fresh, np.float32) - float(floor), 0.0)
-    return above * np.minimum(speed / WEB["speedFull"], 2.0)
+    return above * np.minimum(speed / WEB["speedFull"], 2.0) ** 2
+
+
+def _box_iou(a, b):
+    """IoU of two (cx, cy, w, h) boxes."""
+    iw = max(0.0, min(a[0] + a[2] / 2, b[0] + b[2] / 2) - max(a[0] - a[2] / 2, b[0] - b[2] / 2))
+    ih = max(0.0, min(a[1] + a[3] / 2, b[1] + b[3] / 2) - max(a[1] - a[3] / 2, b[1] - b[3] / 2))
+    inter = iw * ih
+    union = a[2] * a[3] + b[2] * b[3] - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _inside(a, b):
+    """Whether box a's centre lies inside box b, or b's inside a."""
+    return ((abs(a[0] - b[0]) <= b[2] / 2 and abs(a[1] - b[1]) <= b[3] / 2)
+            or (abs(b[0] - a[0]) <= a[2] / 2 and abs(b[1] - a[1]) <= a[3] / 2))
+
+
+def overlaps(a, b):
+    """Whether two (cx, cy, w, h) boxes are one part: over WEB["overlap"]
+    IoU, or either centre inside the other."""
+    return _box_iou(a, b) > WEB["overlap"] or _inside(a, b)
 
 
 def detect(field, floor):
     """The moving parts in one frame of a motion map (rows down, flow grid):
     a list of (x, y, w, h, strength) in camera uv, strongest first. Peaks
     closer than peakRadius are one part; ties go to the first in raster
-    order, so a flat patch gives one part, not many."""
+    order, so a flat patch gives one part, not many. A peak under peakShare
+    of the strongest is a trail and is left out, and so is a box over one
+    already kept (`overlaps`)."""
     e = np.maximum(np.asarray(field, np.float32) - float(floor), 0.0)
     if not e.any():
         return []
@@ -139,8 +182,11 @@ def detect(field, floor):
     order = np.lexsort((xs, ys, -e[ys, xs]))
     hgt, wid = e.shape
     out, kept, k = [], [], WEB["boxWindow"]
+    top = float(e[ys[order[0]], xs[order[0]]])
     for i in order:
         x, y = int(xs[i]), int(ys[i])
+        if e[y, x] < WEB["peakShare"] * top:
+            break
         if any((x - a) ** 2 + (y - b) ** 2 <= r * r for a, b in kept):
             continue
         kept.append((x, y))
@@ -151,7 +197,10 @@ def detect(field, floor):
         bh = max(WEB["minBox"], rows[-1] - rows[0] + 1)
         cx = x0 + (cols[0] + cols[-1] + 1) / 2.0
         cy = y0 + (rows[0] + rows[-1] + 1) / 2.0
-        out.append((cx / wid, cy / hgt, bw / float(wid), bh / float(hgt), float(e[y, x])))
+        box = (cx / wid, cy / hgt, bw / float(wid), bh / float(hgt))
+        if any(overlaps(box, o[:4]) for o in out):
+            continue
+        out.append(box + (float(e[y, x]),))
         if len(out) >= WEB["maxParts"]:
             break
     return out
@@ -201,11 +250,12 @@ class WebTracker:
             t.seen = ti in used_t
             if not t.seen:
                 t.hits = 0 if t.alpha <= 0.0 else t.hits
-            want = 1.0 if t.seen and t.hits >= WEB["birthFrames"] else 0.0
-            t.alpha = _toward(t.alpha, want, dt, WEB["alphaRise"], WEB["alphaFall"])
+        self._choose(dt)
         self.tracks = [t for t in self.tracks if t.seen or t.alpha > 0.0]
+        shown = [(t.x, t.y, t.w, t.h) for t in self.tracks if t.alpha > 0.0]
         for di, d in enumerate(dets):
-            if di not in used_d:
+            # a new part over a box already shown is that box's part
+            if di not in used_d and not any(overlaps(d[:4], b) for b in shown):
                 self.tracks.append(Track(None, *d[:4]))
         # ids only for boxes that show, so the numbers count real parts
         for t in self.tracks:
@@ -213,6 +263,29 @@ class WebTracker:
                 t.id, self._next = self._next, self._next + 1
         self._link(dt)
         return self.tracks
+
+    def _choose(self, dt):
+        """Which boxes show, and each one's alpha one frame on. The boxes
+        already showing come first, oldest first, then the new ones with
+        the longest run of motion. A box shows when its part is seen, has
+        been for birthFrames frames, sits on no box chosen before it and
+        leaves room under maxShown; a box over an earlier one fades out
+        over alphaMerge. A box still fading out keeps its place in the
+        count, so the shown boxes never pass maxShown."""
+        order = sorted(self.tracks, key=lambda t: (t.alpha <= 0.0,
+                                                   t.id if t.id is not None else 0, -t.hits))
+        kept, count = [], 0
+        for t in order:
+            box = (t.x, t.y, t.w, t.h)
+            ready = t.seen and t.hits >= WEB["birthFrames"]
+            over = ready and any(overlaps(box, b) for b in kept)
+            want = 1.0 if ready and not over and (t.alpha > 0.0 or count < WEB["maxShown"]) else 0.0
+            fall = WEB["alphaMerge"] if over else WEB["alphaFall"]
+            t.alpha = _toward(t.alpha, want, dt, WEB["alphaRise"], fall)
+            if want > 0.0:
+                kept.append(box)
+            if t.alpha > 0.0:
+                count += 1
 
     def _link(self, dt):
         shown = [t for t in self.tracks if t.alpha > 0.0]

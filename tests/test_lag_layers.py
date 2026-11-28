@@ -109,6 +109,76 @@ def test_a_flicker_of_motion_never_shows_a_box():
     assert [k for k in t.tracks if k.alpha > 0.0]
 
 
+def _iou(a, b):
+    ax0, ay0, ax1, ay1 = a.x - a.w / 2, a.y - a.h / 2, a.x + a.w / 2, a.y + a.h / 2
+    bx0, by0, bx1, by1 = b.x - b.w / 2, b.y - b.h / 2, b.x + b.w / 2, b.y + b.h / 2
+    iw = max(0.0, min(ax1, bx1) - max(ax0, bx0))
+    ih = max(0.0, min(ay1, by1) - max(ay0, by0))
+    inter = iw * ih
+    return inter / (a.w * a.h + b.w * b.h - inter)
+
+
+def _inside(a, b):
+    """a's centre lies inside b's box."""
+    return abs(a.x - b.x) <= b.w / 2 and abs(a.y - b.y) <= b.h / 2
+
+
+def test_boxes_on_one_body_never_stack():
+    """A body is a cluster of moving parts close together that shift every
+    frame (a dancer turning): the boxes it gets must not sit on each other,
+    and no box's centre may fall inside another box."""
+    t = WebTracker()
+    rng = np.random.default_rng(5)
+    offs = rng.uniform(-9, 9, (6, 2))
+    for i in range(120):
+        cx, cy = 70 + 0.6 * i, 60 + 6 * np.sin(i / 11.0)
+        e = np.zeros((FH, FW), np.float32)
+        for k, (ox, oy) in enumerate(offs):
+            wob = 4 * np.sin(i / (5.0 + k) + k)
+            e = np.maximum(e, _blob(cx + ox + wob, cy + oy - wob, amp=0.25 + 0.05 * k, sigma=2.5))
+        t.step(e, 0.0, DT)
+        shown = [k for k in t.tracks if k.alpha > 0.3]
+        for a in shown:
+            for b in shown:
+                if a is b:
+                    continue
+                assert _iou(a, b) < 0.2, (i, a.id, b.id, _iou(a, b))
+                assert not _inside(a, b), (i, a.id, b.id)
+
+
+def test_at_most_seven_boxes_show():
+    """Many movers at once (a crowd, or a busy picture) still give a calm
+    web: at most seven boxes, and the ones that show keep showing."""
+    t = WebTracker()
+    worst = 0
+    for i in range(90):
+        e = np.zeros((FH, FW), np.float32)
+        for k in range(16):
+            x = 16 + (k % 8) * 24 + 3 * np.sin(i / 7.0 + k)
+            y = 30 + (k // 8) * 55 + 3 * np.cos(i / 9.0 + k)
+            e = np.maximum(e, _blob(x, y, amp=0.3 + 0.01 * k))
+        t.step(e, 0.0, DT)
+        worst = max(worst, sum(1 for k in t.tracks if k.alpha > 0.0))
+    assert 1 <= worst <= 7, worst
+
+
+def test_a_box_sits_on_the_fast_leading_part_not_its_trail():
+    """Fresh motion lingers over the trail a body leaves; the flow is fast
+    only at its head (here twice as fast). Every box goes on the head, none
+    on the trail."""
+    from dtouch.lag_web import detect, motion_map
+    fresh = np.zeros((FH, FW), np.float32)
+    fresh[50:70, 30:92] = 0.9                       # the trail and the head
+    flow = np.zeros((FH, FW, 2), np.float32)
+    texel = WEB["speedFull"] / (DT * FW)            # uv a second for speedFull
+    flow[50:70, 30:80, 0] = 0.8 * texel             # the trail, slower
+    flow[50:70, 80:92, 0] = 1.6 * texel             # the head, fast
+    dets = detect(motion_map(fresh, 0.0, flow, DT, FW), 0.0)
+    assert dets
+    for x, _y, w, _h, _s in dets:
+        assert (x - w / 2) * FW >= 74, ((x - w / 2) * FW, x * FW)
+
+
 # ----- the mode (GPU) -------------------------------------------------------
 
 def test_the_first_looks_keep_their_picture_and_add_layer_looks():
