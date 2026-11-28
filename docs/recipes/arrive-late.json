@@ -1,0 +1,50 @@
+{
+  "title": "Arrive late",
+  "description": "Moving parts start to arrive later and later, pour as liquid chrome for a while, then settle back to now.",
+  "mode": "lag",
+  "look": "time tiles",
+  "duration_s": 40,
+  "min_duration_s": 10,
+  "tags": [
+    "time"
+  ],
+  "timeline": [
+    {
+      "at": 0.0,
+      "set": {
+        "lag.depth": 0.3
+      },
+      "note": "only a little late"
+    },
+    {
+      "at": 0.05,
+      "ramp": {
+        "lag.depth": 1.6
+      },
+      "over": 0.35,
+      "note": "later and later"
+    },
+    {
+      "at": 0.45,
+      "set": {
+        "lag.layer": "chrome"
+      },
+      "note": "the late copies pour as metal"
+    },
+    {
+      "at": 0.8,
+      "set": {
+        "lag.layer": "none"
+      },
+      "note": "back to skin"
+    },
+    {
+      "at": 0.82,
+      "ramp": {
+        "lag.depth": 0.5
+      },
+      "over": 0.18,
+      "note": "settle back toward now"
+    }
+  ]
+}
