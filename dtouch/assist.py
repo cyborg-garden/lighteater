@@ -454,32 +454,48 @@ def motion_word(m):
     return "busy"
 
 
-# The picture-change measure is a mean absolute difference, 0..1. Below
-# NOTHING it is noise. A change counts as the caller's own only by how far
-# it stands above what the picture did by itself over the same span.
-CHANGE_NOTHING = 0.004
-CHANGE_LITTLE = 0.012
-CHANGE_CLEAR = 0.035
-CHANGE_LOT = 0.12
+# The picture-change measures (`ControlCore.change`) run 0..1. `change` is
+# where things are (layout); `look_change` is what the picture is made of
+# (its colours and grain). Below the first step each is noise. A change
+# counts as the caller's own only by how far it stands above what the
+# picture did by itself over the same span.
+WORDS = ("did not change", "barely changed", "changed a little",
+         "clearly changed", "changed a lot")
+#                 nothing  little  clear  lot
+CHANGE_STEPS = (0.004, 0.012, 0.035, 0.12)
+LOOK_STEPS = (0.004, 0.02, 0.06, 0.2)
+CHANGE_NOTHING = CHANGE_STEPS[0]
 OWN_MOTION_MARGIN = 1.3
 
 
-def change_word(change, baseline=None):
-    """One of: ``did not change``, ``barely changed``, ``changed a
-    little``, ``clearly changed``, ``changed a lot``."""
-    if change < CHANGE_NOTHING:
-        return "did not change"
+# Each step past `nothing` is also at least this many times the picture's
+# own motion: the busier the picture, the more a change must stand out.
+OWN_STEP_SCALE = (0.5, 1.0, 2.0)
+
+
+def change_word(change, baseline=None, steps=CHANGE_STEPS):
+    """One of `WORDS` for one measure, set against the picture's own
+    motion over the same span (`baseline`)."""
+    if change < steps[0]:
+        return WORDS[0]
     own = baseline or 0.0
     if own and change < own * OWN_MOTION_MARGIN:
-        return "barely changed"
+        return WORDS[1]
     extra = change - own
-    if extra < CHANGE_LITTLE:
-        return "barely changed"
-    if extra < CHANGE_CLEAR:
-        return "changed a little"
-    if extra < CHANGE_LOT:
-        return "clearly changed"
-    return "changed a lot"
+    for word, step, scale in zip(WORDS[1:], steps[1:], OWN_STEP_SCALE):
+        if extra < max(step, scale * own):
+            return word
+    return WORDS[-1]
+
+
+def picture_word(ch):
+    """The word for a `change` reply: the stronger of the layout measure
+    and the colour-and-grain measure."""
+    words = [change_word(float(ch["change"]), ch.get("baseline"))]
+    if ch.get("look_change") is not None:
+        words.append(change_word(float(ch["look_change"]),
+                                 ch.get("look_baseline"), LOOK_STEPS))
+    return max(words, key=WORDS.index)
 
 
 def change_words(ch):
@@ -490,18 +506,22 @@ def change_words(ch):
     if ch.get("blackout"):
         return ("Picture: the output is blacked out, so nothing shows "
                 "(set global.blackout off to see it).")
-    c, b = float(ch["change"]), ch.get("baseline")
-    word = change_word(c, b)
+    word = picture_word(ch)
     span = float(ch.get("over_s") or 0.0)
-    text = "Picture: %s (%.3f against %.1f s ago" % (word, c, span)
+    c, look = float(ch["change"]), ch.get("look_change")
+    nums = "layout %.3f" % c
+    if look is not None:
+        nums += ", colour and grain %.3f" % float(look)
+    text = "Picture: %s against %.1f s ago (%s" % (word, span, nums)
+    b, lb = ch.get("baseline"), ch.get("look_baseline")
     if b is None:
         text += ")"
-    elif word == "barely changed" and b >= CHANGE_NOTHING:
-        text += ("; it was already moving %.3f by itself over that long, so "
-                 "a small change does not show in this number: look with "
-                 "see)" % b)
     else:
-        text += "; it moves %.3f by itself over that long)" % b
+        own = "%.3f" % b + ("" if lb is None else " and %.3f" % lb)
+        text += "; by itself it moves %s over that long)" % own
+        if word == WORDS[1]:
+            text += (". The picture moves a lot by itself, so a small "
+                     "change may not show in these numbers: look with see")
     now, was = ch.get("brightness"), ch.get("brightness_before")
     if now is not None and was is not None:
         if now < 0.02:

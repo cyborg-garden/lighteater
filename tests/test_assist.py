@@ -256,3 +256,22 @@ def test_the_command_names_the_nearest_when_it_cannot_match(live, capsys):
     assert code == 1
     assert "refused" in out and "nearest ids:" in out
     assert len(out.strip().splitlines()) == 2
+
+
+def test_the_stronger_measure_names_the_change():
+    # a palette change: colours move a lot, layout no more than usual
+    ch = {"change": 0.13, "baseline": 0.15, "look_change": 0.5,
+          "look_baseline": 0.003}
+    assert assist.picture_word(ch) == "changed a lot"
+    # a busy picture that only moved by itself
+    ch = {"change": 0.17, "baseline": 0.13, "look_change": 0.09,
+          "look_baseline": 0.08}
+    assert assist.picture_word(ch) == "barely changed"
+
+
+def test_a_busy_picture_needs_a_bigger_change_for_each_word():
+    assert assist.change_word(0.06, 0.0) == "clearly changed"
+    assert assist.change_word(0.30, 0.2) == "barely changed"
+    assert assist.change_word(0.35, 0.2) == "changed a little"
+    assert assist.change_word(0.50, 0.2) == "clearly changed"
+    assert assist.change_word(0.70, 0.2) == "changed a lot"

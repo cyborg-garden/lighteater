@@ -29,6 +29,11 @@ def test_a_real_change_stands_out_from_the_pictures_own_motion(rig):
     assert after["change"] > 0.3
     assert after["change"] > 5 * after["baseline"]
     assert after["brightness"] > after["brightness_before"]
+    # what the picture is made of holds still while the bar moves, and
+    # moves when the picture is inverted
+    assert before["look_change"] < 0.01
+    assert after["look_change"] > 0.5
+    assert assist.picture_word(after) == "changed a lot"
     assert assist.change_word(after["change"], after["baseline"]) \
         == "changed a lot"
     assert assist.change_word(before["change"], before["baseline"]) in (

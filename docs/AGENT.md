@@ -363,8 +363,12 @@ why, and what to do. The rules on this page hold the same way.
   `/snapshot.jpg`, `/change`, `/watch`; `POST /set`, `/do`, `/mode`, `/look`,
   `/cue`, `/handback`, `/stop`), described in `dtouch/server.py`. The command
   and the MCP server are the easy ways in. `GET /change?over=SECONDS` says
-  how far the picture now is from then (0 to 1) and how far it moved by
-  itself over the span before, which is what the words above come from.
+  how far the picture now is from then, 0 to 1, twice: `change` for where
+  things are and `look_change` for its colours and grain, each beside how
+  far the picture moves by itself over spans of that length just before.
+  The words above come from those. On a picture that moves a lot by itself
+  (Particles, most of all) a small change reads as `barely changed`, so
+  look with `see`.
 - Who is asking is the credential, not anything in the request. The session
   file's `token` is yours: every request that carries it is the agent. The
   person has a separate one (`person_token`), which `/handback` requires. A

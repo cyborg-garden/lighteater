@@ -79,13 +79,19 @@ EVENTS_MAX = 512
 GLIDE_MAX_S = 3600.0
 CALL_TIMEOUT_S = 5.0
 # The picture history `change` reads: one small signature of the frame
-# every HISTORY_EVERY_S, kept for HISTORY_KEEP_S (a few KB each).
-HISTORY_EVERY_S = 0.25
+# every HISTORY_EVERY_S, kept for HISTORY_KEEP_S (about 7 KB each). Each
+# end of a comparison is the mean over CHANGE_WINDOW_S, so a picture that
+# moves within a look reads as one picture and a change of look stands out.
+HISTORY_EVERY_S = 0.125
 HISTORY_KEEP_S = 40.0
+CHANGE_WINDOW_S = 0.5
+BASELINE_SPANS = 5
 CHANGE_MAX_S = 30.0
 TONE_GRID = (18, 32)          # rows, columns of blocks for a frame's tone
 TEXTURE_GRID = (6, 8)         # and, coarser, for its texture
 TEXTURE_WEIGHT = 0.5          # texture counts half as much as tone
+COLOUR_BINS = (12, 4, 8)      # hue, saturation, value bins of `colours`
+GRAIN_EDGES = (0, 2, 4, 8, 16, 32, 64, 256)   # step sizes of `grain`
 
 # Commands an agent may not run, and what to do instead. A person (or a view
 # acting for one) may run any of them.
@@ -796,11 +802,21 @@ class ControlCore:
                 hist.popleft()
 
     def _op_change(self, over=2.0):
-        """The picture now against the picture `over` seconds ago, 0..1:
-        the mean absolute difference of their signatures
-        (`picture_signature`), tone plus texture. `baseline` is the same
-        measure over the span just before that one, so a caller can tell
-        its own change from the picture's own motion."""
+        """The picture now against the picture `over` seconds ago, as two
+        numbers from 0 to 1 (`picture_signature`, `signature_diff`):
+
+        - ``change``, where things are: block tone plus half the block
+          texture. It moves when the layout, brightness or colour of a
+          region does, and with the picture's own motion;
+        - ``look_change``, what the picture is made of: its colours and its
+          grain, wherever they are. It moves when a palette, a dither or a
+          look does, and hardly with motion.
+
+        Each end is the mean signature over the `CHANGE_WINDOW_S` up to it.
+        ``baseline`` and ``look_baseline`` are the same measures over the
+        second quietest of up to `BASELINE_SPANS` spans of the same length
+        just before, so a caller can tell its own change from the picture's
+        own motion."""
         try:
             over = float(over)
         except (TypeError, ValueError):
@@ -815,51 +831,89 @@ class ControlCore:
             return _refused("no_frame", "no frame has been drawn yet; ask "
                             "again in a moment")
         now = self._last_pump if self._last_pump is not None else self._clock()
-        sig = picture_signature(frame, now_small)
+        current = picture_signature(frame, now_small)
+        shape = current[0].shape
 
         def at_or_before(t):
-            """The newest kept signature from `t` or earlier, else None."""
+            """The time of the newest kept signature from `t` or earlier,
+            else None."""
             found = None
-            for when, kept in hist:
+            for when, _ in hist:
                 if when > t:
                     break
-                found = (when, kept)
+                found = when
             return found
 
-        def same_size(a, b):
-            return a[0].shape == b[0].shape
+        def mean_to(t, extra=None):
+            """The mean signature over the window that ends at `t`, from
+            the kept ones of this output size (and `extra`), or None."""
+            got = [kept for when, kept in hist
+                   if t - CHANGE_WINDOW_S < when <= t
+                   and kept[0].shape == shape]
+            if extra is not None:
+                got.append(extra)
+            if not got:
+                return None
+            return tuple(sum(parts) / len(got) for parts in zip(*got))
+
+        def measures(a, b):
+            tone, texture, colours, grain = signature_diff(a, b)
+            return (tone + TEXTURE_WEIGHT * texture,
+                    0.5 * (colours + grain), tone, texture)
 
         def level(a):
             return float(a[0].mean() / 255.0)
 
-        before = at_or_before(now - over) or hist[0]
-        if not same_size(before[1], sig):
+        t_before = at_or_before(now - over)
+        if t_before is None:
+            t_before = hist[0][0]
+        after = mean_to(now, current)
+        before = mean_to(t_before)
+        if before is None:
             return _refused("no_history", "the output size changed in the "
                             "last %g s, so there is nothing to compare; ask "
                             "again in a moment" % over)
-        span = max(now - before[0], 0.0)
-        tone, texture = signature_diff(before[1], sig)
+        span = max(now - t_before, 0.0)
+        layout, look, tone, texture = measures(before, after)
         out = _ok("read", "",
-                  change=round(tone + TEXTURE_WEIGHT * texture, 4),
+                  change=round(layout, 4), look_change=round(look, 4),
                   tone=round(tone, 4), texture=round(texture, 4),
                   over_s=round(span, 2), asked_s=round(over, 2),
-                  brightness=round(level(sig), 4),
-                  brightness_before=round(level(before[1]), 4),
+                  brightness=round(level(current), 4),
+                  brightness_before=round(level(before), 4),
                   blackout=bool(self.host.ps.blackout),
                   mode=self.host.mode.id, look=self._look_name(),
                   frame=int(self.host.frame_count))
-        earlier = at_or_before(before[0] - span) if span > 0 else None
-        if earlier is not None and same_size(earlier[1], before[1]):
-            tone, texture = signature_diff(earlier[1], before[1])
-            out["baseline"] = round(tone + TEXTURE_WEIGHT * texture, 4)
-            out["baseline_over_s"] = round(before[0] - earlier[0], 2)
+        # The picture's own motion: the same measures over up to
+        # BASELINE_SPANS spans of the same length, one after another back
+        # from `t_before`, and the second quietest of those (the quietest
+        # when there are fewer than three). A span that holds an earlier
+        # change of the caller's own reads louder, so it is passed over
+        # while two spans without one are in reach; the very quietest is
+        # passed over too, as it is often a lull.
+        own, t_end, sig_end = [], t_before, before
+        while span > 0 and len(own) < BASELINE_SPANS:
+            t_start = at_or_before(t_end - span)
+            sig_start = None if t_start is None else mean_to(t_start)
+            if sig_start is None or t_start >= t_end:
+                break
+            own.append(measures(sig_start, sig_end)[:2])
+            t_end, sig_end = t_start, sig_start
+        if own:
+            pick = 1 if len(own) >= 3 else 0
+            out["baseline"] = round(sorted(o[0] for o in own)[pick], 4)
+            out["look_baseline"] = round(sorted(o[1] for o in own)[pick], 4)
+            out["baseline_over_s"] = round(span, 2)
+            out["baseline_spans"] = len(own)
         else:
-            out["baseline"] = None
-        out["message"] = "the picture differs by %.3f from %.1f s ago%s" % (
-            out["change"], span,
-            "" if out["baseline"] is None else
-            " (it moved %.3f over the %.1f s before that)"
-            % (out["baseline"], out["baseline_over_s"]))
+            out["baseline"] = out["look_baseline"] = None
+        out["message"] = ("the picture differs by %.3f in layout and %.3f "
+                          "in colour and grain from %.1f s ago%s" % (
+                              out["change"], out["look_change"], span,
+                              "" if out["baseline"] is None else
+                              " (by itself it moves %.3f and %.3f over that "
+                              "long)" % (out["baseline"],
+                                         out["look_baseline"])))
         return out
 
     def _op_status(self):
@@ -1545,33 +1599,50 @@ def _blocks(a, grid):
 
 
 def picture_signature(frame, small):
-    """A frame as two small grids: ``(tone, texture)``.
+    """A frame as four small arrays: ``(tone, texture, colours, grain)``.
 
     `tone` is the mean colour of each block of the whole frame (every
     pixel is averaged in), which moves when brightness, colour or layout
     does. `texture` is the mean difference between neighbouring samples of
     `small` (the frame subsampled by stride) in each of a few large
-    blocks, which moves when grain, dither or fine detail does.
+    blocks, which moves when fine detail does there. `colours` is the
+    share of `small` in each hue, saturation and value bin, and `grain` the
+    share of its neighbouring-sample differences in each size bin: those
+    two say what the picture is made of, wherever it is, so they hold
+    still while things move and change with a palette, a dither or a look.
 
     Comparing a moving picture pixel by pixel calls every frame different.
-    Block means and block texture hold still under motion inside a block,
-    so a change in the look stands out from the picture's own motion."""
+    Block means, block texture and the two shares hold still under motion
+    inside a block, so a change in the look stands out from the picture's
+    own motion."""
     import cv2
     rows, cols = TONE_GRID
     tone = cv2.resize(np.ascontiguousarray(frame), (cols, rows),
                       interpolation=cv2.INTER_AREA).astype(np.float32)
-    luma = np.asarray(small, dtype=np.float32).mean(axis=2)
+    small8 = np.ascontiguousarray(np.clip(small, 0, 255).astype(np.uint8))
+    luma = small8.astype(np.float32).mean(axis=2)
+    step = np.abs(luma[:, 1:] - luma[:, :-1])
     rough = np.zeros_like(luma)
-    rough[:, :-1] += np.abs(luma[:, 1:] - luma[:, :-1])
+    rough[:, :-1] += step
     rough[:-1, :] += np.abs(luma[1:, :] - luma[:-1, :])
-    return tone, _blocks(rough, TEXTURE_GRID)
+    hsv = cv2.cvtColor(small8, cv2.COLOR_RGB2HSV)
+    colours = cv2.calcHist([hsv], [0, 1, 2], None, list(COLOUR_BINS),
+                           [0, 180, 0, 256, 0, 256]).ravel()
+    colours /= max(float(colours.sum()), 1.0)
+    grain = np.histogram(step, bins=GRAIN_EDGES)[0].astype(np.float32)
+    grain /= max(float(grain.sum()), 1.0)
+    return tone, _blocks(rough, TEXTURE_GRID), colours, grain
 
 
 def signature_diff(a, b):
-    """``(tone, texture)``: the mean absolute difference of two signatures,
-    each 0..1."""
+    """``(tone, texture, colours, grain)``: how far apart two signatures
+    are, each 0..1. Tone and texture are mean absolute differences; colours
+    and grain are the share of the picture that moved bin (half the summed
+    absolute difference of the shares)."""
     return (float(np.abs(a[0] - b[0]).mean() / 255.0),
-            float(np.abs(a[1] - b[1]).mean() / 255.0))
+            float(np.abs(a[1] - b[1]).mean() / 255.0),
+            float(0.5 * np.abs(a[2] - b[2]).sum()),
+            float(0.5 * np.abs(a[3] - b[3]).sum()))
 
 
 def encode_frame(frame, format="png", max_width=None, quality=85):
