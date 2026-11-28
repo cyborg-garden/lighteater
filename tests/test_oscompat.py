@@ -181,6 +181,42 @@ def test_a_name_picks_the_camera_on_linux(monkeypatch):
     assert camera.resolve_device(7) == (7, "index 7")
 
 
+def test_builtin_lists_the_cameras_once(monkeypatch):
+    from dtouch import camera
+    calls = []
+    cams = [(0, "Integrated Camera", "v4l2")]
+    monkeypatch.setattr(camera, "list_cameras",
+                        lambda: calls.append(1) or cams)
+    assert camera.resolve_device("builtin", platform="linux") == \
+        (0, "Integrated Camera")
+    assert len(calls) == 1
+
+
+def test_windows_opens_builtin_and_numbers_without_listing(monkeypatch):
+    """Listing on Windows starts PowerShell, which takes seconds, and no
+    Windows camera is ever 'builtin' by kind: the answer is index 0."""
+    from dtouch import camera
+
+    def no(*a):
+        raise AssertionError("listed the cameras")
+    monkeypatch.setattr(camera, "list_cameras", no)
+    assert camera.resolve_device("builtin", platform="win32") == (0, "index 0")
+    assert camera.resolve_device(1, platform="win32") == (1, "index 1")
+    # a name still needs the list
+    monkeypatch.setattr(camera, "list_cameras",
+                        lambda: [(0, "Integrated Webcam", "windows"),
+                                 (1, "Logitech BRIO", "windows")])
+    assert camera.resolve_device("brio", platform="win32") == \
+        (1, "Logitech BRIO")
+
+
+def test_windows_lists_only_present_cameras():
+    """'Image' is scanners and other imaging devices DirectShow does not
+    number; counting them would shift every name off its index."""
+    q = oscompat._WINDOWS_CAMERA_QUERY
+    assert "'Camera'" in q and "'Image'" not in q and "Present" in q
+
+
 # ---------- camera permission ----------
 
 def fake_av(status=3):

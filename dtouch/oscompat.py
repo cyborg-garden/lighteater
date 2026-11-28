@@ -114,7 +114,12 @@ def camera_backends(platform=None, cv2=None, environ=None):
 def open_capture(index, platform=None, cv2=None, environ=None):
     """Open camera `index` with the first backend that takes it. Returns
     ``(capture, backend name)``, or ``(None, None)`` when none of them
-    opened it. Consent is the caller's to check (`dtouch.camera`)."""
+    opened it. Consent is the caller's to check (`dtouch.camera`).
+
+    Each backend numbers cameras its own way. On Windows, where Media
+    Foundation is tried after DirectShow, an index that DirectShow would
+    not open can open a different camera under Media Foundation; the
+    backend name returned says which one did."""
     if cv2 is None:
         import cv2
     for name, number in camera_backends(platform, cv2, environ):
@@ -171,14 +176,19 @@ def _linux_cameras(root="/sys/class/video4linux"):
 
 _WINDOWS_CAMERA_QUERY = (
     "Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPClass -eq "
-    "'Camera' -or $_.PNPClass -eq 'Image' } | ForEach-Object { $_.Name }")
+    "'Camera' -and $_.Present -ne $false } | ForEach-Object { $_.Name }")
 
 
 def _windows_cameras(run=None):
     """Camera names from Windows' device list, numbered in the order
-    Windows gives them. cv2 numbers cameras in DirectShow's order, which is
-    the same list on a machine with one camera and may differ with
-    several: a name that opens the wrong camera is picked by number."""
+    Windows gives them. Only the Cameras class is read: the Imaging class
+    also holds scanners, which DirectShow does not number.
+
+    cv2 numbers cameras in DirectShow's order, which is the same list on a
+    machine with one camera and may differ with several. A Windows Hello
+    infrared camera is in this list and may not be in DirectShow's, and an
+    old webcam whose driver files it under Imaging is not in this one. A
+    name that opens the wrong camera is picked by number instead."""
     run = subprocess.run if run is None else run
     try:
         done = run(["powershell", "-NoProfile", "-NonInteractive", "-Command",

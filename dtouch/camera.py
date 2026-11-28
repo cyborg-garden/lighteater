@@ -10,8 +10,9 @@ device, and its ordering is not stable. `builtin` therefore selects by
 AVFoundation **device type**: only the BuiltInWideAngle (laptop FaceTime)
 camera is accepted, and Continuity or External devices are rejected. A
 device's position in the list is the index cv2's AVFoundation backend uses.
-On Windows and Linux there is no device type to go on, and `builtin` is the
-first camera the system lists.
+On Windows and Linux there is no device type to go on: on Linux `builtin`
+is the first camera the system lists, and on Windows it is index 0, the
+first camera DirectShow numbers.
 
 For a guarantee that the phone never appears at all, switch Continuity
 Camera off on the iPhone: Settings > General > AirPlay & Handoff >
@@ -51,9 +52,10 @@ def _is_builtin(device_type: str) -> bool:
     return "builtinwideangle" in t
 
 
-def find_builtin_index(default: int = 0) -> int:
-    """Index of the built-in laptop camera (BuiltInWideAngle), rejecting Continuity/External."""
-    cams = list_cameras()
+def find_builtin_index(default: int = 0, cams=None) -> int:
+    """Index of the built-in laptop camera (BuiltInWideAngle), rejecting
+    Continuity/External. `cams` is a listing already made, if any."""
+    cams = list_cameras() if cams is None else cams
     if not cams:
         return default
     for i, _name, dt in cams:
@@ -66,12 +68,19 @@ def find_builtin_index(default: int = 0) -> int:
     return default
 
 
-def resolve_device(device="builtin", cams=None) -> Tuple[int, str]:
+def resolve_device(device="builtin", cams=None, platform=None) -> Tuple[int, str]:
     """(capture index, name) for 'builtin' | int index | name substring.
-    A name nothing matches falls back to the first camera, index 0."""
-    cams = list_cameras() if cams is None else cams
+    A name nothing matches falls back to the first camera, index 0.
+
+    The cameras are listed once. On Windows they are listed only for a
+    name: listing there starts PowerShell, which takes a second or more,
+    and with no device kind to go on 'builtin' is index 0 anyway."""
+    if cams is None:
+        quick = oscompat.platform_name(platform) == "windows" and \
+            (device == "builtin" or isinstance(device, int))
+        cams = [] if quick else list_cameras()
     if device == "builtin":
-        idx = find_builtin_index()
+        idx = find_builtin_index(cams=cams)
     elif isinstance(device, int):
         idx = device
     else:  # name substring
