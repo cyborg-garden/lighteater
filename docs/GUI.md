@@ -85,7 +85,8 @@ overtaken by a later one to the same id resolves `superseded`.
 `le.controls()` returns:
 
 - `mode`, `modes` (`{id, title, about, active}`), `looks` (`{name,
-  builtin, active, thumb}`), `byId` (every control by id).
+  builtin, active, glitch, thumb}`; `glitch`: the look turns the shared
+  glitch rack on), `byId` (every control by id).
 - `heroes`: the three to five controls that matter most in this mode.
 - `groups`: `{id, title, controls}`: the mode's sections, Signal, Output.
 - `transport`: `record`, `blackout`, `autopilot`, to draw as switches.

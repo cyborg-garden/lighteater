@@ -165,7 +165,7 @@ export function groupControls(surface, opts = {}) {
     modes: Object.entries(surface.modes).map(([id, x]) => ({
       id, title: x.title, about: x.about, active: !!x.active })),
     looks: (m.looks || []).map((l) => ({
-      name: l.name, builtin: !!l.builtin, active: l.name === look,
+      name: l.name, builtin: !!l.builtin, active: l.name === look, glitch: !!l.glitch,
       thumb: files[l.name] ? '/gui/shared/thumbs/' + files[l.name] : null })),
     heroes, groups, transport,
     commands: Object.entries(m.commands || {}).map(command),
