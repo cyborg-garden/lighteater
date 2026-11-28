@@ -2,7 +2,7 @@
 
 Hold still and sand slides in until you appear in it; move and you scatter
 yourself, and your motion (or the music, with Sound react on) rings the
-plate so the loose sand hops off the shaking parts and settles on the
+plate so the loose sand runs off the shaking parts and settles on the
 still ones: a Chladni figure around you. The music's pitch picks most of
 the figure and your motion the rest; the loudness sets how sharp the
 lines are. A silent, empty room has

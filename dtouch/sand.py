@@ -17,8 +17,7 @@ The potential has three parts:
   figure is symmetric about them and follows them. It only rings while
   something drives it: the sound (Sound react) or the performer's own
   motion. A silent, empty room has no plate, so nothing moves. Sand runs
-  down the figure's slope onto its nodal lines, and a grain hops as far as
-  the plate under it shakes (SAND["hop"]), so the sand leaves the
+  down the figure's slope onto its nodal lines, so it leaves the
   antinodes and rests on the nodes, as it does on a real plate. The figure
   follows the music's pitch (the audio's spectral centroid, against the
   range the music has used lately: PitchRange) and how hard the performer
@@ -130,10 +129,6 @@ SAND = {
     # figure has time to finish forming after a move
     "drive_tau": 0.25,
     "release_tau": 1.0,
-    # a grain's hop, a share a face, a substep, on the strongest antinode
-    # of a fully driven plate (it goes as the square of the plate's
-    # amplitude, so a grain on a nodal line barely moves)
-    "hop": 0.05,
     # a ringing plate shakes its sand loose: this much diffusion a face, a
     # substep, wherever it rings (full from `settle_drive` up). The
     # figure's pull goes with the drive and this does not, so a nodal
@@ -518,7 +513,7 @@ def landing_density(w, h, pair=None, plate="square"):
 # ----- the flux step ------------------------------------------------------
 
 def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
-              budget=SAND["budget"], hop=None):
+              budget=SAND["budget"]):
     """One mass-conserving substep of the density `d` (float32 (h, w)).
 
     Across each face between two neighbours the sand moves downhill in `V`
@@ -528,12 +523,7 @@ def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
     cell that would give away more than `budget` of itself in one substep
     gives proportionally less on every face, so no cell goes negative. Each
     face's net flux is taken from one cell and added to the other, and the
-    frame's edges have no face, so the total is unchanged.
-
-    `hop` (per cell, a share a face, or None) is how far a grain jumps from
-    that cell: it leaves on every face by its own cell's hop, not the
-    face's average, so sand drains out of cells that shake hard and piles
-    up where they barely shake (a grain on a vibrating plate)."""
+    frame's edges have no face, so the total is unchanged."""
     dfx = 0.5 * (diff[:, :-1] + diff[:, 1:])
     dfy = 0.5 * (diff[:-1, :] + diff[1:, :])
     wx = gain * (V[:, :-1] - V[:, 1:]) + 0.5 * (ux[:, :-1] + ux[:, 1:])
@@ -544,11 +534,6 @@ def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
     bx = np.maximum(-wx, 0.0) + dfx        # out of the right cell
     ay = np.maximum(wy, 0.0) + dfy         # out of the upper cell
     by = np.maximum(-wy, 0.0) + dfy        # out of the lower cell
-    if hop is not None:
-        ax += hop[:, :-1]
-        bx += hop[:, 1:]
-        ay += hop[:-1, :]
-        by += hop[1:, :]
     out = np.zeros_like(d)
     out[:, :-1] += ax
     out[:, 1:] += bx
@@ -719,8 +704,8 @@ class SandField:
         self.drive = np.float32(0.0)
         self.V = np.zeros((self.h, self.w), np.float32)
         # how hard the plate shakes each cell this frame, 0..1 (the drive
-        # times the figure, damped inside a body): the hop's source, and
-        # where render() draws grains dancing
+        # times the figure, damped inside a body): where render() draws
+        # grains dancing
         self.shake = np.zeros((self.h, self.w), np.float32)
         # the plate's shape, and the one it is fading from (shape_t 0..1)
         self.shape = self.shape_from = PLATES[0]
@@ -902,14 +887,8 @@ class SandField:
                 + np.float32(SAND["plate_settle"] * ring) * ringing)
         if energy is not None:
             diff += np.float32(SAND["shake"]) * e
-        hop = None
-        if float(self.shake.max()) > 0.0:
-            # a grain hops as far as the plate under it shakes; the energy
-            # goes as the amplitude squared
-            hop = (np.float32(SAND["hop"] * ring) * self.shake * self.shake
-                   ).astype(np.float32)
         for _ in range(n):
-            self.d = flux_step(self.d, self.V, ux, uy, diff, hop=hop)
+            self.d = flux_step(self.d, self.V, ux, uy, diff)
         if charge is not None:
             self.d = level_step(self.d, inside, SAND["level"] * min(dt * 30.0, 1.0),
                                 SAND["level_reach"] * h)

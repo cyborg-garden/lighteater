@@ -634,7 +634,7 @@ def test_booting_on_paper_starts_on_paper_and_later_flips_fade(tmp_path):
 #
 # Round 2: the owner asked for the outer pattern to read as the music sand
 # figures it comes from. The plate is now a real Chladni plate: classic
-# square-plate (or round-plate Bessel) standing waves, sand that hops off
+# square-plate (or round-plate Bessel) standing waves, sand that leaves
 # the antinodes and comes to rest on the nodal lines, a figure chosen by
 # the music's pitch and drawn sharper the louder it is.
 
@@ -670,22 +670,6 @@ def test_the_figure_is_symmetric_about_the_plate_centre(plate):
     for flipped in (d[:, ::-1], d[::-1, :]):
         c = float(np.corrcoef(d.ravel(), flipped.ravel())[0, 1])
         assert c > 0.95, c
-
-
-def test_grains_hop_off_the_antinodes_and_rest_on_the_nodes():
-    """With no slope at all, the hop alone moves the sand: a grain jumps
-    as far as the plate under it shakes, so it leaves the antinodes and
-    stays where the plate is still. Nothing is created or lost."""
-    a = S.figure(S.PAIRS[2], 160, 90)
-    d = np.ones((90, 160), np.float32)
-    zero = np.zeros_like(d)
-    hop = (a * a * 0.2).astype(np.float32)
-    for _ in range(400):
-        d = S.flux_step(d, zero, zero, zero, zero, hop=hop)
-        assert d.min() >= 0.0
-    assert abs(float(d.sum(dtype=np.float64)) - 160 * 90) < 1e-2 * 160 * 90
-    assert float(np.corrcoef(d.ravel(), a.ravel())[0, 1]) < -0.4
-    assert d[a < 0.1].mean() > 3.0 * d[a > 0.6].mean()
 
 
 def test_louder_sound_draws_sharper_lines():
@@ -788,7 +772,7 @@ def test_the_round_plate_is_a_look_and_a_knob():
     assert "gold fold" not in SandMode.BUILTIN
 
 
-# ----- round 3: live music, the far field, the engine's hop ----------------
+# ----- round 3: live music, the far field, the round plate -----------------
 #
 # The review fed a real song through the real mic code: the three bands are
 # each auto-gained against their own peak, so a full mix sat at one coarse
@@ -903,3 +887,18 @@ def test_far_from_the_performer_the_sand_moves_on_to_the_new_figure():
     on_old = -np.corrcoef(d, S.figure(old, f.w, f.h, f.origin)[far])[0, 1]
     on_new = -np.corrcoef(d, S.figure(new, f.w, f.h, f.origin)[far])[0, 1]
     assert on_new > 0.4 and on_new > on_old + 0.2, (on_old, on_new)
+
+
+def test_the_round_plate_rings_its_own_figures():
+    """Rung on the round plate, the sand lies on the round figure's nodal
+    rings and spokes, clearly more than on the square figure of the same
+    rung."""
+    for rung in range(len(S.PAIRS)):
+        f = S.SandField()
+        pair = S.PAIRS[rung]
+        _ring(f, 150, pair, plate="round")
+        d = cv2.GaussianBlur(f.d, (0, 0), 1.0).ravel()
+        n, k = S.ROUND[rung]
+        on_round = -np.corrcoef(d, S.round_figure(n, k, f.w, f.h).ravel())[0, 1]
+        on_square = -np.corrcoef(d, S.chladni(pair[0], pair[1], f.w, f.h).ravel())[0, 1]
+        assert on_round > 0.3 and on_round > on_square + 0.2, (rung, on_round, on_square)
