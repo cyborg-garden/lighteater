@@ -19,6 +19,7 @@
     lighteater guide                  print the agent guide (docs/AGENT.md)
     lighteater handback               the person hands the controls to the agent
     lighteater gui [--skin NAME]      open the control page in the browser
+    lighteater hands-model [--check]  fetch the hand model Hands needs (once)
     lighteater stop                   end a running instrument
     lighteater doctor                 check this install
 
@@ -62,7 +63,7 @@ from .shell import Host
 
 VERBS = ("run", "sessions", "describe", "status", "get", "set", "do", "mode",
          "look", "snap", "watch", "cue", "recipes", "recipe", "mcp", "guide",
-         "handback", "gui", "stop", "doctor")
+         "handback", "gui", "hands-model", "stop", "doctor")
 HEADLESS_FPS = 30.0
 
 
@@ -1257,6 +1258,10 @@ def build_parser():
     p.add_argument("--print-url", action="store_true",
                    help="print the one-time link and open nothing")
     p.set_defaults(fn=cmd_gui)
+    sub.add_parser("hands-model", add_help=False,
+                   help="fetch the hand model Hands needs, once, by hand "
+                        "(--check says whether Hands can run here, --where "
+                        "where the model goes)")
     sub.add_parser("stop", parents=[common],
                    help="end a running instrument").set_defaults(fn=cmd_stop)
     sub.add_parser("doctor", parents=[common],
@@ -1276,6 +1281,9 @@ def main(argv=None):
     if argv[0] == "mcp":
         from . import mcp
         return mcp.main(argv[1:])
+    if argv[0] == "hands-model":
+        from . import hands_model
+        return hands_model.main(argv[1:], prog="lighteater hands-model")
     args = build_parser().parse_args(argv)
     try:
         return args.fn(args)

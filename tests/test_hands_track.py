@@ -266,10 +266,50 @@ def test_with_both_present_availability_is_none(monkeypatch, tmp_path):
     assert T.availability() is None
 
 
-def test_the_model_path_defaults_to_the_assets_folder(monkeypatch):
+def test_the_model_path_is_the_assets_copy_when_there_is_one(monkeypatch):
     monkeypatch.delenv(T.MODEL_ENV, raising=False)
-    p = T.model_path()
-    assert p.endswith(os.path.join("dtouch", "assets", "hand_landmarker.task"))
+    shipped = os.path.join(os.path.dirname(T.__file__), "assets",
+                           "hand_landmarker.task")
+    real_isfile = os.path.isfile
+    monkeypatch.setattr(T.os.path, "isfile",
+                        lambda p: p == shipped or real_isfile(p))
+    assert T.model_path() == shipped
+
+
+def test_with_no_assets_copy_the_model_goes_to_the_user_data_folder(
+        monkeypatch, tmp_path):
+    """The package folder is read-only inside an installed app, so a model
+    that does not ship is fetched to models/ in the user data folder."""
+    from dtouch import paths
+    monkeypatch.delenv(T.MODEL_ENV, raising=False)
+    shipped = os.path.join(os.path.dirname(T.__file__), "assets",
+                           "hand_landmarker.task")
+    real_isfile = os.path.isfile
+    monkeypatch.setattr(T.os.path, "isfile",
+                        lambda p: p != shipped and real_isfile(p))
+    monkeypatch.setattr(paths, "models_dir", lambda: str(tmp_path / "models"))
+    assert T.model_path() == str(tmp_path / "models" / "hand_landmarker.task")
+
+
+def test_the_fetch_command_is_the_apps_own_inside_the_app(monkeypatch):
+    import sys
+    assert T.fetch_command() == T.FETCH_COMMAND
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable",
+                        "/Apps/LightEater.app/Contents/MacOS/LightEater")
+    cmd = T.fetch_command()
+    assert cmd == ('"/Apps/LightEater.app/Contents/MacOS/lighteater-cli" '
+                   'hands-model')
+    assert cmd in T.no_model()
+
+
+def test_lighteater_hands_model_is_the_fetch_command(capsys, monkeypatch,
+                                                     tmp_path):
+    from dtouch import cli
+    monkeypatch.setenv(T.MODEL_ENV, str(tmp_path / "hand_landmarker.task"))
+    assert cli.main(["hands-model", "--where"]) == 0
+    assert capsys.readouterr().out.strip() == str(
+        tmp_path / "hand_landmarker.task")
 
 
 def test_git_ignores_the_downloaded_model():

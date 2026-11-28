@@ -17,7 +17,8 @@ Nothing here downloads anything. The hand model is a file that either
 exists or does not; `availability()` says in one sentence what is missing
 and how to get it. The fetch is a separate, explicit command:
 
-    python -m dtouch.hands_model
+    python -m dtouch.hands_model        (a checkout)
+    lighteater hands-model              (any install, the app's own too)
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ MAX_HANDS = 2
 MODEL_NAME = "hand_landmarker.task"
 MODEL_ENV = "LIGHTEATER_HAND_MODEL"     # optional: path to the model file
 FETCH_COMMAND = "python -m dtouch.hands_model"
+FETCH_VERB = "hands-model"              # `lighteater hands-model`, the same
 
 NO_MEDIAPIPE = "hands need the [person] extra"
 NO_MODEL = "hand model missing - run: " + FETCH_COMMAND
@@ -49,10 +51,36 @@ class HandsUnavailable(RuntimeError):
 
 
 def model_path():
-    """Where the hand model is looked for: `$LIGHTEATER_HAND_MODEL` when
-    set, else `dtouch/assets/hand_landmarker.task`."""
-    return os.environ.get(MODEL_ENV) or os.path.join(
-        os.path.dirname(__file__), "assets", MODEL_NAME)
+    """Where the hand model is looked for, and fetched to:
+    `$LIGHTEATER_HAND_MODEL` when set; else a copy beside the package's
+    other assets (`dtouch/assets/`, where a build puts it and where a
+    checkout has always kept it) when there is one; else ``models/`` in the
+    user data folder (`dtouch.paths.models_dir`). The package folder is
+    never written when it holds no copy: inside an installed app it is
+    read-only, or sealed by a signature."""
+    env = os.environ.get(MODEL_ENV)
+    if env:
+        return env
+    shipped = os.path.join(os.path.dirname(__file__), "assets", MODEL_NAME)
+    if os.path.isfile(shipped):
+        return shipped
+    from . import paths
+    return os.path.join(paths.models_dir(), MODEL_NAME)
+
+
+def fetch_command():
+    """The command that fetches the model, as a person types it here: the
+    app's own `lighteater-cli` inside an installed app, else the module."""
+    import sys
+    if getattr(sys, "frozen", False):
+        cli = os.path.join(os.path.dirname(sys.executable), "lighteater-cli")
+        return '"%s" %s' % (cli, FETCH_VERB)
+    return FETCH_COMMAND
+
+
+def no_model():
+    """The sentence for a missing model, naming this install's command."""
+    return "hand model missing - run: " + fetch_command()
 
 
 def _has_mediapipe():
@@ -65,7 +93,7 @@ def availability():
     if not _has_mediapipe():
         return NO_MEDIAPIPE
     if not os.path.isfile(model_path()):
-        return NO_MODEL
+        return no_model()
     return None
 
 
@@ -85,7 +113,7 @@ class MediaPipeDetector:
     def __init__(self, path=None, max_hands=MAX_HANDS):
         path = path or model_path()
         if not os.path.isfile(path):
-            raise HandsUnavailable(NO_MODEL)
+            raise HandsUnavailable(no_model())
         try:
             import mediapipe as mp
             from mediapipe.tasks import python
@@ -102,7 +130,7 @@ class MediaPipeDetector:
                     num_hands=max_hands))
         except Exception as e:              # noqa: BLE001 - a bad model file
             raise HandsUnavailable("hand model would not load - run: "
-                                   + FETCH_COMMAND) from e
+                                   + fetch_command()) from e
 
     def detect(self, bgr, t):
         rgb = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))

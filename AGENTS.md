@@ -378,8 +378,11 @@ Rules for anything that touches hands:
   the window image only, never into the output or a recording.
 - Nothing downloads the model at runtime. With it absent, Hands toasts
   `hand model missing - run: python -m dtouch.hands_model` and stays off.
-  That command is the one place hands touch the network; the file it
-  fetches lands in `dtouch/assets/` and is gitignored.
+  `lighteater hands-model` is the same command (the app's `lighteater-cli`
+  has it too). It is the one place hands touch the network at run time.
+  The file lands in `dtouch/assets/` when a copy is already there
+  (gitignored), else in `models/` in the user data folder. A build fetches
+  it with `packaging/fetch_model.py`, so the app ships with it.
 - Tests never open the camera. Feed `hands.Smoother.observe()` the synthetic
   landmarks in `tests/hand_fixture.py`, or hand the rig a scripted tracker
   (`tests/test_hands_shell.py` shows both).

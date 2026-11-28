@@ -9,15 +9,20 @@ command, run once, by a person:
     python -m dtouch.hands_model --where    print where the model goes
     python -m dtouch.hands_model --check    say whether Hands can run here
 
+`lighteater hands-model` is the same command, and the one an installed app
+has (its `lighteater-cli`).
+
 The download is pinned to one published version and checked against its
 sha256 before it is moved into place, so a truncated or altered file is
 refused. A file already in place is checked against the same sha256: when
 it does not match (damaged, partial, or another model) the command fetches
 the model again and replaces it, and `--check` reports it instead of
 "ready". The model is the float16 hand landmarker Google publishes with
-MediaPipe (its licence is on that model card). It lands in
-`dtouch/assets/`, which git ignores, or at `$LIGHTEATER_HAND_MODEL` when
-that is set.
+MediaPipe (its licence is on that model card). It lands where
+`hands_track.model_path` says: `$LIGHTEATER_HAND_MODEL` when that is set,
+the copy in `dtouch/assets/` (which git ignores) when there is one, else
+``models/`` in the user data folder. A build fetches it with
+`packaging/fetch_model.py`, so the app ships with it.
 """
 from __future__ import annotations
 
@@ -83,10 +88,10 @@ def verify(path, sha256=None):
 NOT_PINNED = "the file there is not the pinned model (damaged or partial)"
 
 
-def main(argv=None, opener=None):
+def main(argv=None, opener=None, prog="python -m dtouch.hands_model"):
     """The command. `opener` is passed to `fetch` (tests serve the bytes)."""
     ap = argparse.ArgumentParser(
-        prog="python -m dtouch.hands_model",
+        prog=prog,
         description="Fetch the MediaPipe hand model that Hands needs.")
     ap.add_argument("--where", action="store_true",
                     help="print where the model goes and exit")
@@ -100,7 +105,7 @@ def main(argv=None, opener=None):
     if args.check:
         why = hands_track.availability()
         if why is None and not verify(path):
-            why = "%s - run: %s" % (NOT_PINNED, hands_track.FETCH_COMMAND)
+            why = "%s - run: %s" % (NOT_PINNED, hands_track.fetch_command())
         print("hands: ready (%s)" % path if why is None else "hands: " + why)
         return 0 if why is None else 1
     if os.path.isfile(path):
