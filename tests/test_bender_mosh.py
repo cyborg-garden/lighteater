@@ -535,6 +535,66 @@ def test_the_tear_rebuilds_once_the_performer_holds_still():
     assert np.array_equal(off[-1], on[-1])
 
 
+def _palm(x, y, pinch=0.0, span=0.1):
+    """Hands with one hand on at camera uv (x, y): an open palm facing the
+    camera, or a closed pinch when `pinch` is high."""
+    from dtouch.hands import Hand, Hands
+    h = Hand("R")
+    h.on = h.tracked = True
+    h.x, h.y, h.span, h.pinch, h.facing, h.fist = x, y, span, pinch, 1.0, 0.0
+    return Hands(right=h, enabled=True)
+
+
+def _hands_frames(cam=(640, 480), y_uv=0.3, still=60):
+    """A dot sweeping the full width of a 4:3 camera at camera uv y, then
+    holding still; the output (16:9) crops the camera's top and bottom."""
+    scene = DotScene(cam=cam, r=12.0, bright=0.95)
+    y = y_uv * cam[1] / scene.k
+    moving = [scene.frame(x, y) for x in np.linspace(5, 203, 30)]
+    return moving + [scene.frame(203, y)] * still
+
+
+def test_an_open_palm_heals_the_blocks_under_it_in_the_cropped_picture():
+    """The palm's camera uv is moved into the cropped picture: a palm at
+    camera (0.25, 0.3) of a 4:3 camera wipes the blocks around crop
+    (0.25, 0.233) of the 16:9 output, where the dot tore everywhere else
+    along its path."""
+    frames = _hands_frames(still=0)
+    blocks = {"bd_blocks_idx": B.MOSH_BLOCKS.index(8)}
+    off = _mode_run(frames, False, ui_set=blocks)
+    bare = _mode_run(frames, True, ui_set=blocks)
+    palm = _mode_run(frames, True, hands=_palm(0.25, 0.3), ui_set=blocks)
+    cy = int(round((0.3 * 480 - 60) / 360 * H))            # 42: the crop's row
+    near = (slice(cy - 6, cy + 6), slice(int(0.25 * W) - 6, int(0.25 * W) + 6))
+    far = (slice(cy - 6, cy + 6), slice(int(0.75 * W) - 6, int(0.75 * W) + 6))
+    for i in range(20, 30):
+        assert np.array_equal(palm[i][near], off[i][near]), i     # healed
+    assert max(_mad(bare[i][near], off[i][near]) for i in range(20, 30)) > 1.0
+    assert max(_mad(palm[i][far], off[i][far]) for i in range(20, 30)) > 1.0
+    # the heal sits on the crop's row, not on the camera's row (0.3 x H)
+    d = [np.abs(palm[i].astype(int) - off[i].astype(int)).sum(-1) == 0
+         for i in range(20, 30)]
+    col = np.mean([x[:, int(0.25 * W)] for x in d], axis=0)
+    rows = np.flatnonzero(col == 1.0)
+    healed = rows[(rows > 10) & (rows < 80)]
+    assert abs(np.median(healed) - cy) < 4, (np.median(healed), cy)
+
+
+@pytest.mark.parametrize("knobs", [False, True])
+def test_a_closed_pinch_holds_the_tear_unless_the_pinch_is_a_knob(knobs):
+    """A closed pinch holds the tear past Hold; with the pinch knobs on, a
+    pinch is a knob, so the tear heals as usual."""
+    frames = _hands_frames(still=60)
+    ui = {"bd_hold": B.MOSH_HOLD[0], "hand_knobs": knobs}
+    off = _mode_run(frames, False, ui_set=ui)
+    on = _mode_run(frames, True, hands=_palm(0.9, 0.9, pinch=0.95), ui_set=ui)
+    assert _mad(off[29], on[29]) > 1.0                     # torn while moving
+    if knobs:
+        assert np.array_equal(off[-1], on[-1])             # healed
+    else:
+        assert _mad(off[-1], on[-1]) > 1.0                 # still held
+
+
 def test_the_timer_counts_one_tick_a_frame_at_30_fps_and_half_at_60():
     """Summed frame times floored at MOSH_TICK_HZ: 1/30 s is one tick every
     frame (float drift once made it 0 then 2), 1/60 s one every other."""
