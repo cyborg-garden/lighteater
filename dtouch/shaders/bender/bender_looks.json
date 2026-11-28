@@ -264,6 +264,9 @@
   "spread_s": 1.2,
   "reach": 1,
   "jump": [0.08,0.04],
+  "stretch": [0.4,2.5],
+  "stretch_noise": 0.0035,
+  "stretch_tau_s": 1.0,
   "tick_hz": 30,
   "timer_max": 255,
   "off": {

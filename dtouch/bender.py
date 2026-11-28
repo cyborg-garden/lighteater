@@ -81,6 +81,14 @@ MOSH_REACH = 1                        # blocks: a block takes the longest drag t
 # this share, or its lift off 0 by more than this luma) starts MOSH's flow
 # again, so a strobe or a pulsing light on clipped highlights is not motion.
 MOSH_JUMP = (0.08, 0.04)
+# A dim, flat room: MOSH stretches its own flow's input toward this spread
+# of luma (2nd to 98th percentile), by at most this gain, and never so far
+# that the camera's own noise (the blurred frame-to-frame change's robust
+# spread) passes MOSH_STRETCH_NOISE, which the flow still ignores. The
+# spread and the noise are eased over MOSH_STRETCH_TAU_S.
+MOSH_STRETCH = (0.4, 2.5)
+MOSH_STRETCH_NOISE = 0.0035
+MOSH_STRETCH_TAU_S = 1.0
 MOSH_TICK_HZ = 30                     # the stillness timer counts these
 MOSH_TIMER_MAX = 255                  # ticks: the timer saturates here (8.5 s)
 # The mosh looks, the default first. Each rides a whole sensor look, so the

@@ -127,6 +127,68 @@ def test_a_still_noisy_room_stays_the_plain_bend():
         assert np.array_equal(o, b), f"the empty room moved on frame {i}"
 
 
+def _dim(cam_bgr, lift=-0.35, contrast=0.25):
+    """A camera frame as a dim, flat room shows it: contrast squeezed about
+    mid grey, then darkened."""
+    g = (cam_bgr.astype(np.float32) / 255.0 - 0.5) * contrast + 0.5 + lift
+    return np.clip(g * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+def _moved_run(frames, block=16):
+    """MOSH over camera frames; per frame the share of blocks that moved
+    (their timer started again), and the Mosh."""
+    m = Mosh()
+    moved = []
+    for cam in frames:
+        m.step(_bent(cam), cam, DT, 2.0, 1.5, block, bleed=0.05)
+        moved.append(float((m.timer == 0).mean()))
+    return moved, m
+
+
+def test_a_dim_flat_room_still_answers_the_dancer():
+    """The flow ignores a change under its deadband, so in a dim, flat room
+    a dancer barely registers. MOSH stretches the contrast of its own flow's
+    input there (as far as the camera's noise allows), so the dancer still
+    moves at least half as many blocks as in a lit room. (The tear itself
+    is as dim as the room, so this counts blocks, not changed pixels.)"""
+    scene = DancerScene(cam=CAM)
+    lit = [scene.frame(i * DT) for i in range(75)]
+    moved_lit, m = _moved_run(lit)
+    assert m.stretch == 1.0                        # a lit room is read as it is
+    moved_dim, m = _moved_run([_dim(f) for f in lit])
+    assert m.stretch > 1.5, m.stretch
+    assert np.median(moved_dim[20:]) >= 0.5 * np.median(moved_lit[20:]), (
+        np.median(moved_dim[20:]), np.median(moved_lit[20:]))
+
+
+@pytest.mark.parametrize("noise", ["fresh", "shared"])
+def test_a_dim_noisy_empty_room_stays_the_plain_bend(noise):
+    """The stretch never lifts the camera's own noise past what the flow
+    ignores: a dim, flat, empty room under noise at the flow's own limits
+    (3% fresh per pixel at 416x234, 1% shared over 8x8 pixels at 640x360)
+    is exactly the bend for ten seconds."""
+    rng = np.random.default_rng(4)
+    if noise == "fresh":
+        cam = CAM
+        room = backdrop(*cam, contrast=0.5, level=0.4)
+
+        def grain():
+            return rng.standard_normal(room.shape).astype(np.float32) * 0.03
+    else:
+        cam = (640, 360)
+        room = backdrop(*cam, contrast=0.5, level=0.4)
+
+        def grain():
+            n = rng.standard_normal((45, 80)).astype(np.float32) * 0.01
+            return cv2.resize(n, cam, interpolation=cv2.INTER_NEAREST)
+    dim = (room - 0.5) * 0.25 + 0.5 - 0.35
+    m = Mosh()
+    for i in range(300):
+        frame = to_bgr(dim + grain())
+        b = _bent(frame)
+        assert np.array_equal(m.step(b, frame, DT, 2.0, 1.5, 32, bleed=0.05), b), i
+
+
 # ---------- 3. a moving dot leaves a trail its own way ----------
 
 def _excess(out, bent):

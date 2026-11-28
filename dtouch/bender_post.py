@@ -363,7 +363,12 @@ class Mosh:
     starts the flow again, so it reads no motion that frame. The flow's
     brightness fit cannot explain a texel that only just clipped, and a
     pulsing light on blown highlights would otherwise read as motion and
-    leave a lasting tear on a performer who stands still."""
+    leave a lasting tear on a performer who stands still.
+
+    In a dim, flat room the flow's deadband hides most motion, so the flow
+    reads a contrast-stretched copy of the camera (`stretched`): `stretch`
+    is the gain it used on the last frame (1 when it reads the camera as
+    it is)."""
 
     def __init__(self):
         self.flow = FlowField()
@@ -372,10 +377,44 @@ class Mosh:
     def reset(self):
         self.flow.reset()
         self.luma = None          # the last camera frame's luma plane
+        self.lo = self.spread = self.noise = None    # eased, for the stretch
+        self.stretch = 1.0
         self.prev = None
         self.timer = None
         self.block = None
         self.ticks = 0.0          # MOSH_TICK_HZ ticks not yet counted, a fraction
+
+    def stretched(self, luma, dt):
+        """The luma plane the flow reads: `luma` itself, or in a dim, flat
+        room its contrast stretched up from the eased 2nd percentile by
+        the gain that brings the eased spread to MOSH_STRETCH[0], held to
+        MOSH_STRETCH[1] and to what keeps the eased noise under
+        MOSH_STRETCH_NOISE. The noise eases up at once and down slowly, so
+        a noisy frame cuts the gain straight away. Under a gain of 1.05 the
+        plane is passed through untouched."""
+        lo, hi = np.percentile(luma[::2, ::2], (2.0, 98.0))
+        k = 1.0 - math.exp(-dt / B.MOSH_STRETCH_TAU_S)
+        if self.lo is None:
+            self.lo, self.spread = float(lo), float(hi - lo)
+        else:
+            self.lo += (float(lo) - self.lo) * k
+            self.spread += (float(hi - lo) - self.spread) * k
+        if self.luma is not None:
+            d = cv2.GaussianBlur(luma - self.luma, (0, 0), 1.2)
+            noise = 1.4826 * float(np.median(np.abs(d - np.median(d)))) / math.sqrt(2.0)
+            self.noise = noise if self.noise is None else max(noise, self.noise * (1.0 - k))
+        if self.noise is None:
+            self.stretch = 1.0
+            return luma
+        target, most = B.MOSH_STRETCH
+        g = min(most, target / max(self.spread, 1e-3),
+                B.MOSH_STRETCH_NOISE / max(self.noise, 1e-9))
+        if g < 1.05:
+            self.stretch = 1.0
+            return luma
+        self.stretch = g
+        lo = np.float32(self.lo)
+        return np.clip((luma - lo) * np.float32(g) + lo, 0.0, 1.0)
 
     def step(self, bent, camera_bgr, dt, melt, hold, block, freeze=False,
              wipe=None, bleed=0.0):
@@ -383,8 +422,9 @@ class Mosh:
         luma = flow_luma(camera_bgr)
         if self.luma is not None and jumped(luma, self.luma):
             self.flow.reset()
+        seen = self.stretched(luma, dt)
         self.luma = luma
-        self.flow.step_luma(luma, None, dt)
+        self.flow.step_luma(seen, None, dt)
         h, w = bent.shape[:2]
         if (self.prev is None or self.prev.shape != bent.shape
                 or self.block != block):
