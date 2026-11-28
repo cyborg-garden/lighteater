@@ -178,14 +178,17 @@ chmod +x LightEater-0.1.0-linux-x86_64.AppImage
 ./LightEater-0.1.0-linux-x86_64.AppImage
 ```
 
-AppImages need FUSE 2 (`sudo apt install libfuse2`, or `libfuse2t64` on
-Ubuntu 24.04). Without it, add `--appimage-extract-and-run`, or use the
+The AppImage mounts itself with FUSE and needs only `fusermount` or
+`fusermount3`, which most desktops have (the `fuse3` package); no
+`libfuse2`. Without either, add `--appimage-extract-and-run`, or use the
 `.tar.gz`. Given words, the AppImage is the `lighteater` command:
 `./LightEater-...AppImage status`. A symlink to it named `lighteater` on the
 PATH works the same.
 
-The camera needs the person in the `video` group on most systems, and the
-microphone needs PulseAudio or PipeWire.
+Sound react needs PortAudio from the system (`sudo apt install
+libportaudio2`); without it the app runs with no sound input. The camera
+needs the person in the `video` group on most systems, and the microphone
+needs PulseAudio or PipeWire.
 
 ## What has been tried, and where
 
