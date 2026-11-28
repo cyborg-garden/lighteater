@@ -17,11 +17,16 @@ Each layer is a toggle, off in the four first looks. The owner's checks:
      copies of a body, not on the unchanged room the lag also covers.
 GPU tests skip where no GL context can be made (CI).
 """
+import math
+from types import SimpleNamespace
+
 import cv2
 import numpy as np
 import pytest
 
 from dtouch.lag import LAG, LAYERS, SHAPES
+from dtouch.lag_roots import ROOTS, Root, RootGarden
+from dtouch.lag_roots import draw as draw_roots
 from dtouch.lag_web import WEB, WebTracker
 from dtouch.modes.lag import LagMode
 
@@ -182,6 +187,89 @@ def test_a_box_sits_on_the_fast_leading_part_not_its_trail():
         assert (x - w / 2) * FW >= 74, ((x - w / 2) * FW, x * FW)
 
 
+# ----- the roots (no GL) ----------------------------------------------------
+
+def _part(tid, x, y, vx=0.3, vy=0.0, alpha=1.0):
+    return SimpleNamespace(id=tid, x=x, y=y, vx=vx, vy=vy, alpha=alpha, seen=True)
+
+
+def _children(r, i):
+    return [c for c in r.branches if c.parent == i]
+
+
+def test_a_root_is_a_tapering_tree():
+    """A root forks outward: a trunk, then shorter forks for at least three
+    generations, never a closed net; drawn thick at its seed, thin at its
+    tips."""
+    r = Root(0.5, 0.5, 0.0, seed=3)
+    tips = [i for i in range(len(r.branches)) if not _children(r, i)]
+    assert max(b.gen for b in r.branches) >= 3 and len(tips) >= 6
+    for b in r.branches[1:]:
+        assert b.length < r.branches[b.parent].length
+        assert b.s0 == pytest.approx(r.branches[b.parent].s0 + r.branches[b.parent].length)
+    g = RootGarden(1.0)
+    g.roots = [r]
+    r.age = ROOTS["grow"] + 0.1                      # full grown, holding
+    img = np.zeros((720, 720, 3), np.uint8)
+    draw_roots(img, g, (0.0, 0.0, 1.0, 1.0))
+    ink = img[..., 0].astype(np.float32)
+    paths = r.paths(g.aspect, g.t)
+
+    def around(p, rad=6):
+        x, y = int(p[0] * 720), int(p[1] * 720)
+        return float(ink[y - rad:y + rad + 1, x - rad:x + rad + 1].sum())
+
+    seed = around(paths[0][0][2])                    # a third of the way up the trunk
+    tip = np.median([around(paths[i][0][-2]) for i in tips])
+    assert seed > 2.0 * tip > 0, (seed, tip)
+
+
+def test_a_root_grows_out_holds_then_draws_back():
+    """Grown from the seed over `grow`, held, drawn back over `fade`:
+    the ink rises, then falls to nothing, and never jumps."""
+    g = RootGarden(16 / 9.0)
+    g.step([_part(1, 0.4, 0.5)], DT)
+    assert len(g.roots) == 1
+    inks = []
+    for _ in range(int((ROOTS["grow"] + ROOTS["hold"] + ROOTS["fade"]) / DT) + 5):
+        img = np.zeros((360, 640, 3), np.uint8)
+        draw_roots(img, g, (0.0, 0.0, 1.0, 1.0))
+        inks.append(float(img.sum()))
+        g.step([], DT)
+    top = max(inks)
+    peak = inks.index(top)
+    assert top > 0 and inks[-1] == 0.0 and not g.roots
+    assert peak >= int(0.8 * ROOTS["grow"] / DT)
+    steps = np.abs(np.diff(inks)) / top
+    assert steps.max() < 0.12, steps.max()
+
+
+def test_roots_reach_away_from_the_body():
+    """Two parts either side of a body: each one's roots point out, away
+    from the body's middle, not back across it."""
+    g = RootGarden(16 / 9.0)
+    for i in range(40):
+        g.step([_part(1, 0.3 - 0.003 * i, 0.5, vx=-0.1), _part(2, 0.7 + 0.003 * i, 0.5, vx=0.1)], DT)
+    assert len(g.roots) >= 4
+    for r in g.roots:
+        out = -1.0 if r.x < 0.5 else 1.0
+        assert math.cos(r.angle) * out > 0.5, (r.x, r.angle)
+
+
+def test_roots_are_few_and_need_a_shown_part():
+    """No root without a shown box; and however many parts move, at most
+    ten roots grow at once (a fixed bound, not read from ROOTS, so raising
+    maxRoots past it fails here)."""
+    g = RootGarden(16 / 9.0)
+    for i in range(60):                              # parts not shown yet
+        g.step([_part(k, 0.1 + 0.05 * k, 0.5, alpha=0.0) for k in range(1, 12)], DT)
+    assert not g.roots
+    for i in range(200):                             # many parts, all moving
+        g.step([_part(k, 0.1 + 0.07 * k + 0.004 * i, 0.3 + 0.02 * k) for k in range(1, 12)], DT)
+        assert len(g.roots) <= 10, len(g.roots)
+    assert g.roots
+
+
 # ----- the mode (GPU) -------------------------------------------------------
 
 def test_the_first_looks_keep_their_picture_and_add_layer_looks():
@@ -211,7 +299,7 @@ def test_a_still_room_with_every_layer_is_the_live_frame():
             worst_mean = max(worst_mean, float(d.mean()))
             worst_max = max(worst_max, float(d.max()))
         assert not [k for k in m.gl.web.tracks if k.alpha > 0.0]
-        assert float(m.gl.reach().max()) == 0.0
+        assert m.gl.garden is None or not m.gl.garden.roots
     finally:
         m.stop()
     assert worst_mean <= grain / 2 + 0.5, worst_mean
@@ -256,12 +344,13 @@ def _small_mover(i, stop=None):
     return _noisy(_disc(_backdrop(), x, HH * 0.5, HH * 0.08, (60, 230, 250)), i)
 
 
-@pytest.mark.parametrize("layer", ["chrome"])
+@pytest.mark.parametrize("layer", ["lines", "chrome"])
 def test_a_body_layer_stays_on_the_late_body(layer, monkeypatch):
     """Where the lag covers the room but the room has not changed (the
     tiles shape lags whole cells around a mover), the layer draws nothing;
-    on the late copies of the mover it draws plainly."""
-    monkeypatch.setitem(LAG, "rootInk", 0.0)        # the roots reach out by design
+    on the late copies of the mover it draws plainly: thin lines over part
+    of the body, metal over all of it."""
+    monkeypatch.setitem(ROOTS, "ink", 0.0)          # the roots reach out by design
     depth = 1.4
     base = dict(lg_depth=depth, lg_prism=0.0, lg_shape_idx=SHAPES.index("tiles"))
     frames = [_small_mover(i) for i in range(60)]
@@ -284,12 +373,12 @@ def test_a_body_layer_stays_on_the_late_body(layer, monkeypatch):
     diff = np.abs(outs[True] - outs[False]).max(axis=2)
     assert room.sum() > 200 and body.sum() > 100, (room.sum(), body.sum())
     assert diff[room].mean() < 1.0, diff[room].mean()
-    assert diff[body].mean() > 8.0, diff[body].mean()
+    assert diff[body].mean() > {"lines": 2.0, "chrome": 8.0}[layer], diff[body].mean()
 
 
 def test_lines_reach_past_the_mover_then_fade():
     """The roots grow out past the part that moves, where nothing lags,
-    and are gone a few seconds after it stops."""
+    and are gone a few seconds after it stops (grow + hold + fade)."""
     base = dict(lg_depth=1.4, lg_prism=0.15, lg_shape_idx=0)
     got = {}
     for lines in (False, True):
@@ -300,18 +389,18 @@ def test_lines_reach_past_the_mover_then_fade():
                 outs.append(m.step(_small_mover(i, stop=60), None, DT).astype(np.float32))
                 if i == 59:
                     late = m.gl.delay()
-                    # body lines start at this delay (slices)
-                    body = LAG["onLag"][0] * 1.4 / m.gl.hist.slice_s
+                    # under a tenth of the depth: nothing there lags
+                    body = 0.1 * 1.4 / m.gl.hist.slice_s
         finally:
             m.stop()
         got[lines] = outs
     # at 2 s: the disc never leaves x < 0.23 W; from 0.3 W to 0.45 W
-    # too little lags for body lines, and the roots are there
+    # nothing lags, and the roots are there
     lo, hi = int(W * 0.3), int(W * 0.45)
     dlo, dhi = int(late.shape[1] * 0.3), int(late.shape[1] * 0.45)
     assert float(late[:, dlo:dhi].max()) < body
-    diff = np.abs(got[True][59] - got[False][59])[:, lo:hi].mean()
-    assert diff > 0.2, diff
+    inked = int((np.abs(got[True][59] - got[False][59])[:, lo:hi].max(axis=2) > 8).sum())
+    assert inked >= 40, inked
     # 5 s after it stopped: back to the plain picture
     assert _mad(got[True][-1], got[False][-1]) < 0.05
 

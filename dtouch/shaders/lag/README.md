@@ -24,9 +24,8 @@ reads hands (`../hands/`) when the host has them.
 | `blur.frag` | one axis of a Gaussian blur on red and green; across then down gives the smooth shape's trail and the layers' small picture |
 | `delay.frag` | the delay map D one frame on (240 x 135, slices). Needs `../hands/hands.glsl` in front |
 | `out.frag` | the picture at the output size; its alpha marks the late body. Needs `../history/history.glsl` in front |
-| `reach.frag` | the lines layer's reach R one frame on, at the flow grid: it grows out from fresh motion along the veins |
 | `luma.frag` | the picture small (`lumaW` x `lumaH`): red its luminance, green the late body; `blur.frag` smooths both |
-| `ink.frag` | the chrome and lines layers over the picture: the late body as liquid metal; contour and draped lines on what lags, roots along the veins out to the reach |
+| `ink.frag` | the chrome and lines layers over the picture: the late body as liquid metal; contour lines on the late body |
 | `lag.json` | `dtouch.lag.LAG`, the shapes and the looks, by `python -m dtouch.lag_looks` |
 
 ## Per frame
@@ -46,14 +45,14 @@ reads hands (`../hands/`) when the host has them.
    mean sets `u_keep` (`dtouch.lag.keep_step`, the brightness budget).
 7. `out.frag` at the output size with `u_probe` 0, sampling D with its
    linear filter, into an RGBA target: the alpha marks the late body.
-8. With the lines or the chrome layer up: with the lines up,
-   `reach.frag` from last frame's R into this frame's (ping-pong, LINEAR,
-   flow grid); `luma.frag` from the picture into the small two-channel
-   target, then `blur.frag` across and down; `ink.frag` from the picture
-   into a second output-size target, which is read back instead.
-9. With the web layer up, the host draws the web on the read-back frame
-   (`dtouch/lag_web.py`: Python and OpenCV, not part of this unit; a page
-   would port it).
+8. With the lines or the chrome layer up: `luma.frag` from the picture
+   into the small two-channel target, then `blur.frag` across and down;
+   `ink.frag` from the picture into a second output-size target, which is
+   read back instead.
+9. With the web or the lines layer up, the host tracks the moving parts
+   and draws on the read-back frame: the lines' roots
+   (`dtouch/lag_roots.py`) and the web (`dtouch/lag_web.py`). Both are
+   Python and OpenCV, not part of this unit; a page would port them.
 
 ## The rules a host keeps
 
@@ -103,12 +102,9 @@ reads hands (`../hands/`) when the host has them.
   `chromeKeepLight` of the way toward the late body's own blurred
   luminance over `chromeMean`, so pouring it in barely moves the frame's
   mean, and it fades in and out with its layer over `layerTau`.
-- **Lines come back clean.** R rises over `reachRise` and falls over
-  `reachFall` at most, and is exactly 0 under `reachCut`: a still room has
-  no reach and no roots, and no D, so no body lines.
-- **Two copies of the veins.** `reach.frag` and `ink.frag` each hold
-  `veinWall` (a warped Voronoi grid's walls): R grows along them and the
-  roots are drawn on them. The two copies must stay the same.
+- **Lines stay on the body.** The contour lines show only on the late
+  body (`cover`), so the unchanged room inside the lag carries none, and a
+  still room has no late body, so no lines.
 - **Camera uv.** The flow fields, the history and hands are in the camera
   picture's uv (x right, y down the rows). D and the output are in output
   uv; `u_crop` maps one to the other, cover-fit (`dtouch.lag.cover_crop`).
@@ -129,21 +125,12 @@ sameHi), `u_grade` (gradeTint, grade), `u_gradeFull`, `u_apart`, and the
 history include's
 `u_hist`, `u_histGrid`, `u_histTile`, `u_histHead`.
 
-`reach.frag`: `u_prev`, `u_fresh` (samplers), `u_floor`, `u_gain`
-(reachGain), `u_grow` (reachGrow), `u_vein` (reachVein), `u_veinScale`,
-`u_step` (dt / reachRise, dt / reachFall), `u_cut` (reachCut), `u_on`.
-
 `luma.frag`: `u_pic` (the picture, LINEAR), `u_quarter` (a quarter of the
 target's texel, in uv).
 
-`ink.frag`: `u_pic`, `u_luma`, `u_reach`, `u_delay` (samplers), `u_crop`,
-`u_chrome` (the chrome layer's strength), `u_cover`, `u_metal`
-(chromeDome, chromeRelief, chromeSlope), `u_tint`, `u_filmA`, `u_filmB`,
-`u_drift` (the light's drift, cycles), `u_keepLight` (chromeKeepLight,
-chromeMean),
-`u_depth` (slices at the full depth), `u_lift`, `u_contours`, `u_phase`
-(the contours' drift), `u_drape`, `u_drapeLift`, `u_ink` (contourInk,
-drapeInk, rootInk), `u_onLag`, `u_rootSpan` (reachCut, rootFull),
-`u_veinGrid` (the grid's aspect, 1, times reachVeinScale), `u_fine`
-(rootFine), `u_level` (the layer's strength), `u_pale`, `u_dark`,
-`u_switch`.
+`ink.frag`: `u_pic`, `u_luma` (samplers), `u_chrome` (the chrome layer's
+strength), `u_cover`, `u_metal` (chromeDome, chromeRelief, chromeSlope),
+`u_tint`, `u_filmA`, `u_filmB`, `u_drift` (the light's drift, cycles),
+`u_keepLight` (chromeKeepLight, chromeMean), `u_level` (the lines layer's
+strength), `u_lift`, `u_contours`, `u_phase` (the contours' drift),
+`u_ink` (contourInk), `u_pale`, `u_dark`, `u_switch` (inkSwitch).

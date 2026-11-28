@@ -8,8 +8,8 @@ part back to now. With Hands on, an open palm is a window onto the past and
 a pinch closes it.
 
 Three layers draw over the picture, each its own toggle: Lines (contour
-and draped lines over the picture read as terrain, reaching out from what
-moves along vein-like paths), Web (small brackets on the moving parts with
+lines on the late copies, read as a surface, and roots that branch out
+from where the body moves, grow, then wither), Web (small brackets on the moving parts with
 tiny ids, joined by thin lines that fade in and out) and Chrome (the late
 copies of a body are poured as liquid metal; hold still and you come back
 to flesh). Each eases in and out, and none draws at Depth 0.
@@ -55,8 +55,8 @@ SHAPE_HELP = ("smooth: the moving limb lags. tiles: a moving body breaks "
               "into blocks of different moments. rows: into strips (H).")
 FLIP_HELP = ("While you move, the room sinks into a dim, cool past and you "
              "stay live in full colour (F).")
-LINES_HELP = ("Contour lines and draped lines over the picture, as if it were "
-              "terrain. They reach out from what moves, then fade.")
+LINES_HELP = ("Contour lines wrap your late copies, and roots branch out "
+              "from where you move, then wither.")
 WEB_HELP = ("Small brackets on the moving parts, each with an id, joined by "
             "thin lines that fade in and out.")
 CHROME_HELP = ("Move and your late copies pour as liquid chrome. Hold "

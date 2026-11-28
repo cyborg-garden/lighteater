@@ -22,10 +22,11 @@ Per frame, `render(frame_bgr, params, dt)`:
      the late body (where the past that shows differs from now);
   8. with the lines or the chrome layer up: the picture is drawn small and
      blurred (luma.frag, blur.frag: its luminance and the late body), and
-     the chrome and the lines go over it (ink.frag); with the lines up the
-     reach also moves one frame on (reach.frag) first;
-  9. the picture is read back; with the web layer up, the web is drawn on
-     it (dtouch.lag_web, from the fresh motion and the flow read back).
+     the chrome and the lines' contours go over it (ink.frag);
+  9. the picture is read back; with the web or the lines layer up, the
+     moving parts are tracked (dtouch.lag_web, from the fresh motion and
+     the flow read back), the lines' roots grow from them
+     (dtouch.lag_roots), and the roots and the web are drawn on it.
 
 Each layer has a strength (0..1) that eases toward its toggle over
 LAG["layerTau"], so a layer switched on or off never cuts. A layer at 0
@@ -42,7 +43,7 @@ import numpy as np
 
 from . import hands as _hands
 from .history_gl import HistoryGL, with_history
-from . import lag_web
+from . import lag_roots, lag_web
 from .lag import (LAG, LAYERS, SHAPES, activity, cover_crop, ema, keep_step,
                   motion_floor, prism_a, slew)
 
@@ -50,7 +51,7 @@ SHADERS_ROOT = os.path.join(os.path.dirname(__file__), "shaders")
 LAG_DIR = os.path.join(SHADERS_ROOT, "lag")
 GLSL_VERSION_LINE = "#version 330 core\n"
 FILES = ("quad.vert", "fresh.frag", "reduce.frag", "blur.frag", "delay.frag", "out.frag",
-         "reach.frag", "luma.frag", "ink.frag")
+         "luma.frag", "ink.frag")
 
 
 class LagGLUnavailable(RuntimeError):
@@ -106,8 +107,8 @@ class LagGL:
         self.frames = 0
         self.level = {k: 0.0 for k in LAYERS}   # each layer's strength
         self.wanted = {k: 0.0 for k in LAYERS}  # each layer's toggle, as 0 or 1
-        self.web = None
-        self._r = 0
+        self.web = None              # the moving parts' tracker (web, lines)
+        self.garden = None           # the lines' roots
         self._phase = 0.0
         self._drift = 0.0
         try:
@@ -165,12 +166,8 @@ class LagGL:
         for _t, fbo in self.delay_maps:
             fbo.clear(0.0, 0.0, 0.0, 0.0)
         # the layers
-        self.p_reach = self._program(lag_source("reach.frag"))
         self.p_luma = self._program(lag_source("luma.frag"))
         self.p_ink = self._program(lag_source("ink.frag"))
-        self.reach_maps = [self._target(flow, True) for _ in range(2)]
-        for _t, fbo in self.reach_maps:
-            fbo.clear(0.0, 0.0, 0.0, 0.0)
         lsize = (LAG["lumaW"], LAG["lumaH"])
         self.luma = self._target(lsize, True, 2)
         self.luma_tmp = self._target(lsize, False, 2)
@@ -320,14 +317,10 @@ class LagGL:
             self._set(prog, "u_keep", float(self.keep))
             self._draw(self.p_out, self.out_fbo, (ow, oh))
             final = self.out_fbo
-            if lv["lines"] <= 0.0 and self._r is not None:
-                for _t, fbo in self.reach_maps:       # start clean next time
-                    fbo.clear(0.0, 0.0, 0.0, 0.0)
-                self._r = None
             if lv["lines"] > 0.0 or lv["chrome"] > 0.0:
-                final = self._layers(crop, floor, depth_slices, dt)
+                final = self._ink(dt)
             fresh = None
-            if lv["web"] > 0.0:
+            if lv["web"] > 0.0 or lv["lines"] > 0.0:
                 fresh = np.frombuffer(self.fresh[1].read(components=1, dtype="f2", alignment=1),
                                       np.float16).astype(np.float32).reshape(
                                           self.fresh[0].height, self.fresh[0].width)
@@ -336,13 +329,24 @@ class LagGL:
             buf = final.read(components=3, alignment=1)
         self.frames += 1
         img = np.frombuffer(buf, np.uint8).reshape(oh, ow, 3)
-        if fresh is not None:
+        if fresh is None:
+            self.web = None
+        else:
             if self.web is None:
                 self.web = lag_web.WebTracker(fw / float(fh))
             self.web.step(fresh, 0.0, dt)          # the floor is already off
-            img = lag_web.draw(img.copy(), self.web, crop, gain=lv["web"])
-        elif self.web is not None:
-            self.web = None
+            img = img.copy()
+        if lv["lines"] > 0.0:
+            if self.garden is None:
+                self.garden = lag_roots.RootGarden(fw / float(fh))
+            # roots planted only while the layer is wanted; once it is
+            # switched off the ones growing draw back as the layer fades
+            self.garden.step(self.web.tracks if self.wanted["lines"] else [], dt)
+            img = lag_roots.draw(img, self.garden, crop, gain=lv["lines"])
+        else:
+            self.garden = None
+        if lv["web"] > 0.0:
+            img = lag_web.draw(img, self.web, crop, gain=lv["web"])
         return img
 
     def _step_levels(self, p, dt):
@@ -359,44 +363,12 @@ class LagGL:
             cur = self.level[k]
             self.level[k] = min(want, cur + step) if want > cur else max(want, cur - step)
 
-    def _layers(self, crop, floor, depth_slices, dt):
-        """The chrome and lines layers: with the lines up, the reach one
-        frame on; the picture small and blurred; the chrome and the lines
-        over the finished picture. Returns the framebuffer that holds the
-        result."""
+    def _ink(self, dt):
+        """The chrome and lines layers: the picture small and blurred, then
+        ink.frag (the chrome, the contours) over the finished picture.
+        Returns the framebuffer that holds the result."""
         dt = max(float(dt), 0.0)
-        if self.level["lines"] > 0.0:
-            reach = self._reach(floor, dt)
-        else:
-            reach = self.reach_maps[0][0]                # cleared: no roots
         self._drift = (self._drift + dt * LAG["chromeDrift"]) % 1.0
-        return self._ink(crop, depth_slices, dt, reach)
-
-    def _reach(self, floor, dt):
-        """The lines' reach one frame on; returns the texture that holds it."""
-        if self._r is None:
-            self._r = 0
-        prev_t, _ = self.reach_maps[self._r]
-        nxt_t, nxt_fbo = self.reach_maps[1 - self._r]
-        prog = self.p_reach[0]
-        prev_t.use(0)
-        self.fresh[0].use(1)
-        self._set(prog, "u_prev", 0)
-        self._set(prog, "u_fresh", 1)
-        self._set(prog, "u_floor", floor)
-        self._set(prog, "u_gain", LAG["reachGain"])
-        self._set(prog, "u_grow", LAG["reachGrow"])
-        self._set(prog, "u_vein", LAG["reachVein"])
-        self._set(prog, "u_veinScale", LAG["reachVeinScale"])
-        self._set(prog, "u_step", (dt / LAG["reachRise"], dt / LAG["reachFall"]))
-        self._set(prog, "u_cut", LAG["reachCut"])
-        self._set(prog, "u_on", self.wanted.get("lines", 0.0))   # off: R falls away
-        self._draw(self.p_reach, nxt_fbo, nxt_t.size)
-        self._r = 1 - self._r
-        return nxt_t
-
-    def _ink(self, crop, depth_slices, dt, reach):
-        """The picture small and blurred, then ink.frag over the picture."""
         # the small picture: its luminance (the lines' height field, the
         # metal's relief) and the late body
         prog = self.p_luma[0]
@@ -413,29 +385,17 @@ class LagGL:
             self._set(prog, "u_src", 0)
             self._set(prog, "u_dir", d)
             self._draw(self.p_blur, fbo, tex.size)
-        # the lines
+        # the chrome and the contours
         self._phase = (self._phase + dt * LAG["crawl"]) % 1.0
         prog = self.p_ink[0]
         for unit, (name, tex) in enumerate((("u_pic", self.out_tex),
-                                            ("u_luma", self.luma_blur[0]),
-                                            ("u_reach", reach),
-                                            ("u_delay", self.delay_maps[self._i][0]))):
+                                            ("u_luma", self.luma_blur[0]))):
             tex.use(unit)
             self._set(prog, name, unit)
-        self._set(prog, "u_crop", crop)
-        self._set(prog, "u_depth", min(float(depth_slices), self.hist.slices - 1.0))
         self._set(prog, "u_lift", LAG["lift"])
         self._set(prog, "u_contours", LAG["contours"])
         self._set(prog, "u_phase", self._phase)
-        self._set(prog, "u_drape", LAG["drape"])
-        self._set(prog, "u_drapeLift", LAG["drapeLift"])
-        self._set(prog, "u_ink", (LAG["contourInk"], LAG["drapeInk"], LAG["rootInk"]))
-        self._set(prog, "u_onLag", tuple(map(float, LAG["onLag"])))
-        self._set(prog, "u_rootSpan", (LAG["reachCut"], LAG["rootFull"]))
-        self._set(prog, "u_fine", LAG["rootFine"])
-        rw, rh = reach.size
-        self._set(prog, "u_veinGrid", (rw / float(rh) * LAG["reachVeinScale"],
-                                       LAG["reachVeinScale"]))
+        self._set(prog, "u_ink", LAG["contourInk"])
         self._set(prog, "u_level", float(self.level["lines"]))
         self._set(prog, "u_chrome", float(self.level["chrome"]))
         self._set(prog, "u_cover", tuple(map(float, LAG["cover"])))
@@ -451,18 +411,6 @@ class LagGL:
         self._draw(self.p_ink, self.ink_fbo, self._out_size)
         return self.ink_fbo
 
-    def reach(self):
-        """The lines layer's reach now (0..1, float32 at the flow grid);
-        zeros when the layer is off."""
-        if self._r is None:
-            t = self.reach_maps[0][0]
-            return np.zeros((t.height, t.width), np.float32)
-        with self.ctx:
-            fbo = self.reach_maps[self._r][1]
-            t = self.reach_maps[self._r][0]
-            buf = fbo.read(components=1, dtype="f2", alignment=1)
-        return np.frombuffer(buf, np.float16).astype(np.float32).reshape(t.height, t.width)
-
     def delay(self):
         """The delay map now, in slices: float32 (delayH, delayW)."""
         with self.ctx:
@@ -476,12 +424,12 @@ class LagGL:
         with self.ctx:
             for _t, fbo in self.delay_maps:
                 fbo.clear(0.0, 0.0, 0.0, 0.0)
-            for _t, fbo in self.reach_maps:
-                fbo.clear(0.0, 0.0, 0.0, 0.0)
             self.hist.reset()
             self.flow.reset()
         if self.web is not None:
             self.web.reset()
+        if self.garden is not None:
+            self.garden.reset()
         self.activity = 0.0
         self.keep, self.offset = 1.0, 0.0
 

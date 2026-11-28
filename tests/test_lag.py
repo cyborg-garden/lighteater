@@ -771,7 +771,7 @@ def test_every_program_compiles_under_330_core():
         vs = lag_source("quad.vert")
         for fs in (lag_source("fresh.frag"), lag_source("reduce.frag"),
                    lag_source("blur.frag"), delay_source(), out_source(),
-                   lag_source("reach.frag"), lag_source("luma.frag"),
+                   lag_source("luma.frag"),
                    lag_source("ink.frag")):
             ctx.program(vertex_shader=vs, fragment_shader=fs).release()
     finally:

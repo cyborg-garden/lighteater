@@ -42,9 +42,10 @@ SHAPES = ("smooth", "tiles", "rows")
 
 # The layers drawn over the picture, each its own toggle (off in the first
 # looks). They ride on the lag: at Depth 0 none of them draws.
-#   lines  contour lines and draped scan lines over the picture read as a
-#          height field (brightness, raised where it lags), reaching out from
-#          the parts that move along vein-like paths, then fading
+#   lines  contour lines on the late body, read as a surface (its
+#          brightness, raised inside its outline), and roots that branch
+#          out from the parts that move, grow, then draw back
+#          (dtouch.lag_roots)
 #   web    small brackets on the moving parts with tiny ids, joined by thin
 #          curved lines that fade in and out (dtouch.lag_web)
 #   chrome the late copies of a body are poured as polished liquid metal:
@@ -133,47 +134,19 @@ LAG = {
     # layer switched on or off never cuts
     "layerTau": 0.4,
     # --- lines ---
-    # On what lags, the picture read as terrain: contour and draped lines.
-    # Out from it, roots: thin lines along the veins (a fixed noise's 0.5
-    # isoline) as far as the reach R has grown.
-    # R (0..1, at the flow grid, camera uv): fresh motion above the floor
-    # times reachGain feeds it; each frame a texel may also take reachGrow
-    # times its brightest neighbour, so R spreads about a flow texel a frame
-    # and thins as it goes. Off a vein it grows up to reachVein less, so it
-    # runs out along the veins and nowhere else, like roots.
-    "reachGain": 4.0,
-    "reachGrow": 0.9,
-    "reachVein": 0.3,
-    "reachVeinScale": 6.0,     # vein cells across the frame's height
-    # s: R rises from 0 to 1 over reachRise at most, and falls over
-    # reachFall; under reachCut it is 0, so a still room comes back clean
-    "reachRise": 0.3,
-    "reachFall": 1.5,
-    "reachCut": 0.03,
-    # roots show from R = reachCut and are full width (about 2 px) by
-    # rootFull; at the tips they are thin and faint
-    "rootFull": 0.45,
-    # finer veins, this many times smaller, branch off nearer the mover
-    "rootFine": 2.6,
-    # the body lines show where D is onLag[0] of the depth, fully by [1]
-    "onLag": (0.15, 0.55),
-    # the height field: the picture's luminance at lumaW x lumaH, blurred
-    # by lumaSigma texels, plus lift times how much of the depth D shows
+    # The late body read as a surface: its blurred luminance, raised by
+    # lift where the late body is (so the lines crowd round its outline,
+    # like a relief's), carries thin contour lines, one per 1 / contours
+    # of height, drifting by crawl a second. The roots that grow out from
+    # the moving parts are dtouch.lag_roots.
     "lumaW": 320, "lumaH": 180,
     "lumaSigma": 2.5,
-    "lift": 0.25,
-    # contour lines: this many per unit of height, drifting by crawl per s
-    "contours": 8.0,
+    "lift": 0.35,
+    "contours": 9.0,
     "crawl": 0.15,
-    # draped lines: this many across the frame's height, raised by
-    # drapeLift line spacings at full height (a terrain seen from the side)
-    "drape": 64.0,
-    "drapeLift": 9.0,
-    # each family's ink at full strength (0..1); a line fades where it
-    # bunches tighter than about two pixels
-    "contourInk": 0.45,
-    "drapeInk": 0.16,
-    "rootInk": 0.45,
+    # the lines' ink at full strength (0..1); a line fades where it bunches
+    # tighter than about two pixels
+    "contourInk": 0.55,
     # the inks: pale on dark ground, dark on light (RGB 0..1)
     "paleInk": (0.93, 0.89, 0.82),
     "darkInk": (0.11, 0.08, 0.07),
