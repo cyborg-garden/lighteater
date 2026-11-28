@@ -20,7 +20,12 @@ The rules the numbers below keep:
     so the picture is the live camera (plus a light grain);
   - time never cuts: each channel's age moves by at most one slice a frame
     (dtouch.history's rule), because D moves by at most `slew(prism)` and
-    the effective prism by at most PRISM_SLEW a frame.
+    the effective prism by at most PRISM_SLEW a frame;
+  - no flash of its own: the past may change the frame's mean brightness by
+    at most `budget`, and that change moves by at most `budget` a frame
+    (`keep_step`). Replaying a strobing room faster, or out of step across
+    it, would add flashes; the share of the past that shows is cut back
+    instead, and comes back slowly.
 """
 from __future__ import annotations
 
@@ -95,6 +100,15 @@ LAG = {
     # grain, on the 0..1 scale, over everything (hides the softer history)
     "grain": 0.012,
     "depthMax": 2.0,           # s, the panel's range
+    # the brightness budget (keep_step): the past may move the frame's mean
+    # luminance (0..1) off the live camera's by at most this, and that
+    # offset moves by at most this a frame. A source jump has to be over
+    # 0.1 - budget for the output to show a jump over 0.1 the camera lacks.
+    "budget": 0.035,
+    # s: a share of the past that was cut back returns to full over this
+    "keepReturn": 0.5,
+    # the probe the budget is measured on: out.frag at this size
+    "probeW": 128, "probeH": 72,
 }
 
 PRISM_MAX = LAG["prismMax"]
@@ -165,6 +179,29 @@ def activity_and_centre(cells):
     cx = float((c.sum(axis=0) * xs).sum() / total)
     cy = float((c.sum(axis=1) * ys).sum() / total)
     return act, (cx, cy)
+
+
+def keep_step(keep, effect, last, dt):
+    """How much of the past shows this frame (0..1), and the frame's
+    brightness offset that leaves.
+
+    `effect` is the mean luminance the past would add to the live frame at
+    full share (the probe); `last` is the offset shown last frame. The share
+    is the largest, at most `keep` plus dt / keepReturn and at most 1, that
+    keeps the offset within LAG["budget"] of 0 and of `last`. A share of 0
+    always does, because `last` is itself within the budget.
+    Returns (keep, offset)."""
+    b = LAG["budget"]
+    top = min(1.0, float(keep) + max(float(dt), 0.0) / LAG["keepReturn"])
+    e = float(effect)
+    if not math.isfinite(e):
+        return 0.0, 0.0
+    if abs(e) < 1e-6:
+        return top, top * e
+    # the offset k * e stays inside [-b, b] and [last - b, last + b]
+    room = b - max(0.0, -math.copysign(1.0, e) * float(last))
+    k = max(0.0, min(top, room / abs(e)))
+    return k, k * e
 
 
 def cover_crop(src_w, src_h, dst_w, dst_h):

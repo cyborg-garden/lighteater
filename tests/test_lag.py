@@ -25,8 +25,8 @@ import pytest
 
 from dtouch import hands as H
 from dtouch.lag import (LAG, PRISM_MAX, SHAPES, activity_and_centre,
-                        cover_crop, motion_floor, prism_a, slew, step_delay,
-                        step_prism)
+                        cover_crop, keep_step, motion_floor, prism_a, slew,
+                        step_delay, step_prism)
 from dtouch.modes import REGISTRY, mode_by_id
 from dtouch.modes.lag import COMMAND_KEYS, LagMode
 from dtouch.panelspec import walk_spec
@@ -143,6 +143,28 @@ def test_prism_moves_a_bounded_step():
     assert step_prism(0.5, 0.5) == 0.5
     assert step_prism(0.5, 0.5 + LAG["prismSlew"] / 2) == pytest.approx(
         0.5 + LAG["prismSlew"] / 2)
+
+
+def test_the_brightness_budget_holds_whatever_the_probe_says():
+    """2000 random probe readings, wild ones included: the offset the past
+    leaves stays within the budget of 0 and of last frame's, the share
+    stays in 0..1 and returns no faster than keepReturn allows."""
+    rng = np.random.default_rng(7)
+    b, dt = LAG["budget"], DT
+    keep, last = 1.0, 0.0
+    for i in range(2000):
+        effect = float(rng.normal(0.0, 0.3 if i % 300 < 150 else 0.01))
+        k, off = keep_step(keep, effect, last, dt)
+        assert 0.0 <= k <= min(1.0, keep + dt / LAG["keepReturn"]) + 1e-9
+        assert abs(off) <= b + 1e-9 and abs(off - last) <= b + 1e-9
+        assert off == pytest.approx(k * effect)
+        keep, last = k, off
+    # a quiet probe gives the past back in full, over keepReturn
+    keep = 0.0
+    for _ in range(int(LAG["keepReturn"] / dt) + 1):
+        keep, last = keep_step(keep, 0.001, last, dt)
+    assert keep == 1.0
+    assert keep_step(0.5, float("nan"), 0.0, dt) == (0.0, 0.0)
 
 
 def test_no_motion_gives_no_activity_and_no_centre():
@@ -530,6 +552,73 @@ def test_a_body_arriving_late_does_not_flash():
     finally:
         m.stop()
     assert _jumps(lums) <= 1 + FLOOR_JUMPS_PER_S * 3, _jumps(lums)
+
+
+def _most_jumps_in_a_second(lums, fps=30):
+    """Most >10% mean-luminance jumps in any 1 s window."""
+    flags = [1 if abs(b - a) > 0.1 else 0 for a, b in zip(lums, lums[1:])]
+    return max(sum(flags[i:i + fps]) for i in range(max(1, len(flags) - fps + 1)))
+
+
+def _strobing_room(i, period=20, w=640, h=360, swing=6.0):
+    """A panel over the left 60% of the frame that flicks between near-white
+    and near-black every period / 2 frames (1.5 Hz at 20), while a wide
+    bright body swings across the whole width in front of it."""
+    img = _backdrop(w=w, h=h)
+    img[:, :int(w * 0.6)] = 240 if (i // (period // 2)) % 2 == 0 else 20
+    x = int(w * (0.5 + 0.38 * np.sin(i / swing)))
+    img[h // 9:h - h // 9, max(0, x - w // 9):x + w // 9] = (235, 235, 235)
+    return _noisy(img, i)
+
+
+@pytest.mark.parametrize("period,swing", [(20, 6.0), (40, 6.0), (20, 10.0)])
+@pytest.mark.parametrize("look,flip", [(n, False) for n in LagMode.BUILTIN]
+                         + [(n, True) for n in LagMode.BUILTIN])
+def test_a_strobing_room_gains_no_flash(look, flip, period, swing):
+    """A large panel strobing behind a swinging body, in every look, Flip on
+    and off: the output never jumps in brightness more often in a second
+    than the camera does. The past replayed faster (a falling delay) or out
+    of step across the panel must not add a flash."""
+    cfg = LagMode.BUILTIN[look]
+    m, _ = _rig(res=(640, 360), lg_depth=cfg["depth"], lg_prism=cfg["prism"],
+                lg_shape_idx=SHAPES.index(cfg["shape"]), lg_flip=flip)
+    try:
+        out, src = [], []
+        for i in range(240):
+            f = _strobing_room(i, period, swing=swing)
+            out.append(_lum(m.step(f, None, DT)))
+            src.append(_lum(_live(f)))
+    finally:
+        m.stop()
+    o, s = _most_jumps_in_a_second(out[30:]), _most_jumps_in_a_second(src[30:])
+    assert o <= s, (look, flip, o, s)
+
+
+def test_a_fixed_delay_moves_on_every_frame():
+    """The history writes every second frame. Each channel's age takes the
+    ring's phase off, so a held delay plays the past on every frame instead
+    of holding still between writes and stepping on each one."""
+    hs = H.Hands(enabled=True, aspect=W / HH)
+    hs.R.on = hs.R.tracked = True
+    hs.R.x, hs.R.y, hs.R.span, hs.R.pinch = 0.5, 0.5, 0.4, 0.0
+
+    xs = np.arange(W, dtype=np.float32)
+
+    def sweep(i):                      # stripes sliding 3 px a frame
+        row = 128 + 100 * np.sin(2 * np.pi * (xs - 3 * i) / 40.0)
+        img = np.repeat(np.repeat(row[None, :, None], HH, 0), 3, 2)
+        return img.astype(np.uint8)    # no noise: a held frame is identical
+
+    m, _ = _rig(hands=hs, lg_depth=1.0, lg_prism=0.0)
+    try:
+        outs = [m.step(sweep(i), None, DT).astype(np.float32) for i in range(90)]
+        assert float(m.gl.delay()[HH // 2 * 135 // HH, 120]) > 10.0
+    finally:
+        m.stop()
+    win = (slice(HH // 2 - 20, HH // 2 + 20), slice(W // 2 - 40, W // 2 + 40))
+    held = [float(np.abs(a[win] - b[win]).mean()) < 1.0
+            for a, b in zip(outs[60:], outs[61:])]
+    assert not any(held), held
 
 
 def test_start_and_stop_are_idempotent_and_headless():

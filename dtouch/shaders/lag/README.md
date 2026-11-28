@@ -39,7 +39,11 @@ reads hands (`../hands/`) when the host has them.
    `activityTau`; the centre of motion is the cells' energy-weighted mean,
    smoothed over `centreTau`, and kept where it was when nothing moves.
 5. `delay.frag` from last frame's D into this frame's (ping-pong, LINEAR).
-6. `out.frag` at the output size, sampling D with its linear filter.
+6. `out.frag` with `u_probe` 1 into a `probeW` x `probeH` R16F target: the
+   luminance the past adds at full share, per texel. Read it back; its
+   mean sets `u_keep` (`dtouch.lag.keep_step`, the brightness budget).
+7. `out.frag` at the output size with `u_probe` 0, sampling D with its
+   linear filter.
 
 ## The rules a host keeps
 
@@ -53,6 +57,17 @@ reads hands (`../hands/`) when the host has them.
   (`dtouch.lag.slew`), and the host moves `a` by at most `prismMax *
   prismSlew` a frame (`dtouch.lag.step_prism`). Red's age `D * (1 + 2a)`
   then moves under one slice a frame, which is the history unit's rule.
+- **Ages take the phase off.** Each channel's age is its delay in slices
+  minus the history's `phase` (the history README's `age = seconds /
+  slice_s - phase`), so a held delay plays the past on every frame instead
+  of stepping on each write.
+- **No flash of its own.** The past may move the frame's mean luminance
+  off the live camera's by at most `budget`, and that offset moves by at
+  most `budget` a frame: `u_keep` is the largest share of the past that
+  keeps both, and it returns to 1 over `keepReturn` seconds. A delay that
+  falls replays the past faster, and a strobing room replayed faster (or
+  out of step across the frame) would flash; the budget cuts the past back
+  there instead.
 - **Camera uv.** The flow fields, the history and hands are in the camera
   picture's uv (x right, y down the rows). D and the output are in output
   uv; `u_crop` maps one to the other, cover-fit (`dtouch.lag.cover_crop`).
@@ -67,5 +82,6 @@ reads hands (`../hands/`) when the host has them.
 `uHand`, `uTip`.
 
 `out.frag`: `u_cam`, `u_delay` (samplers), `u_crop`, `u_prism` (a),
-`u_liveBelow`, `u_grain`, `u_seed`, and the history include's `u_hist`,
+`u_liveBelow`, `u_grain`, `u_seed`, `u_phase` (the history's phase),
+`u_keep` (0..1), `u_probe` (0 or 1), and the history include's `u_hist`,
 `u_histGrid`, `u_histTile`, `u_histHead`.

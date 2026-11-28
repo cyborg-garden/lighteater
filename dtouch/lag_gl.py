@@ -15,7 +15,10 @@ Per frame, `render(frame_bgr, params, dt)`:
      the whole frame has: a moving camera) and, above it, how much someone
      is moving and where (rings and flip read both);
   5. the delay map moves one frame on (delay.frag);
-  6. the picture is drawn at the output size (out.frag) and read back.
+  6. the picture is drawn small first as a probe (out.frag, u_probe 1): the
+     mean luminance the past would add, which sets how much of the past
+     may show (dtouch.lag.keep_step, the brightness budget);
+  7. the picture is drawn at the output size (out.frag) and read back.
 
 Every public entry binds this context first (`with self.ctx:`).
 """
@@ -28,8 +31,8 @@ import numpy as np
 
 from . import hands as _hands
 from .history_gl import HistoryGL, with_history
-from .lag import (LAG, SHAPES, activity_and_centre, cover_crop, ema, motion_floor,
-                  prism_a, slew)
+from .lag import (LAG, SHAPES, activity_and_centre, cover_crop, ema, keep_step,
+                  motion_floor, prism_a, slew)
 
 SHADERS_ROOT = os.path.join(os.path.dirname(__file__), "shaders")
 LAG_DIR = os.path.join(SHADERS_ROOT, "lag")
@@ -84,6 +87,8 @@ class LagGL:
         self._i = 0
         self.activity = 0.0
         self.centre = (0.5, 0.5)
+        self.keep = 1.0              # the share of the past that shows
+        self.offset = 0.0            # the brightness it added last frame
         self.frames = 0
         try:
             import moderngl
@@ -135,6 +140,7 @@ class LagGL:
         self.blur_tmp = self._target(flow, False)
         self.trail = self._target(flow, True)
         dsize = (LAG["delayW"], LAG["delayH"])
+        self.probe = self._target((LAG["probeW"], LAG["probeH"]), False)
         self.delay_maps = [self._target(dsize, True) for _ in range(2)]
         for _t, fbo in self.delay_maps:
             fbo.clear(0.0, 0.0, 0.0, 0.0)
@@ -253,7 +259,7 @@ class LagGL:
             self._draw(self.p_delay, nxt_fbo, nxt_t.size)
             self._i = 1 - self._i
 
-            # the picture
+            # the picture: a small probe first, for the brightness budget
             prog = self.p_out[0]
             self.cam.use(0)
             nxt_t.use(1)
@@ -265,6 +271,15 @@ class LagGL:
             self._set(prog, "u_liveBelow", LAG["liveBelow"])
             self._set(prog, "u_grain", LAG["grain"])
             self._set(prog, "u_seed", float(p.get("seed", self.frames) % 97))
+            self._set(prog, "u_phase", float(hist.phase))
+            self._set(prog, "u_probe", 1.0)
+            ptex, pfbo = self.probe
+            self._draw(self.p_out, pfbo, ptex.size)
+            effect = float(np.frombuffer(pfbo.read(components=1, dtype="f2", alignment=1),
+                                         np.float16).astype(np.float32).mean())
+            self.keep, self.offset = keep_step(self.keep, effect, self.offset, dt)
+            self._set(prog, "u_probe", 0.0)
+            self._set(prog, "u_keep", float(self.keep))
             self._draw(self.p_out, self.out_fbo, (ow, oh))
             buf = self.out_fbo.read(components=3, alignment=1)
         self.frames += 1
@@ -286,6 +301,7 @@ class LagGL:
             self.hist.reset()
             self.flow.reset()
         self.activity = 0.0
+        self.keep, self.offset = 1.0, 0.0
 
     def release(self):
         """Free everything, the context last. Safe to call twice."""
