@@ -3,7 +3,9 @@
 //   r  the surface the shade lights: height + crease + ripple
 //   g  the metal's height after the fold (what the void cuts)
 // A fold is a union: the metal and its mirror about the seam, so both
-// sides of the performer show and a raised arm raises its twin.
+// sides of the performer show and a raised arm raises its twin. The
+// growth (grow.frag) joins the metal first, blended in at its root, so it
+// folds with it.
 in vec2 v_uv;
 layout(location = 0) out vec4 o_surf;
 
@@ -12,10 +14,21 @@ uniform vec2 u_seam;         // the fold's centre, uv (the performer's centroid)
 uniform vec3 u_foldW;        // weights of off, 2-way and 4-way, summing to 1
 uniform float u_crease;      // how much the crease folds the surface
 uniform float u_ripple;      // how much the wave moves the surface
+uniform sampler2D u_grow;    // r: the growth's height profile, 0..1
+uniform float u_growH;       // the growth's height; 0 leaves the metal as it is
 
 vec4 at(vec2 uv) {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec4(0.0);
-  return texture(u_state, uv);
+  vec4 s = texture(u_state, uv);
+  if (u_growH > 0.0) {
+    // a smooth union: where a spine meets the body the two blend into a
+    // fillet, as poured metal would; only where both are metal
+    float g = texture(u_grow, uv).r * u_growH;
+    float k = 0.12;
+    float w = max(k - abs(s.r - g), 0.0) / k;
+    s.r = max(s.r, g) + w * w * k * 0.25 * smoothstep(0.02, 0.15, min(s.r, g));
+  }
+  return s;
 }
 
 // a sample fades out near the picture's edge, so metal cut by the frame

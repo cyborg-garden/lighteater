@@ -41,7 +41,7 @@ RES = (192, 108)
 FLOOR = 0.75          # tests/test_perceptibility.py's floor, uint8 mean-abs-diff
 FPS = 30
 DT = 1.0 / FPS
-SHADERS = ("quad.vert", "height.frag", "fold.frag", "shade.frag")
+SHADERS = ("quad.vert", "height.frag", "grow.frag", "fold.frag", "shade.frag")
 
 
 # ----- the synthetic performer ----------------------------------------------
@@ -90,6 +90,7 @@ def _mode(look=C.SAFE_LOOK, res=RES, **ui):
     host.ui.cr_melt, host.ui.cr_sheen, host.ui.cr_void = cfg["melt"], cfg["sheen"], cfg["void"]
     host.ui.cr_fold_idx = C.FOLD_LABELS.index(cfg["fold"])
     host.ui.cr_metal_idx = C.METAL_NAMES.index(cfg["metal"])
+    host.ui.cr_grow = cfg["grow"]
     for k, v in ui.items():
         setattr(host.ui, k, v)
     return m
@@ -109,6 +110,9 @@ def _lum(rgb):
 
 def _mad(a, b):
     return float(np.abs(a - b).mean())
+
+
+GROW_LOOKS = sorted(k for k, v in C.LOOKS.items() if v["grow"] > 0)
 
 
 def _still(n, **kw):
@@ -186,14 +190,21 @@ def test_body_source_is_zero_off_the_body_and_follows_the_matte():
 
 def test_looks_sit_inside_the_knobs_and_land_on_the_safe_look():
     assert ChromeMode().safe_look() == C.SAFE_LOOK in ChromeMode.BUILTIN
-    assert 2 <= len(C.LOOKS) <= 4
+    assert 2 <= len(C.LOOKS) <= 6
     for name, look in C.LOOKS.items():
-        for k in ("melt", "sheen", "void"):
+        for k in ("melt", "sheen", "void", "grow"):
             assert 0.0 <= look[k] <= 1.0, (name, k)
         assert look["fold"] in C.FOLD_LABELS and look["metal"] in C.METALS
-    # the default is the brief's: 2-fold dark chrome, orange/blue fringes
-    assert C.LOOKS[C.SAFE_LOOK] == dict(melt=0.4, sheen=0.35, fold="2", void=0.25,
-                                        metal="ember")
+    # the first round's looks keep their values, and grow nothing
+    assert C.LOOKS["moth"] == dict(melt=0.4, sheen=0.35, fold="2", void=0.25,
+                                   metal="ember", grow=0.0)
+    assert C.LOOKS["mercury"] == dict(melt=0.2, sheen=0.1, fold="off", void=0.2,
+                                      metal="silver", grow=0.0)
+    assert C.LOOKS["slick"] == dict(melt=0.65, sheen=0.8, fold="4", void=0.3,
+                                    metal="slick", grow=0.0)
+    assert C.LOOKS["gilt"] == dict(melt=0.5, sheen=0.3, fold="off", void=0.35,
+                                   metal="gold", grow=0.0)
+    assert GROW_LOOKS, "at least one look grows"
 
 
 def test_chrome_json_matches_the_tables():
@@ -223,7 +234,7 @@ def test_shader_readme_lists_every_uniform():
     names every uniform its file declares."""
     with open("%s/README.md" % CHROME_DIR, encoding="utf-8") as fh:
         readme = fh.read()
-    for name in ("height.frag", "fold.frag", "shade.frag"):
+    for name in ("height.frag", "grow.frag", "fold.frag", "shade.frag"):
         with open("%s/%s" % (CHROME_DIR, name), encoding="utf-8") as fh:
             declared = set(re.findall(r"^uniform \w+ (u_\w+);", fh.read(), re.M))
         line = re.search(r"`%s`: (.*?)\n\n" % re.escape(name), readme, re.S).group(1)
@@ -838,3 +849,209 @@ def test_fold_and_look_changes_fade():
     finally:
         m.stop()
     assert max(_jumps(frames)) < 0.1, max(_jumps(frames))
+
+
+# ----- growth: metal that reaches out of the body ---------------------------
+
+def _off_body(rgb, pad=4, **kw):
+    """The share of the picture lit more than a whisker away from the body
+    (the body's mask grown by `pad` output pixels)."""
+    _, mask = body(**kw)
+    near = cv2.dilate(cv2.resize(mask, RES), np.ones((2 * pad + 1, 2 * pad + 1), np.uint8))
+    lit = _lum(rgb) > 8.0 / 255
+    return float((lit & (near < 0.5)).mean())
+
+
+def _grown(m, thresh=0.3):
+    """The share of the sim the growth field covers."""
+    return float((m.gl.fields()["grow"] > thresh).mean())
+
+
+def test_growth_ramp_reaches_further_over_time_and_recedes_when_alone():
+    g = 0.0
+    for _ in range(int(2 / DT)):
+        g = C.grown_step(g, True, DT)
+    early = g
+    for _ in range(int(10 / DT)):
+        g = C.grown_step(g, True, DT)
+    assert 0.1 < early < 0.6 < g <= 1.0, (early, g)
+    for _ in range(int(4 / DT)):
+        g = C.grown_step(g, False, DT)
+    assert g < 0.2, g
+    assert C.grow_reach(0.0, 1.0) == 0.0
+    assert 0.0 < C.grow_reach(1.0, 0.0) < C.grow_reach(1.0, 1.0)
+    assert C.grow_reach(1.0, 1.0, bass=1.0) > C.grow_reach(1.0, 1.0)
+    assert C.grow_reach(1.0, 1.0, stir=1.0) > C.grow_reach(1.0, 1.0)
+    # moving reaches out faster
+    assert C.grown_step(0.0, True, 1.0, stir=1.0) > C.grown_step(0.0, True, 1.0)
+
+
+def test_stir_is_zero_when_still_and_rises_with_motion():
+    _, a = body()
+    _, b = body(arm=0.6)
+    s = 0.0
+    for _ in range(20):
+        s = C.stir_step(s, a, a, DT)
+    assert s == 0.0
+    for i in range(20):
+        s = C.stir_step(s, a if i % 2 else b, b if i % 2 else a, DT)
+    assert 0.0 < s <= 1.0
+    assert C.stir_step(0.0, None, a, DT) == 0.0
+
+
+def test_signed_distance_is_negative_inside_and_capped_on_an_empty_room():
+    _, mask = body()
+    sd = C.signed_distance(mask)
+    assert sd.shape == (C.SD_H, C.SD_W) and sd.dtype == np.float32
+    small = cv2.resize(mask, (C.SD_W, C.SD_H))
+    assert sd[small > 0.99].max() < 0.0 < sd[small < 0.01].min()
+    assert sd.min() >= -1.0 and sd.max() <= 1.0
+    assert (C.signed_distance(np.zeros((90, 160), np.float32)) == 1.0).all()
+
+
+@pytest.mark.parametrize("look", ["moth", "mercury", "slick", "gilt"])
+def test_the_first_looks_grow_nothing(look):
+    m = _mode(look=look)
+    try:
+        _run(m, _waving(60))
+        grow = m.gl.fields()["grow"]
+    finally:
+        m.stop()
+    assert float(np.abs(grow).max()) == 0.0
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_growth_reaches_out_of_a_still_body_and_further_over_time(look):
+    """A performer holding still: metal grows out past their outline, and
+    after ten seconds it reaches clearly further than after one."""
+    m = _mode(look=look, cr_fold_idx=0)
+    try:
+        frames = _run(m, _still(int(10 / DT)))
+    finally:
+        m.stop()
+    early, late = _off_body(frames[int(1 / DT)]), _off_body(frames[-1])
+    assert late > 0.01, late
+    assert late > 1.5 * early, (early, late)
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_growth_breathes_calmly_on_a_still_performer(look):
+    """Still: slow breathing growth. The spines creep, so the picture is
+    never frozen, but it changes far less than when the performer moves,
+    and no part of it flashes."""
+    n = int(8 / DT)
+    m = _mode(look=look)
+    try:
+        still = _run(m, _still(n))
+    finally:
+        m.stop()
+    m = _mode(look=look)
+    try:
+        moving = _run(m, _waving(n))
+    finally:
+        m.stop()
+    tail, busy = still[int(4 / DT):], moving[int(4 / DT):]
+    d_still = np.mean([_mad(a, b) for a, b in zip(tail, tail[1:])])
+    d_moving = np.mean([_mad(a, b) for a, b in zip(busy, busy[1:])])
+    assert d_still < 0.35 * d_moving, (d_still, d_moving)
+    assert _mad(tail[0], tail[-1]) > FLOOR, "the growth froze"
+    assert _tile_flash_rate(tail) == 0.0
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_motion_surges_the_growth(look):
+    """The same performer swaying grows further than holding still."""
+    n = int(3 / DT)
+    sway = [body(cx=0.5 + 0.06 * math.sin(4 * i * DT), arm=0.9 * math.sin(8 * i * DT))[0]
+            for i in range(n)]
+    m = _mode(look=look, cr_fold_idx=0)
+    try:
+        _run(m, _still(n))
+        still = _grown(m)
+    finally:
+        m.stop()
+    m = _mode(look=look, cr_fold_idx=0)
+    try:
+        _run(m, sway)
+        moving = _grown(m)
+    finally:
+        m.stop()
+    assert moving > 1.3 * still, (still, moving)
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_growth_recedes_and_the_empty_room_goes_black(look):
+    empty = np.full((180, 320, 3), 18, np.uint8)
+    m = _mode(look=look)
+    try:
+        frames = _run(m, _still(int(5 / DT)) + [empty] * int(4 / DT))
+        grow = m.gl.fields()["grow"]
+    finally:
+        m.stop()
+    assert max(float(f.max()) for f in frames[-15:]) <= 2.0
+    assert float(grow.max()) < 0.05
+    assert max(_jumps(frames)) < 0.1, max(_jumps(frames))
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_an_empty_room_is_black_with_growth(look):
+    rng = np.random.default_rng(5)
+    room = [np.clip(18 + rng.normal(0, 3, (180, 320, 3)), 0, 255).astype(np.uint8)
+            for _ in range(90)]
+    m = _mode(look=look)
+    try:
+        frames = _run(m, room)
+    finally:
+        m.stop()
+    assert max(float(f.max()) for f in frames) <= 2.0
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_growth_stays_rooted_to_the_body(look):
+    """No metal floats free: everything lit lies within the longest reach
+    (with its surge) of the body."""
+    m = _mode(look=look, cr_fold_idx=0)
+    try:
+        frames = _run(m, _waving(int(6 / DT), speed=8.0))
+    finally:
+        m.stop()
+    _, mask = body()
+    reach = C.grow_reach(1.0, 1.0, bass=0.0, stir=1.0) * (1.0 + C.CHROME["grow_surge"])
+    pad = int(math.ceil(reach * RES[0] / C.SIM_W)) + 6
+    near = cv2.dilate(cv2.resize(mask, RES), np.ones((2 * pad + 1, 2 * pad + 1), np.uint8))
+    stray = (_lum(frames[-1]) > 8.0 / 255) & (near < 0.5)
+    assert float(stray.mean()) < 0.002, float(stray.mean())
+
+
+def _fast_dance(n):
+    return [body(arm=1.2 * math.sin(14 * i * DT),
+                 cx=0.5 + 0.15 * math.sin(5 * i * DT),
+                 lift=0.08 * math.sin(9 * i * DT))[0] for i in range(n)]
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_a_fast_dance_with_growth_stays_under_the_local_flash_bar(look):
+    """The motion matte's fast dance (the bar the first looks meet): no
+    eighth of the picture flashes three times a second with the growth."""
+    n = int(5 / DT)
+    m = _camera_mode("motion", look=look, res=(320, 180))
+    try:
+        frames = _run(m, _fast_dance(n))
+    finally:
+        m.stop()
+    assert _tile_flash_rate(frames[FPS:]) < 3.0
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_growth_adds_no_local_flashes_to_a_fast_dance(look):
+    """On the luma matte the fast dance's bright body crossing the tiles
+    already sits at the bar; the spines it grows add no flash to it."""
+    n = int(5 / DT)
+    rates = []
+    for grow in (0.0, C.LOOKS[look]["grow"]):
+        m = _mode(look=look, res=(320, 180), cr_grow=grow)
+        try:
+            rates.append(_tile_flash_rate(_run(m, _fast_dance(n))[FPS:]))
+        finally:
+            m.stop()
+    assert rates[1] <= rates[0], rates

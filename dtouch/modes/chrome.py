@@ -6,9 +6,16 @@ runs and fades; holding still lets it settle into a chrome cast of them.
 The fold mirrors the metal about the performer's centroid, so the seam
 follows them. An empty room is black.
 
-Four knobs: Melt (tight skin to runny metal), Sheen (black chrome to oil
-slick), Fold (off / 2 / 4) and Void (how much is black), plus the Metal
-palette. Bass loosens the metal, treble drifts the film.
+Grow lets the metal reach out of the body as spines and tendrils that
+breathe and crawl while the performer holds still, surge and sweep when
+they move, reach further the longer they stay, and draw back once they
+leave. Melt shapes them: tight metal grows straight spines, runny metal
+curling tendrils that hang down.
+
+Five knobs: Melt (tight skin to runny metal), Sheen (black chrome to oil
+slick), Grow (none to far-reaching spines), Fold (off / 2 / 4) and Void
+(how much is black), plus the Metal palette. Bass loosens the metal and
+pushes the growth further, treble drifts the film.
 
 The engine is the shared GLSL unit in dtouch/shaders/chrome/, run by
 dtouch.chrome_gl on the mode's own context; the tables and the per-frame CPU
@@ -78,6 +85,7 @@ class ChromeMode:
         cr_melt=C.LOOKS[C.SAFE_LOOK]["melt"],
         cr_sheen=C.LOOKS[C.SAFE_LOOK]["sheen"],
         cr_void=C.LOOKS[C.SAFE_LOOK]["void"],
+        cr_grow=C.LOOKS[C.SAFE_LOOK]["grow"],
         cr_fold_idx=C.FOLD_LABELS.index(C.LOOKS[C.SAFE_LOOK]["fold"]),
         cr_metal_idx=C.METAL_NAMES.index(C.LOOKS[C.SAFE_LOOK]["metal"]),
     )
@@ -102,6 +110,10 @@ class ChromeMode:
         self.arrived = None           # the metal poured so far (dtouch.chrome.pour_step)
         self.matte = None             # the eased matte (dtouch.chrome.steady_matte)
         self.seen = None              # where something moved lately (dtouch.chrome.presence_step)
+        self.grown = 0.0              # how far the growth has reached (dtouch.chrome.grown_step)
+        self.stir = 0.0               # how much the performer moves (dtouch.chrome.stir_step)
+        self.phase = 0.0              # the growth's breathing clock, cycles
+        self.crawl = 0.0              # the growth's crawl clock, cycles
 
     # ----- lifecycle -----
     def start(self, host):
@@ -177,6 +189,11 @@ class ChromeMode:
                 Slider("Sheen", "cr_sheen", 0.0, 1.0, save_key="sheen",
                        tip="Black chrome to oil slick: the film's colour "
                            "on the slopes."),
+                Slider("Grow", "cr_grow", 0.0, 1.0, save_key="grow",
+                       status="grow {:.2f}",
+                       tip="None to far-reaching: spines of metal grow out "
+                           "of you, further the longer you stay. Melt makes "
+                           "them straight or curling."),
                 Cycle("fold", "cr_fold_idx", list(C.FOLD_LABELS),
                       save_key="fold", status=lambda v: "fold " + str(v),
                       tip="Mirror the metal about you: off, 2 or 4 ways (Y). "
@@ -244,6 +261,29 @@ class ChromeMode:
             return motion
         return C.auto_matte(motion, self.mat.saliency.compute(small), self.seen)
 
+    def _grow(self, mp, matte, dt, root):
+        """The growth pass's uniforms this frame, or None while Grow is 0.
+        The spines root in the metal that has poured in (the host's
+        estimate, `arrived`), so they come and go with it."""
+        T = C.CHROME
+        present = float(matte.mean()) > T["grow_presence"]
+        self.grown = C.grown_step(self.grown, present, dt, self.stir)
+        self.phase += T["grow_breath_hz"] * dt
+        self.crawl += T["grow_crawl_hz"] * dt
+        reach = C.grow_reach(self._ui("cr_grow"), self.grown, self.bass, self.stir)
+        if reach <= 0.0:
+            return None
+        gp = C.grow_params(mp["melt"])
+        return dict(sd=C.signed_distance(self.arrived, 0.15),
+                    height=T["grow_height"], sdMax=T["grow_sd_max"],
+                    reach=reach, surge=T["grow_surge"], sweep=T["grow_sweep"],
+                    curl=gp["curl"], droop=gp["droop"], width=gp["width"], rest=gp["rest"],
+                    cell=T["grow_cell"],
+                    breath=T["grow_breath"], phase=self.phase, crawl=self.crawl,
+                    root=root,
+                    sprout=T["grow_sprout"],
+                    rise=T["grow_rise_per_s"] * dt, fall=T["grow_fall_per_s"] * dt)
+
     def step(self, frame_bgr, audio_levels, dt):
         T = C.CHROME
         self._sync_matte()
@@ -269,6 +309,7 @@ class ChromeMode:
         if matte.shape != (MATTE_H, MATTE_W):
             matte = cv2.resize(matte, (MATTE_W, MATTE_H), interpolation=cv2.INTER_AREA)
         matte = C.steady_matte(self.matte, np.clip(matte, 0.0, 1.0), dt)
+        self.stir = C.stir_step(self.stir, self.matte, matte, dt)
         self.matte = matte
         luma = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
 
@@ -307,6 +348,7 @@ class ChromeMode:
                      room=metal["room"],
                      drift=T["drift_hz"] * self.t, film=self.film,
                      expo=self.expo)
-        out = self.gl.step(src, small, matte, dt, (n, step_s), sim, shade)
+        grow = self._grow(mp, matte, dt, shade["void"])
+        out = self.gl.step(src, small, matte, dt, (n, step_s), sim, shade, grow)
         self.expo = C.expo_step(self.expo, C.lit_mean(out), dt)
         return out

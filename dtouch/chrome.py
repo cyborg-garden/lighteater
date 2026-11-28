@@ -79,6 +79,42 @@ CHROME = {
     # Void 0..1 to the height below which the metal is black, and the width
     # of the edge above it
     "void_lo": 0.05, "void_hi": 0.55, "void_soft": 0.2,
+    # growth: spines and tendrils of metal reaching out of the body. Grow 1
+    # reaches `grow_reach` sim texels; a performer arriving starts at
+    # `grow_start` of that and reaches further while they stay (time
+    # constant `grow_rise_s`), and it draws back with `grow_fall_s` once
+    # the metal has gone. A frame counts as someone there while the
+    # matte's mean is over `grow_presence`
+    "grow_reach": 200.0, "grow_start": 0.5, "grow_rise_s": 6.0, "grow_fall_s": 1.5,
+    # moving makes it reach out faster (`grow_stir` times faster at full
+    # stir) and lunge out further now (by `grow_lunge` at full stir). Stir
+    # is the share of the matte that changes in a frame, times
+    # `stir_gain`, eased over `stir_tau` s
+    "grow_stir": 2.0, "grow_lunge": 1.5, "stir_gain": 4.0, "stir_tau": 0.5,
+    "grow_presence": 0.002,
+    # the signed distance the growth walks spans this many sim texels
+    "grow_sd_max": 256.0,
+    # spines root where the rim crosses the edges of a drifting cell
+    # pattern `grow_cell` texels across (about their spacing); their half
+    # width at the root (texels), the share of them resting at a time,
+    # and their height under the shade
+    "grow_width_tight": 6.5, "grow_width_runny": 4.5,
+    "grow_rest_tight": 0.4, "grow_rest_runny": 0.45,
+    "grow_cell": 26.0, "grow_height": 0.75,
+    # Melt shapes the growth too: tight metal grows straight spines, runny
+    # metal curling tendrils that hang down
+    "grow_curl_tight": 0.1, "grow_curl_runny": 0.9,
+    "grow_droop_tight": 0.0, "grow_droop_runny": 0.55,
+    # recent motion lengthens a spine by up to this much, wakes resting
+    # spines by this much (more sprout where you move), and sweeps them
+    # back the way the body moved (s: flow in uv per second to bend)
+    "grow_surge": 1.5, "grow_sprout": 0.25, "grow_sweep": 2.5,
+    # each spine breathes on its own phase; the spines and the curl crawl
+    # slowly (cycles a second); bass reaches further; the growth rises and
+    # falls at most this much a second, so a spine fades in and draws back
+    # over a few frames at least
+    "grow_breath": 0.1, "grow_breath_hz": 0.1, "grow_crawl_hz": 0.012,
+    "grow_bass": 0.3, "grow_rise_per_s": 4.0, "grow_fall_per_s": 3.0,
 }
 
 # Metal palettes: chrome tint, the two film colours, how far the film is a
@@ -99,10 +135,12 @@ METAL_NAMES = tuple(METALS)
 
 # The built-in looks, most playable first. The first is where the mode lands.
 LOOKS = {
-    "moth":    dict(melt=0.4, sheen=0.35, fold="2", void=0.25, metal="ember"),
-    "mercury": dict(melt=0.2, sheen=0.1, fold="off", void=0.2, metal="silver"),
-    "slick":   dict(melt=0.65, sheen=0.8, fold="4", void=0.3, metal="slick"),
-    "gilt":    dict(melt=0.5, sheen=0.3, fold="off", void=0.35, metal="gold"),
+    "moth":    dict(melt=0.4, sheen=0.35, fold="2", void=0.25, metal="ember", grow=0.0),
+    "mercury": dict(melt=0.2, sheen=0.1, fold="off", void=0.2, metal="silver", grow=0.0),
+    "slick":   dict(melt=0.65, sheen=0.8, fold="4", void=0.3, metal="slick", grow=0.0),
+    "gilt":    dict(melt=0.5, sheen=0.3, fold="off", void=0.35, metal="gold", grow=0.0),
+    "thorn":   dict(melt=0.2, sheen=0.35, fold="2", void=0.25, metal="ember", grow=0.8),
+    "tendril": dict(melt=0.8, sheen=0.55, fold="off", void=0.25, metal="silver", grow=0.85),
 }
 SAFE_LOOK = "moth"
 
@@ -125,6 +163,86 @@ def melt_params(melt, bass=0.0, table=None):
         blur=lerp(t["blur_tight"], t["blur_runny"], m),
         crease=lerp(t["crease_tight"], t["crease_runny"], m),
     )
+
+
+def grow_params(melt, table=None):
+    """How the growth is shaped at this Melt (after melt_params' curve):
+    tight metal grows thick straight spines, runny metal thinner tendrils
+    that curl and hang down."""
+    t = CHROME if table is None else table
+    m = min(max(float(melt), 0.0), 1.0)
+    return dict(
+        width=lerp(t["grow_width_tight"], t["grow_width_runny"], m),
+        rest=lerp(t["grow_rest_tight"], t["grow_rest_runny"], m),
+        curl=lerp(t["grow_curl_tight"], t["grow_curl_runny"], m),
+        droop=lerp(t["grow_droop_tight"], t["grow_droop_runny"], m),
+    )
+
+
+def grown_step(grown, present, dt, stir=0.0, table=None):
+    """How far the growth has reached (0..1), one frame on: toward 1 with
+    time constant `grow_rise_s` while someone is there, faster the more
+    they move (`stir` 0..1, see stir_step), toward 0 with `grow_fall_s`
+    once they have gone."""
+    t = CHROME if table is None else table
+    dt = max(float(dt), 0.0)
+    if present:
+        rate = (1.0 + t["grow_stir"] * min(max(float(stir), 0.0), 1.0)) / t["grow_rise_s"]
+        return grown + (1.0 - grown) * (1.0 - math.exp(-dt * rate))
+    return grown * math.exp(-dt / t["grow_fall_s"])
+
+
+def stir_step(stir, prev_matte, matte, dt, table=None):
+    """How much the performer is moving, 0..1, one frame on: the share of
+    their matte that changed this frame, scaled by `stir_gain` and eased
+    over `stir_tau` seconds. A still performer (or an empty room) is 0."""
+    t = CHROME if table is None else table
+    m = np.asarray(matte, np.float32)
+    if prev_matte is None or prev_matte.shape != m.shape:
+        now = 0.0
+    else:
+        mass = float(m.mean())
+        now = 0.0 if mass < 1e-4 else float(np.abs(m - prev_matte).mean()) / mass
+    now = min(now * t["stir_gain"], 1.0)
+    a = 1.0 - math.exp(-max(float(dt), 0.0) / t["stir_tau"])
+    return stir + (now - stir) * a
+
+
+def grow_reach(grow, grown, bass=0.0, stir=0.0, table=None):
+    """The longest spine in sim texels: the Grow knob, how far the growth
+    has reached since the performer arrived, the bass, and how much the
+    performer is moving (`stir`, 0..1): moving makes it lunge out. Grow 0
+    is none."""
+    t = CHROME if table is None else table
+    g = min(max(float(grow), 0.0), 1.0)
+    if g <= 0.0:
+        return 0.0
+    ramp = t["grow_start"] + (1.0 - t["grow_start"]) * min(max(float(grown), 0.0), 1.0)
+    lunge = 1.0 + t["grow_lunge"] * min(max(float(stir), 0.0), 1.0)
+    return t["grow_reach"] * g * ramp * lunge * (1.0 + t["grow_bass"] * max(float(bass), 0.0))
+
+
+SD_W, SD_H = SIM_W // 2, SIM_H // 2       # the signed distance's size
+
+
+def signed_distance(metal, level=0.5, table=None):
+    """The signed distance to the body, at half the sim size (SD_W x SD_H;
+    it is smooth, and the shader samples it by uv), float32 in -1..1 of
+    `grow_sd_max` sim texels: negative inside, where `metal` (any one size,
+    0..1) is over `level`. An empty frame is 1 everywhere."""
+    t = CHROME if table is None else table
+    cap = float(t["grow_sd_max"])
+    m = np.asarray(metal, np.float32)
+    if m.shape != (SD_H, SD_W):
+        m = cv2.resize(m, (SD_W, SD_H), interpolation=cv2.INTER_AREA)
+    inside = (m > level).astype(np.uint8)
+    if not inside.any():
+        return np.ones((SD_H, SD_W), np.float32)
+    d_out = cv2.distanceTransform(1 - inside, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    d_in = cv2.distanceTransform(inside, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    sd = cv2.GaussianBlur(d_out - d_in, (0, 0), 0.8)
+    scale = SIM_W / float(SD_W) / cap
+    return np.clip(sd * scale, -1.0, 1.0).astype(np.float32)
 
 
 def per_step(keep_per_s, step_s):

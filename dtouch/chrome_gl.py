@@ -4,12 +4,15 @@
 the shared flow unit built inside it, and these targets:
 
     src     R16F     SIM_W x SIM_H  the body's height this frame, uploaded
+    sd      R16F     SD_W x SD_H    the signed distance to the body (half size), uploaded
     state   RGBA16F  SIM_W x SIM_H  ping-pong: height, wave, wave velocity, crease
+    grow    RGBA16F  SIM_W x SIM_H  ping-pong: the growth's height profile
     surf    RGBA16F  SIM_W x SIM_H  the folded surface and the metal's height
     out     RGBA8    output size    the chrome, read back once a frame
 
 A frame: upload the body source, step the flow unit, run height.frag once
-per sim step, fold.frag once, shade.frag once at the output size, read back.
+per sim step, grow.frag once (only while the growth is on), fold.frag
+once, shade.frag once at the output size, read back.
 Every public entry binds the context first (`with self.ctx:`), the
 physarum_gl rule.
 """
@@ -19,12 +22,12 @@ import os
 
 import numpy as np
 
-from .chrome import SIM_H, SIM_W
+from .chrome import SD_H, SD_W, SIM_H, SIM_W
 from .flow import FLOW_W
 
 CHROME_DIR = os.path.join(os.path.dirname(__file__), "shaders", "chrome")
 GLSL_VERSION_LINE = "#version 330 core\n"
-PASSES = ("height", "fold", "shade")
+PASSES = ("height", "grow", "fold", "shade")
 
 
 def _read(name):
@@ -79,7 +82,7 @@ class ChromeGL:
         vs = chrome_source("quad.vert")
         self.prog, self.vao = {}, {}
         for key in PASSES:
-            inc = flow_include() if key == "height" else ""
+            inc = flow_include() if key in ("height", "grow") else ""
             p = ctx.program(vertex_shader=vs,
                             fragment_shader=chrome_source(key + ".frag", inc))
             self.prog[key] = p
@@ -91,6 +94,13 @@ class ChromeGL:
         for _ in range(2):
             t = self._tex(sim, 4)
             self.state.append((t, self._fbo(t)))
+        self.t_sd = self._tex((SD_W, SD_H), 1)
+        self.grow = []
+        for _ in range(2):
+            t = self._tex(sim, 4)
+            self.grow.append((t, self._fbo(t)))
+        self._g = 0
+        self._growing = False
         self.t_surf = self._tex(sim, 4)
         self.f_surf = self._fbo(self.t_surf)
         self._make_out()
@@ -111,8 +121,9 @@ class ChromeGL:
     def clear(self):
         """No metal, no ripple; the flow forgets its last frame."""
         with self._live():
-            for _, fbo in self.state:
+            for _, fbo in self.state + self.grow:
                 fbo.clear(0.0, 0.0, 0.0, 0.0)
+            self._growing = False
             if self.flow is not None:
                 self.flow.reset()
 
@@ -139,12 +150,15 @@ class ChromeGL:
             tex.use(location=unit)
         self.vao[key].render(self.ctx.TRIANGLES, vertices=3)
 
-    def step(self, src, frame_bgr, matte, dt, steps, sim, shade):
+    def step(self, src, frame_bgr, matte, dt, steps, sim, shade, grow=None):
         """One frame. `src` is the body source (SIM_H x SIM_W float32),
         `frame_bgr` and `matte` feed the flow unit, `steps` is (count,
         step_s), `sim` the height pass's uniforms per step (keep, rise,
         slide, drag, c2, waveKeep, push, creaseR), `shade` the fold and
-        shade uniforms. Returns the chrome as RGB uint8 at the output size."""
+        shade uniforms. `grow` is None (no growth: the pass is skipped and
+        the metal is left as it is) or the growth pass's uniforms with its
+        signed distance under "sd" (SIM_H x SIM_W float32) and its height
+        under "height". Returns the chrome as RGB uint8 at the output size."""
         import moderngl
         ctx = self._live()
         with ctx:
@@ -167,10 +181,20 @@ class ChromeGL:
                 self.t_src.use(location=1)
                 self.vao["height"].render(ctx.TRIANGLES, vertices=3)
                 self._i = 1 - self._i
+            grow_h = 0.0
+            if grow is not None and grow.get("reach", 0.0) > 0.0:
+                self._grow(grow, dt)
+                grow_h = float(grow["height"])
+            elif self._growing:
+                for _, fbo in self.grow:
+                    fbo.clear(0.0, 0.0, 0.0, 0.0)
+                self._growing = False
             F = self.prog["fold"]
-            self._set(F, state=0, seam=shade["seam"], foldW=shade["foldW"],
-                      crease=shade["crease"], ripple=shade["ripple"])
-            self._draw("fold", self.f_surf, self.state[self._i][0])
+            self._set(F, state=0, grow=1, growH=grow_h, seam=shade["seam"],
+                      foldW=shade["foldW"], crease=shade["crease"],
+                      ripple=shade["ripple"])
+            self._draw("fold", self.f_surf, self.state[self._i][0],
+                       self.grow[self._g][0])
             S = self.prog["shade"]
             self._set(S, surf=0, texel=(1.0 / SIM_W, 1.0 / SIM_H),
                       **{k: v for k, v in shade.items()
@@ -182,9 +206,25 @@ class ChromeGL:
             buf = self.f_out.read(components=3)
         return np.frombuffer(buf, np.uint8).reshape(h, w, 3)
 
+    def _grow(self, grow, dt):
+        """The growth pass, once a frame, after the sim steps (bound
+        context, blending off, the sim viewport)."""
+        self.t_sd.write(np.ascontiguousarray(grow["sd"], np.float16).tobytes())
+        G = self.prog["grow"]
+        self._set(G, grow=0, sd=1, state=2, texel=(1.0 / SIM_W, 1.0 / SIM_H),
+                  **{k: v for k, v in grow.items() if k not in ("sd", "height")})
+        self.grow[1 - self._g][1].use()
+        self.flow.bind(G, 3)
+        self.grow[self._g][0].use(location=0)
+        self.t_sd.use(location=1)
+        self.state[self._i][0].use(location=2)
+        self.vao["grow"].render(self.ctx.TRIANGLES, vertices=3)
+        self._g = 1 - self._g
+        self._growing = True
+
     def fields(self):
-        """The state (height, wave, velocity, crease) and the surface,
-        read back as float32 arrays, for tests."""
+        """The state (height, wave, velocity, crease), the surface and the
+        growth, read back as float32 arrays, for tests."""
         with self._live():
             st = self.state[self._i][1]
             st.use()
@@ -193,8 +233,13 @@ class ChromeGL:
             self.f_surf.use()
             u = np.frombuffer(self.f_surf.read(components=4, dtype="f2"),
                               np.float16).reshape(SIM_H, SIM_W, 4).astype(np.float32)
+            gf = self.grow[self._g][1]
+            gf.use()
+            g = np.frombuffer(gf.read(components=4, dtype="f2"),
+                              np.float16).reshape(SIM_H, SIM_W, 4).astype(np.float32)
         return {"height": s[..., 0], "wave": s[..., 1], "vel": s[..., 2],
-                "crease": s[..., 3], "surface": u[..., 0], "metal": u[..., 1]}
+                "crease": s[..., 3], "surface": u[..., 0], "metal": u[..., 1],
+                "grow": g[..., 0]}
 
     def release(self):
         """Free everything; safe to call twice."""
