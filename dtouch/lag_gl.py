@@ -311,7 +311,6 @@ class LagGL:
             self._set(prog, "u_res", (float(ow), float(oh)))   # the marks' cells
             self._set(prog, "u_markCells", float(LAG["markCells"]))
             self._set(prog, "u_markFrom", float(LAG["markFrom"]))
-            self._set(prog, "u_markGround", float(LAG["markGround"]))
             self._set(prog, "u_markStroke", float(LAG["markStroke"]))
             self._set(prog, "u_markApart", tuple(map(float, LAG["markApart"])))
             self._set(prog, "u_pale", tuple(map(float, LAG["paleInk"])))

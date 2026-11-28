@@ -123,7 +123,7 @@ reads hands (`../hands/`) when the host has them.
 `u_keep` (0..1), `u_probe` (0 or 1), `u_sliceEdge`, `u_same` (sameLo,
 sameHi), `u_grade` (gradeTint, grade), `u_gradeFull`, the marks' `u_marks`
 (the layer's strength), `u_res` (the output size), `u_markCells`,
-`u_markFrom`, `u_markGround`, `u_markStroke`, `u_markApart`, the inks'
+`u_markFrom`, `u_markStroke`, `u_markApart`, the inks'
 `u_pale`, `u_dark`, `u_switch` (inkSwitch), and the history include's
 `u_hist`, `u_histGrid`, `u_histTile`, `u_histHead`.
 

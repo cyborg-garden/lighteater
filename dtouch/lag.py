@@ -141,7 +141,7 @@ LAG = {
     # and thins as it goes. Off a vein it grows up to reachVein less, so it
     # runs out along the veins and nowhere else, like roots.
     "reachGain": 6.0,
-    "reachGrow": 0.94,
+    "reachGrow": 0.93,
     "reachVein": 0.3,
     "reachVeinScale": 6.0,     # vein cells across the frame's height
     # s: R rises from 0 to 1 over reachRise at most, and falls over
@@ -160,9 +160,9 @@ LAG = {
     # by lumaSigma texels, plus lift times how much of the depth D shows
     "lumaW": 320, "lumaH": 180,
     "lumaSigma": 2.5,
-    "lift": 0.45,
+    "lift": 0.25,
     # contour lines: this many per unit of height, drifting by crawl per s
-    "contours": 10.0,
+    "contours": 8.0,
     "crawl": 0.15,
     # draped lines: this many across the frame's height, raised by
     # drapeLift line spacings at full height (a terrain seen from the side)
@@ -170,9 +170,9 @@ LAG = {
     "drapeLift": 9.0,
     # each family's ink at full strength (0..1); a line fades where it
     # bunches tighter than about two pixels
-    "contourInk": 0.6,
-    "drapeInk": 0.22,
-    "rootInk": 0.55,
+    "contourInk": 0.45,
+    "drapeInk": 0.16,
+    "rootInk": 0.5,
     # the inks: pale on dark ground, dark on light (RGB 0..1)
     "paleInk": (0.93, 0.89, 0.82),
     "darkInk": (0.11, 0.08, 0.07),
@@ -181,13 +181,11 @@ LAG = {
     # the picture in cells markCells high; a cell's stroke follows the
     # picture's edges, its length and weight its brightness, drawn in the
     # lines' inks (pale on dark ground, dark
-    # on light). A cell turns once its age passes its own share of the way
-    # from markFrom of gradeFull to gradeFull; under the marks the picture
-    # dims to markGround
-    "markCells": 80.0,
+    # on light) over the picture. A cell turns once its age passes its own
+    # share of the way from markFrom of gradeFull to gradeFull
+    "markCells": 54.0,
     "markFrom": 0.3,
-    "markGround": 0.7,
-    "markStroke": 0.06,       # a stroke's half width, in cells
+    "markStroke": 0.045,       # a stroke's half width, in cells
     # marks show only where the past is this far from now in some channel
     # (0..1), fully by the second: on the late copies of a body, not on the
     # unchanged room inside the lag

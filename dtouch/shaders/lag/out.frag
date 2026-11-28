@@ -34,7 +34,6 @@ uniform float u_marks;        // 0..1, the marks layer's strength
 uniform vec2 u_res;           // this target's size in pixels
 uniform float u_markCells;    // mark cells down the picture
 uniform float u_markFrom;     // share of u_gradeFull where marks start
-uniform float u_markGround;   // the ground between marks, times the picture
 uniform float u_markStroke;   // a stroke's half width, in cells
 uniform vec2 u_markApart;     // how far the past is from now where marks start, are full
 uniform vec3 u_pale;          // the marks' ink on dark ground
@@ -65,24 +64,26 @@ float seg(vec2 p, vec2 a, vec2 b) {
 }
 
 // A mark's stroke at brightness l: its half length and half width, in
-// cells. Brighter cells get longer, thicker strokes; a cell near black
-// gets none (length 0).
+// cells. Brighter cells get longer, thicker strokes, long enough to run
+// into the next cell's; a cell near black gets none (length 0).
 vec2 markSize(float l) {
-  float len = l < 0.06 ? 0.0 : 0.12 + 0.3 * smoothstep(0.06, 0.6, l);
+  float len = l < 0.06 ? 0.0 : 0.15 + 0.4 * smoothstep(0.06, 0.6, l);
   return vec2(len, u_markStroke * (0.7 + 0.6 * l));
 }
 
-// A mark's ink (0..1) at q (-0.5..0.5 in its cell): a short stroke along
-// dir, crossed by a second one on the brightest cells.
+// A mark's ink (0..1) at q (-0.5..0.5 in its cell): a stroke along dir,
+// with a second beside it on the brightest cells (a double hatch).
 float markInk(vec2 q, vec2 dir, float l, float aa) {
   vec2 size = markSize(l);
   if (size.x <= 0.0) {
     return 0.0;
   }
-  float d = seg(q, -dir * size.x, dir * size.x);
   vec2 across = vec2(-dir.y, dir.x);
-  float x = seg(q, -across * size.x * 0.8, across * size.x * 0.8);
-  d = min(d, mix(1.0, x, step(0.62, l)));
+  float twin = step(0.62, l);
+  vec2 off = across * 0.22 * twin;
+  float d = seg(q - off, -dir * size.x, dir * size.x);
+  float x = seg(q + off, -dir * size.x * 0.8, dir * size.x * 0.8);
+  d = min(d, mix(1.0, x, twin));
   return 1.0 - smoothstep(size.y - aa, size.y + aa, d);
 }
 
@@ -96,8 +97,8 @@ float markCover(float l) {
 // The marks layer on col: each cell takes the picture at its centre (one
 // moment, the blue channel's) and draws one short stroke along the
 // picture's edges there, sized by its brightness, in ink (pale on dark
-// ground, dark on light) over the picture dimmed to u_markGround: the
-// past drawn as an engraving. Only where the past differs from now (the
+// ground, dark on light) over the picture: the past drawn over as an
+// engraving. Only where the past differs from now (the
 // late copies of a body, not the unchanged room around them). Its strength
 // follows the centre's delay, so a cell turns to a mark as it grows old
 // and back as it catches up, and the share of the past `keep`, so the
@@ -136,15 +137,21 @@ vec3 marks(vec3 col, float keep, float probe) {
     float ly = dot(mix(texture(u_cam, cc + vec2(0.0, step1.y)).rgb,
                        histNear(cc + vec2(0.0, step1.y), aged), live), lw);
     // the stroke runs along the picture's edges (across its gradient); on
-    // flat ground it takes the cell's own slant
-    vec2 grad = vec2(lx - l, ly - l);
-    float slant = 0.6 + (grainHash(cell + 7.0) - 0.5) * 0.8;
-    vec2 dir = length(grad) > 0.02 ? normalize(vec2(-grad.y, grad.x))
-                                   : vec2(cos(slant), sin(slant));
+    // flat ground it takes one shared slant, as an engraver's hatching
+    // does. The two blend as angles doubled, where a line and its reverse
+    // are the same.
+    vec2 e = vec2(ly - l, -(lx - l));
+    float el = length(e);
+    float slant = 0.6 + (grainHash(cell + 7.0) - 0.5) * 0.2;
+    vec2 flat2 = vec2(cos(2.0 * slant), sin(2.0 * slant));
+    vec2 edge2 = el > 1e-4 ? vec2(e.x * e.x - e.y * e.y, 2.0 * e.x * e.y) / (el * el) : flat2;
+    vec2 both = mix(flat2, edge2, smoothstep(0.015, 0.07, el));
+    float ang = length(both) > 1e-4 ? 0.5 * atan(both.y, both.x) : slant;
+    vec2 dir = vec2(cos(ang), sin(ang));
     vec2 q = (gl_FragCoord.xy - (cell + 0.5) * cellPx) / cellPx;
     ink = markInk(q, dir, l, 0.75 / cellPx);
   }
-  vec3 drawn = mix(col * u_markGround, pen, 0.9 * ink);
+  vec3 drawn = mix(col, pen, 0.9 * ink);
   return mix(col, drawn, m);
 }
 

@@ -32,7 +32,7 @@ WEB = {
     "speedFull": 1.5,
     # the motion map above the floor that counts as a moving part, after a
     # small blur (flow texels)
-    "threshold": 0.035,
+    "threshold": 0.025,
     "blurSigma": 2.0,
     # peaks closer than this many flow texels are one part
     "peakRadius": 4,
@@ -42,7 +42,7 @@ WEB = {
     # window this many texels from the peak, and is at least minBox wide
     "boxShare": 0.45,
     "boxWindow": 8,
-    "minBox": 4,
+    "minBox": 6,
     # a detection matches a track within this distance (height units, so
     # x is scaled by the aspect)
     "gate": 0.08,
@@ -64,8 +64,8 @@ WEB = {
     # the drawing, at a 720-line output; thinner sizes scale with it
     "bracket": 0.28,          # each corner's arm, as a share of the side
     "bow": 0.14,              # a line's bow, as a share of its length
-    "lineInk": 0.7,          # a line's ink at full alpha (0..1)
-    "boxInk": 0.85,
+    "lineInk": 0.8,          # a line's ink at full alpha (0..1)
+    "boxInk": 1.0,
     "labelInk": 0.9,
     "labelScale": 0.62,       # Hershey plain, at 720 lines
     # the inks: pale on dark ground, dark on light; the id's own colour
