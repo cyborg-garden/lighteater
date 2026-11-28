@@ -395,7 +395,9 @@ class MoshPlan:
     """One frame's MOSH values, drawn by RackMosh.plan(). Both backends
     consume the same plan. A backend starts clean (every block the live
     picture) on `fresh`, or when the last plan it applied was not the one
-    before this (`seq`), so switching backends never shows a stale tear."""
+    before this (`seq`) and the other backend cannot hand over the torn
+    picture it drew for that plan (RackMosh.handoff / adopt), so switching
+    backends keeps the tear and never shows a stale one."""
     seq: int
     fresh: bool
     flow: np.ndarray               # float32 (FLOW_H, FLOW_W, 2), uv per second
@@ -443,6 +445,8 @@ class RackMosh:
         self.prev = None          # the numpy backend's torn picture...
         self.timer = None         # ...its block timers...
         self.last_seq = None      # ...and the plan it applied last
+        self.block = None         # that plan's block
+        self.donor = None         # (seq, block, read): the GPU's last tear
 
     def stretched(self, luma, dt):
         """The luma plane the flow reads: `luma` itself, or in a dim, flat
@@ -510,9 +514,41 @@ class RackMosh:
                         ragged=block if soft else 0,
                         cell=max(1, block // SOFT_CELL) if soft else 1)
 
+    def handoff(self, seq, block):
+        """The numpy backend's torn picture and block timers, (rgb, timer),
+        when the last plan it applied is `seq` with `block`; else None. The
+        GPU backend starts from them instead of starting clean."""
+        if self.prev is None or self.last_seq != seq or self.block != block:
+            return None
+        return self.prev, self.timer
+
+    def adopt(self, seq, block, read):
+        """The GPU backend applied plan `seq` with `block`; `read()` reads
+        its torn picture back as (rgb, timer). The next apply() of the plan
+        after `seq` starts from it, so the tear survives a change of
+        backend. Read only then: one readback at the change, none a frame."""
+        self.donor = (seq, block, read)
+
+    def _take_donor(self, live, plan):
+        donor, self.donor = self.donor, None
+        if (donor is None or plan.fresh or donor[0] != plan.seq - 1
+                or donor[1] != plan.block):
+            return
+        try:
+            rgb, timer = donor[2]()
+        except Exception:         # noqa: BLE001 - the GPU went away: start clean
+            return
+        bw, bh, _, _ = mosh_blocks(live.shape[1], live.shape[0], plan.block)
+        if rgb.shape == live.shape and timer.shape == (bh, bw):
+            self.prev, self.timer = rgb, timer
+            self.last_seq, self.block = donor[0], donor[1]
+
     def apply(self, live, plan):
         """The numpy backend: tear `live` (RGB uint8) by `plan`; returns the
         torn picture, a new array."""
+        if self.last_seq != plan.seq - 1:
+            self._take_donor(live, plan)
+        self.donor = None
         if (plan.fresh or self.prev is None or self.last_seq != plan.seq - 1
                 or self.prev.shape != live.shape):
             bw, bh, _, _ = mosh_blocks(live.shape[1], live.shape[0], plan.block)
@@ -523,7 +559,7 @@ class RackMosh:
                                plan.freeze, plan.wipe, plan.bleed, plan.reach,
                                plan.seq, plan.dash, plan.ragged, plan.cell)
         self.prev = out
-        self.last_seq = plan.seq
+        self.last_seq, self.block = plan.seq, plan.block
         return out
 
     def step(self, live, camera_bgr, dt, style, melt, hold, freeze=False, wipe=None):

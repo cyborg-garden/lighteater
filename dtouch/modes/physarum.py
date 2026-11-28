@@ -1497,7 +1497,8 @@ class PhysarumMode:
                 self._ink_none = True
                 # the rack's MOSH tears with the shell's plan for this frame
                 glout.rack.run(cb, cb.plan(rh, rw), glout.tex_src,
-                               mosh=getattr(host, "mosh_plan", None))
+                               mosh=getattr(host, "mosh_plan", None),
+                               carry=getattr(host, "mosh", None))
                 out = glout.rack.read()
             self.signal_done = True
             self.ink_frames += 1
@@ -1585,7 +1586,8 @@ class PhysarumMode:
                 lut = None if pal == "video" else _palette_lut(pal)
                 src = glout.compose(pf.lum_tex, lut, video_small, cam, mix)
                 glout.rack.run(cb, cb.plan(rh, rw), src,
-                               mosh=getattr(host, "mosh_plan", None))
+                               mosh=getattr(host, "mosh_plan", None),
+                               carry=getattr(host, "mosh", None))
                 return glout.rack.read()
         except (KeyboardInterrupt, SystemExit):
             raise

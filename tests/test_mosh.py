@@ -906,6 +906,41 @@ def test_the_gpu_rack_with_mosh_draws_what_the_cpu_rack_does(gl_ctx):
         rack.release()
 
 
+def test_the_tear_carries_over_when_the_rack_changes_backend(gl_ctx):
+    """Physarum runs MOSH on the GPU with Glitch on and in numpy with it
+    off. Handed over both ways (carry), the torn picture goes on exactly
+    as if one backend had drawn every frame, so pressing G keeps the
+    tear."""
+    from dtouch.circuit_bent import CircuitBent
+    from dtouch.rack_gl import SignalRackGL
+    w, h = 320, 180
+    scene = DancerScene(cam=DANCER_CAM)
+    cams = [scene.frame(i * DT) for i in range(36)]
+    lives = [cv2.cvtColor(cv2.resize(c, (w, h), interpolation=cv2.INTER_AREA),
+                          cv2.COLOR_BGR2RGB) for c in cams]
+    cb = CircuitBent(seed=5)
+    planner, ref, cpu = RackMosh(), RackMosh(), RackMosh()
+    rack = SignalRackGL(gl_ctx, w, h)
+    try:
+        for i, (cam, live) in enumerate(zip(cams, lives)):
+            plan = planner.plan(cam, DT, "tear", 2.0, 1.5, w, h, soft=i >= 18)
+            want = ref.apply(live, plan)
+            if (i // 6) % 2:                          # Glitch on: the GPU
+                src = gl_ctx.texture((w, h), 4, dtype="f1")
+                src.write(np.ascontiguousarray(
+                    np.dstack([live, np.full((h, w), 255, np.uint8)])))
+                rack.run(cb, cb.plan(h, w), src, mosh=plan, carry=cpu)
+                got = np.frombuffer(rack.tex_mosh[rack._mosh_cur].read(),
+                                    np.uint8).reshape(h, w, 4)[..., :3]
+                src.release()
+            else:                                     # Glitch off: numpy
+                got = cpu.apply(live, plan)
+            np.testing.assert_array_equal(want, got, err_msg=f"frame {i}")
+        assert not np.array_equal(want, lives[-1])    # still torn at the end
+    finally:
+        rack.release()
+
+
 def test_physarum_tears_on_its_gpu_rack_as_the_cpu_rack_does(gl_ctx):
     """Physarum with Glitch on runs the whole rack on its own GL context
     (signal_done); MOSH rides it with the shell's plan. The same sim through

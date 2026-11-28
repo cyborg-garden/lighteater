@@ -239,13 +239,16 @@ class SignalRackGL:
                 self.tex_flow.release()
             self.tex_flow = _nearest(self.ctx.texture((fw, fh), 2, dtype="f4"))
 
-    def _mosh(self, mp, src_tex):
+    def _mosh(self, mp, src_tex, carry=None):
         """One MOSH frame (dtouch.mosh.MoshPlan) over src_tex; returns the
-        texture holding the torn picture. Starts clean, as RackMosh.apply
-        does, on a fresh plan or after a plan this backend did not apply:
-        one pass with every block wiped writes the live picture with every
-        timer full, then the frame's own pass runs on it."""
-        from .mosh import SPREAD_S, TICK_HZ
+        texture holding the torn picture. After a plan this backend did not
+        apply, it starts from `carry`'s torn picture (a dtouch.mosh.RackMosh,
+        the numpy backend) when that applied the plan before this one;
+        otherwise it starts clean, as RackMosh.apply does: one pass with
+        every block wiped writes the live picture with every timer full,
+        then the frame's own pass runs on it. Afterwards `carry` may read
+        this tear back (RackMosh.adopt)."""
+        from .mosh import SPREAD_S, TICK_HZ, mosh_blocks
         gl = self._gl
         self._ensure_mosh(mp.flow.shape)
         self.tex_flow.write(np.ascontiguousarray(mp.flow, np.float32))
@@ -269,6 +272,13 @@ class SignalRackGL:
         self.tex_flow.use(2)
         fresh = (mp.fresh or self._mosh_seq != mp.seq - 1
                  or self._mosh_block != mp.block)
+        got = (carry.handoff(mp.seq - 1, mp.block)
+               if fresh and not mp.fresh and carry is not None else None)
+        if got is not None and got[0].shape == (self.h, self.w, 3):
+            rgb, timer = got
+            a = np.repeat(np.repeat(timer, mp.block, 0), mp.block, 1)[:self.h, :self.w]
+            self.tex_mosh[self._mosh_cur].write(np.ascontiguousarray(np.dstack([rgb, a])))
+            fresh = False
         passes = []
         if fresh:
             # every block wiped: rgb = live, alpha = 255 (no threshold reaches it)
@@ -285,13 +295,24 @@ class SignalRackGL:
             self.vao_mosh.render(gl.TRIANGLES, vertices=3)
             self._mosh_cur = nxt
         self._mosh_seq, self._mosh_block = mp.seq, mp.block
-        return self.tex_mosh[self._mosh_cur]
+        tex = self.tex_mosh[self._mosh_cur]
+        if carry is not None:
+            w, h, block, ctx = self.w, self.h, mp.block, self.ctx
+
+            def read():
+                with ctx:
+                    a = np.frombuffer(tex.read(), np.uint8).reshape(h, w, 4)
+                bw, bh, _, _ = mosh_blocks(w, h, block)
+                return a[..., :3].copy(), a[::block, ::block, 3][:bh, :bw].copy()
+            carry.adopt(mp.seq, mp.block, read)
+        return tex
 
     # ----- the rack -----
-    def run(self, cb, plan, src_tex, mosh=None):
+    def run(self, cb, plan, src_tex, mosh=None, carry=None):
         """Apply one frame's plan + cb settings to src_tex (RGBA8, out res).
 
-        `mosh`, a dtouch.mosh.MoshPlan, runs MOSH first. Mirrors
+        `mosh`, a dtouch.mosh.MoshPlan, runs MOSH first, handing its tear
+        to and from `carry` (the numpy backend's RackMosh; _mosh). Mirrors
         RackMosh.apply then CircuitBent.apply_plan stage for stage; leaves
         the final frame in self.fbo_out. Caller must hold the context
         binding."""
@@ -299,7 +320,7 @@ class SignalRackGL:
         ctx = self.ctx
         w, h = self.w, self.h
         if mosh is not None:
-            src_tex = self._mosh(mosh, src_tex)
+            src_tex = self._mosh(mosh, src_tex, carry)
 
         # stages 1+2: scan drift + chroma shift, one pass src -> A
         p = self.p_driftchroma
