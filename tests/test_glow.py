@@ -4,12 +4,13 @@ import pytest
 
 from dtouch.glow import GlowRenderer
 from dtouch.particles import ParticleFlow
+from dtouch import oscompat
 
 
 def _gl_available():
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
         ctx.release()
         return True
     except Exception:

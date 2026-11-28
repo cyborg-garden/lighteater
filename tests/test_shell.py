@@ -14,6 +14,7 @@ from dtouch.live import live_flow
 from dtouch.modes import REGISTRY, mode_by_id
 from dtouch.modes.particles import ParticlesMode
 from dtouch.shell import Host
+from dtouch import oscompat
 
 RES = (192, 108)
 GRID = (48, 27)
@@ -23,7 +24,7 @@ N = 400
 def _gl_available():
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
         ctx.release()
         return True
     except Exception:

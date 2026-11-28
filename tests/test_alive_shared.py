@@ -22,6 +22,7 @@ from dtouch.alive import (ALIVE, advance_pulse, alive_active, count_events,
                           depth_quantile, head_stride, keep_for)
 from dtouch.alive_looks import ALIVE_JSON_PATH, dumps
 from dtouch.physarum_alive import ALIVE_DIR, PROGRAMS, alive_source
+from dtouch import oscompat
 
 from test_physarum_gl import _lint_es300
 
@@ -68,7 +69,7 @@ def test_shader_stays_inside_glsl_es_300(name):
 def test_every_program_compiles_under_330_core():
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     from dtouch.physarum_gl import load_shader

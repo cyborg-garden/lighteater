@@ -13,6 +13,7 @@ import cv2
 from dtouch.circuit_bent import SCANLINE_ROWS, CircuitBent
 from dtouch.modes.physarum import PhysarumMode
 from dtouch.physarum import POINT_NAMES, PhysarumField
+from dtouch import oscompat
 
 GRID = (288, 162)
 N = 60_000
@@ -327,7 +328,7 @@ def test_quality_switch_rebuilds_gl_field():
     grid and agent count."""
     try:
         import moderngl
-        moderngl.create_standalone_context().release()
+        oscompat.create_gl_context(moderngl).release()
     except Exception as e:                        # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     host = _Host()

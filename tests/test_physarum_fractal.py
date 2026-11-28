@@ -43,6 +43,7 @@ from dtouch.physarum_gl import (SHADER_DIR, PhysarumFieldGL, PhysarumGLUnavailab
                                 fractal_render_size, level_norms, load_shader)
 from dtouch.physarum_looks import LOOKS_PATH
 from dtouch.shell import Host
+from dtouch import oscompat
 
 from test_physarum_gl import _grown, _StubHost
 from test_shell import SyntheticSource
@@ -75,7 +76,7 @@ class _Passes:
     def __init__(self):
         try:
             import moderngl
-            self.ctx = moderngl.create_standalone_context(require=330)
+            self.ctx = oscompat.create_gl_context(moderngl)
         except Exception as e:                    # noqa: BLE001
             pytest.skip(f"no GL context available (CI): {e}")
         self._gl = moderngl

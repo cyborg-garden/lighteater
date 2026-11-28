@@ -21,6 +21,7 @@ cv2 = pytest.importorskip("cv2")
 
 from dtouch.physarum import BALLISTIC_DECAY, species_matrix
 from dtouch.physarum_gl import PhysarumFieldGL, PhysarumGLUnavailable
+from dtouch import oscompat
 
 GW, GH = 576, 324
 N = int(0.53 * GW * GH)          # the shipped density, ~0.5 agents per cell
@@ -38,7 +39,7 @@ def _require_gl():
     """
     moderngl = pytest.importorskip("moderngl")
     try:
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                                   # noqa: BLE001
         pytest.skip(f"no GL context on this machine: {e}")
     ctx.release()

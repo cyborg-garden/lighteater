@@ -311,16 +311,21 @@ def test_the_probe_answers_in_words_either_way():
     assert ok is False and "graphics context" in why
 
 
-def test_the_renderers_ask_through_the_one_helper():
-    """No module makes a context behind the fallback's back."""
+def test_the_renderers_and_the_tests_ask_through_the_one_helper():
+    """No module makes a context behind the fallback's back, and neither
+    does a test: a test that asked moderngl directly would get the X11
+    context on Linux, where the app gets EGL, and a headless Linux runner
+    would skip or fail it for a reason the app never meets."""
     import dtouch
-    root = os.path.dirname(dtouch.__file__)
-    for dirpath, _dirs, files in os.walk(root):
-        for name in files:
-            if not name.endswith(".py") or name == "oscompat.py":
-                continue
-            with open(os.path.join(dirpath, name), encoding="utf-8") as f:
-                assert "create_standalone_context(" not in f.read(), name
+    tests = os.path.dirname(os.path.abspath(__file__))
+    for root in (os.path.dirname(dtouch.__file__), tests):
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                if not name.endswith(".py") or name in ("oscompat.py",
+                                                        "test_oscompat.py"):
+                    continue
+                with open(os.path.join(dirpath, name), encoding="utf-8") as f:
+                    assert "create_standalone_context(" not in f.read(), name
 
 
 def test_no_module_names_a_capture_backend_itself():
