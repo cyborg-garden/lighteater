@@ -1,0 +1,615 @@
+// Stage: a performance face for LightEater. The live picture fills the
+// page; on it sit the look tiles, the few knobs that matter for the mode,
+// and Blackout and Panic. Everything else is behind More. NOTES.md says why.
+
+import { connect } from '/gui/shared/le.js';
+import { el, icon, sliderStrip, cycleStrip, switchRow, choiceRow, lookTile,
+  steadyTap } from './parts.js';
+import { MODES, AUTO_TILE, FAVOURITES, MOVES, GROUPS, LABELS, SWITCHES, UNSHOWN,
+  SAY, nice, replyWords } from './words.js';
+
+const $ = (id) => document.getElementById(id);
+const body = document.body;
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+  set(key, v) { try { localStorage.setItem(key, v); } catch (e) { /* private window */ } },
+};
+
+// After a sheet opens or closes, the page ignores Blackout and Panic for a
+// moment: a finger still on the glass is not a decision.
+let quietUntil = 0;
+const settle = (ms = 450) => { quietUntil = performance.now() + ms; };
+const quiet = () => quietUntil;
+
+// ------------------------------------------------------------ fixed words
+
+$('more').append(icon('more'), el('span', null, SAY.more));
+$('blackout').append(icon('blackout'), el('span', 'blackout-words', SAY.blackout));
+$('panic').append(icon('panic'), el('span', null, SAY.panic));
+$('panic').setAttribute('aria-label', SAY.panicName);
+$('drawer-close').append(icon('close'));
+$('home-close').append(icon('close'));
+$('home-title').textContent = SAY.heading;
+$('home-first').textContent = SAY.firstRun;
+$('handback').textContent = SAY.handback;
+$('handback').setAttribute('aria-label', SAY.handbackLong);
+$('takeover').textContent = SAY.takeOver;
+$('keys-line').textContent = SAY.keys;
+$('skins-link').textContent = SAY.skins;
+$('stop').textContent = SAY.stop;
+
+const scrim = el('div', 'scrim');
+scrim.hidden = true;
+document.body.append(scrim);
+
+// ------------------------------------------------------------ the picture
+
+const canvas = $('picture');
+const paint = canvas.getContext('2d', { alpha: false });
+let lastFrame = null;
+
+function drawFrame(img) {
+  if (img) lastFrame = img;
+  const f = lastFrame;
+  const cw = canvas.width, ch = canvas.height;
+  paint.fillStyle = '#000';
+  paint.fillRect(0, 0, cw, ch);
+  if (!f || !f.naturalWidth) return;
+  const iw = f.naturalWidth, ih = f.naturalHeight;
+  // fill the screen, unless that would cut away a lot of the picture
+  const off = (cw / ch) / (iw / ih);
+  const cover = off > 0.74 && off < 1.36;
+  const k = cover ? Math.max(cw / iw, ch / ih) : Math.min(cw / iw, ch / ih);
+  const w = iw * k, h = ih * k;
+  paint.imageSmoothingQuality = 'high';
+  paint.drawImage(f, (cw - w) / 2, (ch - h) / 2, w, h);
+}
+
+let feed = null, feedWidth = 0;
+function sizeCanvas() {
+  const box = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(box.width * dpr));
+  const h = Math.max(1, Math.round(box.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w; canvas.height = h;
+    drawFrame();
+  }
+  const want = [480, 640, 960, 1280].find((x) => x >= Math.min(w, 1280)) || 1280;
+  if (le && want !== feedWidth) startFeed(want);
+}
+
+function startFeed(width) {
+  if (feed) feed.stop();
+  feedWidth = width;
+  feed = le.preview($('preview'), {
+    fps: 12, width, quality: 78,
+    onframe: (img) => { drawFrame(img); body.dataset.frames = 'yes'; },
+  });
+}
+
+// ------------------------------------------------------------ connect
+
+const le = await connect();
+new ResizeObserver(sizeCanvas).observe(canvas);
+sizeCanvas();
+
+const set = (id, value) => le.set(id, value);
+
+// ------------------------------------------------------------ building
+
+let shown = { key: '' };
+let pieces = new Map();        // control id -> [piece]
+let lookTiles = new Map();     // look name -> tile
+let modeTiles = new Map();     // mode id -> tile
+const openGroups = new Set();
+
+function keep(id, piece) {
+  if (!pieces.has(id)) pieces.set(id, []);
+  pieces.get(id).push(piece);
+  return piece.node;
+}
+
+function ordered(modeId, looks) {
+  const fav = FAVOURITES[modeId] || [];
+  const rank = (l) => { const i = fav.indexOf(l.name); return i < 0 ? fav.length : i; };
+  return looks.map((l, i) => [l, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1])
+    .map(([l]) => l);
+}
+
+function build() {
+  const model = le.controls();
+  if (!model) return;
+  for (const c of Object.values(model.byId)) if (LABELS[c.id]) c.label = LABELS[c.id];
+  // the picture's own controls first, where it comes from after them
+  const mine = (g) => g.id.startsWith(model.mode.id + '.');
+  const weight = (g) => (mine(g) ? (g.id.endsWith('.source') ? 1 : 0) : 2);
+  model.groups.sort((a, b) => weight(a) - weight(b));
+  const key = [model.mode.id, model.looks.map((l) => l.name).join('|'),
+    model.heroes.map((c) => c.id).join('|'), model.commands.length].join('/');
+  body.dataset.mode = model.mode.id;
+  buildModes(model);
+  if (key !== shown.key) {
+    shown.key = key;
+    pieces = new Map();
+    buildLooks(model);
+    buildHeroes(model);
+    buildSheet(model);
+  }
+  values();
+  if (le.state) status(le.state);
+}
+
+function buildModes(model) {
+  const known = Object.keys(MODES).filter((id) => model.modes.some((m) => m.id === id));
+  const rest = model.modes.map((m) => m.id).filter((id) => !known.includes(id));
+  const ids = known.concat(rest);
+  if (modeTiles.size && ids.every((id) => modeTiles.has(id))) return;
+  modeTiles = new Map();
+  const tiles = ids.map((id) => {
+    const m = model.modes.find((x) => x.id === id);
+    const words = MODES[id] || { blurb: nice(m.about), still: null };
+    const pic = el('span', 'mode-pic');
+    const thumb = words.still && le.lookThumb(id, words.still);
+    const first = thumb || (le.thumbs.looks && le.thumbs.looks[id]
+      && Object.values(le.thumbs.looks[id])[0]
+      && '/gui/shared/thumbs/' + Object.values(le.thumbs.looks[id])[0]);
+    if (first) { const img = el('img'); img.alt = ''; img.src = first; pic.append(img); }
+    return modeTile(id, m.title, words.blurb, pic, () => pickMode(id));
+  });
+  // the instrument playing itself, pictured by a still from each mode
+  const mosaic = el('span', 'mode-pic mosaic');
+  for (const id of known.slice(0, 4)) {
+    const src = le.lookThumb(id, MODES[id].still);
+    if (src) { const img = el('img'); img.alt = ''; img.src = src; mosaic.append(img); }
+  }
+  const auto = modeTile('auto', AUTO_TILE.title, AUTO_TILE.blurb, mosaic, pickAuto);
+  $('modes').replaceChildren(...tiles, auto);
+}
+
+function modeTile(id, title, blurb, pic, act) {
+  const b = el('button', 'mode-tile');
+  b.type = 'button';
+  if (id === 'auto') b.dataset.auto = 'true'; else b.dataset.mode = id;
+  b.setAttribute('aria-pressed', 'false');
+  const words = el('span', 'mode-words-tile');
+  const now = el('span', 'mode-now', SAY.playingNow);
+  now.hidden = true;
+  words.append(el('span', 'mode-title', title), el('span', 'mode-blurb', blurb), now);
+  b.append(pic, words);
+  b.addEventListener('click', act);
+  modeTiles.set(id, { node: b, now });
+  return b;
+}
+
+function buildLooks(model) {
+  lookTiles = new Map();
+  const tiles = ordered(model.mode.id, model.looks).map((l) => {
+    const t = lookTile(model.mode.id, l, nice(l.name), pickLook);
+    lookTiles.set(l.name, t);
+    return t;
+  });
+  $('looks').replaceChildren(...tiles);
+  $('looks').scrollLeft = 0;
+}
+
+function heroPiece(c, compact) {
+  if (c.type === 'slider') return sliderStrip(c, set, { compact });
+  if (c.type === 'toggle') {
+    return cycleStrip({ ...c, options: [{ value: false, label: 'off' }, { value: true, label: 'on' }] },
+      set, { compact });
+  }
+  return cycleStrip(c, set, { compact });
+}
+
+function buildHeroes(model) {
+  const lookNames = new Set(model.looks.map((l) => l.name));
+  // a list whose choices are the looks themselves is already the tile row
+  const heroes = model.heroes.filter((c) => !(c.options && c.options.length
+    && c.options.every((o) => lookNames.has(String(o.value)))));
+  $('heroes').replaceChildren(...heroes.map((c) => keep(c.id, heroPiece(c, false))));
+}
+
+function buildSheet(model) {
+  // the four switches a performer reaches for
+  const rows = [];
+  const words = {
+    'global.record': [SAY.record, SAY.recordHint, 'record'],
+    'global.audio': [SAY.audio, SAY.audioHint, 'audio'],
+    'global.mirror': [SAY.mirror, SAY.mirrorHint, 'mirror'],
+    'global.autopilot': [SAY.autopilot, SAY.autopilotHint, 'autopilot'],
+  };
+  for (const id of SWITCHES) {
+    if (!model.byId[id]) continue;
+    const [label, hint, name] = words[id];
+    const row = switchRow(id, label, hint, set);
+    row.input.id = name;
+    row.baseHint = hint;
+    rows.push(keep(id, row));
+  }
+  $('switches').replaceChildren(...rows);
+
+  // the mode's moves
+  const moves = model.commands.map((c) => {
+    const b = el('button', 'move', MOVES[c.name] || nice(c.label));
+    b.type = 'button';
+    b.dataset.command = c.name;
+    b.addEventListener('click', () => le.do(c.name));
+    return b;
+  });
+  $('commands').replaceChildren(...moves);
+  $('moves-part').hidden = moves.length === 0;
+
+  // everything else, folded away
+  const heroIds = new Set([...$('heroes').querySelectorAll('[data-id]')].map((n) => n.dataset.id));
+  const skip = new Set([...SWITCHES, ...UNSHOWN, ...heroIds]);
+  const groups = [];
+  for (const g of model.groups) {
+    const controls = g.controls.filter((c) => !skip.has(c.id) && !c.locked);
+    if (!controls.length) continue;
+    const d = el('details', 'group');
+    d.dataset.group = g.id;
+    d.open = openGroups.has(g.id);
+    d.addEventListener('toggle', () => { if (d.open) openGroups.add(g.id); else openGroups.delete(g.id); });
+    const sum = el('summary', null);
+    sum.append(el('span', null, GROUPS[g.id] || g.title), icon('down'));
+    const inner = el('div', 'group-body');
+    for (const c of controls) {
+      if (c.type === 'slider') inner.append(keep(c.id, sliderStrip(c, set, { compact: true })));
+      else if (c.type === 'toggle') inner.append(keep(c.id, switchRow(c.id, c.label, '', set)));
+      else inner.append(keep(c.id, choiceRow(c, set)));
+    }
+    d.append(sum, inner);
+    groups.push(d);
+  }
+  $('groups').replaceChildren(...groups);
+}
+
+// ------------------------------------------------------------ live values
+
+function values() {
+  for (const [id, list] of pieces) {
+    const v = le.values[id];
+    const vis = le.visible[id];
+    for (const p of list) p.update(v, vis);
+  }
+}
+
+// ------------------------------------------------------------ status
+
+let agentAt = 0;
+let recordingSince = 0;
+let homeWasOpen = false;
+let lastMode = null;
+let micNote = '';
+
+function status(s) {
+  if (!s) return;
+  body.dataset.mode = s.mode;
+  const title = (le.surface && le.surface.modes[s.mode] && le.surface.modes[s.mode].title) || s.mode_title;
+  $('mode-name').textContent = title || 'LightEater';
+  $('look-name').textContent = s.look ? nice(s.look) : '';
+  $('mode-button').setAttribute('aria-label', 'Mode: ' + title + '. Look: ' + nice(s.look) + '. Choose another mode');
+
+  for (const [name, t] of lookTiles) {
+    const on = name === s.look;
+    t.setAttribute('aria-pressed', String(on));
+    if (on) t.removeAttribute('data-pending');
+  }
+  if (s.mode !== lastMode) {
+    lastMode = s.mode;
+    const t = lookTiles.get(s.look);
+    if (t) t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  const auto = s.pilot === 'auto';
+  for (const [id, t] of modeTiles) {
+    const on = id === 'auto' ? auto : (!auto && id === s.mode);
+    t.node.setAttribute('aria-pressed', String(on));
+    t.now.hidden = !on;
+  }
+
+  pilot(s);
+
+  const black = !!s.blackout;
+  body.dataset.blackout = black ? 'on' : 'off';
+  $('blackout').setAttribute('aria-checked', String(black));
+  $('blackout').querySelector('.blackout-words').textContent = black ? SAY.blackoutOn : SAY.blackout;
+
+  if (s.recording && !recordingSince) recordingSince = Date.now();
+  if (!s.recording) recordingSince = 0;
+  $('rec').hidden = !s.recording;
+  tick();
+
+  // what the picture is made from, and the camera's consent
+  const src = String(s.source || '');
+  let line = SAY.source.camera(src), warn = false;
+  if (src === 'synthetic') line = SAY.source.synthetic;
+  else if (src === 'no camera' || src === '?') { line = SAY.source.none + '. ' + SAY.source.noneWhy; warn = true; }
+  else if (/\.[a-z0-9]{2,4}$/i.test(src)) line = SAY.source.file(src);
+  $('source-line').textContent = line;
+  $('source-line').dataset.warn = String(warn);
+
+  const holding = (s.waiting_changes && s.waiting_changes.length)
+    || (s.flash_limiter && s.flash_limiter.active);
+  notice(holding ? SAY.holding : warn ? SAY.source.none + ' yet' : '');
+
+  // the window's own home menu opened: this page shows its home too
+  if (s.menu_open && !homeWasOpen && body.dataset.view !== 'home') openHome();
+  homeWasOpen = !!s.menu_open;
+}
+
+function pilot(s) {
+  const p = $('pilot');
+  const busy = s.pilot === 'agent' && (Date.now() - agentAt < 20000
+    || Object.keys(s.glides || {}).length > 0);
+  p.dataset.pilot = s.pilot;
+  p.dataset.busy = String(busy || s.pilot === 'auto');
+  const words = s.pilot === 'human' ? SAY.pilot.human
+    : s.pilot === 'auto' ? SAY.pilot.auto
+    : busy ? SAY.pilot.agentBusy : SAY.pilot.agent;
+  $('pilot-words').textContent = words;
+  $('pilot-hint').textContent = s.pilot === 'agent' ? SAY.takeOverHint : '';
+  $('handback').hidden = s.pilot !== 'human';
+  $('takeover').hidden = s.pilot !== 'auto';
+}
+
+function tick() {
+  if (!recordingSince) return;
+  const t = Math.floor((Date.now() - recordingSince) / 1000);
+  $('rec-time').textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+}
+setInterval(tick, 1000);
+
+let noticeText = '';
+function notice(text) {
+  if (text === noticeText) return;
+  noticeText = text;
+  const n = $('notice');
+  if (text) n.textContent = text;
+  n.classList.toggle('shown', !!text);
+}
+
+let saidTimer = null;
+function say(text) {
+  if (!text) return;
+  const n = $('said');
+  n.textContent = text;
+  n.classList.add('shown');
+  clearTimeout(saidTimer);
+  saidTimer = setTimeout(() => n.classList.remove('shown'), 4200);
+}
+
+function mic(text) {
+  micNote = text;
+  for (const row of pieces.get('global.audio') || []) {
+    if (!row.hint) continue;
+    row.hint.textContent = text || row.baseHint;
+    row.node.dataset.warn = String(!!text);
+  }
+}
+
+// ------------------------------------------------------------ the instrument's link
+
+let failedStarts = 0;
+function link(state) {
+  $('link').dataset.link = state;
+  $('link').textContent = state;
+  let view = state;
+  if (state === 'offline' && failedStarts >= 2 && !le.surface) view = 'stopped';
+  body.dataset.link = view;
+  const away = view !== 'live';
+  const [title, words] = SAY.away[view] || SAY.away.offline;
+  $('away-title').textContent = title;
+  $('away-words').textContent = words;
+  $('away').hidden = !away;
+  $('home-close').hidden = away;
+  if (feed && view === 'stopped') feed.stop();
+}
+
+// connect() gives up quietly when nothing answers; keep asking while the
+// page is only out of touch, not told the instrument has gone
+async function retry() {
+  while (le.link === 'offline' && !le.surface) {
+    failedStarts += 1;
+    link(le.link);
+    await new Promise((r) => setTimeout(r, 2500));
+    await le.start();
+  }
+}
+
+// ------------------------------------------------------------ choosing
+
+function pickLook(name) {
+  const t = lookTiles.get(name);
+  if (t && t.getAttribute('aria-pressed') !== 'true') {
+    t.dataset.pending = 'true';
+    setTimeout(() => t.removeAttribute('data-pending'), 4000);
+  }
+  le.look(name);
+}
+
+function pickMode(id) {
+  closeHome();
+  const s = le.state;
+  if (s && s.pilot === 'auto') le.set('global.autopilot', false);
+  if (!s || s.mode !== id) le.mode(id);
+}
+
+function pickAuto() {
+  closeHome();
+  if (!le.state || le.state.pilot !== 'auto') le.set('global.autopilot', true);
+}
+
+// ------------------------------------------------------------ home
+
+const app = $('app');
+function openHome() {
+  body.dataset.view = 'home';
+  $('home').hidden = false;
+  $('home').classList.remove('closing');
+  app.inert = true;
+  $('home-first').hidden = !!store.get('stage.seen');
+  $('home-title').focus({ preventScroll: true });
+}
+
+function closeHome() {
+  if (body.dataset.view !== 'home') return;
+  store.set('stage.seen', '1');
+  body.dataset.view = 'stage';
+  app.inert = false;
+  settle();
+  const h = $('home');
+  h.classList.add('closing');
+  setTimeout(() => { if (body.dataset.view !== 'home') h.hidden = true; }, 240);
+  $('mode-button').focus({ preventScroll: true });
+}
+
+$('mode-button').addEventListener('click', openHome);
+$('home-close').addEventListener('click', closeHome);
+
+// ------------------------------------------------------------ the More sheet
+
+const drawer = $('drawer');
+function openDrawer() {
+  drawer.hidden = false;
+  scrim.hidden = false;
+  drawer.classList.add('opening');
+  requestAnimationFrame(() => requestAnimationFrame(() => drawer.classList.remove('opening')));
+  app.inert = true;
+  $('more').setAttribute('aria-expanded', 'true');
+  body.dataset.sheet = 'open';
+  $('drawer-close').focus({ preventScroll: true });
+  settle();
+}
+
+function closeDrawer() {
+  if (drawer.hidden) return;
+  drawer.classList.add('closing');
+  scrim.hidden = true;
+  app.inert = body.dataset.view === 'home';
+  $('more').setAttribute('aria-expanded', 'false');
+  body.dataset.sheet = '';
+  settle();
+  setTimeout(() => { drawer.hidden = true; drawer.classList.remove('closing'); }, 260);
+  $('more').focus({ preventScroll: true });
+}
+
+$('more').addEventListener('click', openDrawer);
+$('drawer-close').addEventListener('click', closeDrawer);
+scrim.addEventListener('click', closeDrawer);
+
+// appearance
+const themes = Object.entries(SAY.themes).map(([name, label]) => {
+  const b = el('button', 'segment', label);
+  b.type = 'button';
+  b.setAttribute('role', 'radio');
+  b.dataset.theme = name;
+  b.addEventListener('click', () => theme(name));
+  return b;
+});
+$('theme').replaceChildren(...themes);
+function theme(name) {
+  if (name === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = name;
+  store.set('stage.theme', name);
+  for (const b of themes) {
+    const on = b.dataset.theme === name;
+    b.setAttribute('aria-checked', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+}
+theme(store.get('stage.theme') || 'auto');
+
+// stop, in two taps
+let sureTimer = null;
+$('stop').addEventListener('click', () => {
+  const b = $('stop');
+  if (b.dataset.sure === 'true') { clearTimeout(sureTimer); le.stop(); return; }
+  b.dataset.sure = 'true';
+  b.textContent = SAY.stopSure;
+  sureTimer = setTimeout(() => { b.dataset.sure = 'false'; b.textContent = SAY.stop; }, 3000);
+});
+
+// ------------------------------------------------------------ the safety pair
+
+function blackout() {
+  const on = $('blackout').getAttribute('aria-checked') !== 'true';
+  $('blackout').setAttribute('aria-checked', String(on));
+  body.dataset.blackout = on ? 'on' : 'off';
+  le.set('global.blackout', on);
+}
+function panic() { le.do('preset.panic'); }
+
+steadyTap($('blackout'), quiet, blackout);
+steadyTap($('panic'), quiet, panic);
+steadyTap($('rec'), quiet, () => le.set('global.record', false));
+$('handback').addEventListener('click', () => le.handback());
+$('takeover').addEventListener('click', () => le.set('global.autopilot', false));
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!drawer.hidden) { closeDrawer(); e.preventDefault(); } else if (body.dataset.view === 'home') { closeHome(); e.preventDefault(); }
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey || body.dataset.view === 'home' || !drawer.hidden) return;
+  const t = e.target;
+  const typing = t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName);
+  if (e.key === '0' && !typing) { panic(); e.preventDefault(); }
+  if (e.key === ' ' && (t === document.body || t === canvas)) { blackout(); e.preventDefault(); }
+});
+
+// ------------------------------------------------------------ a quiet stage (wide screens)
+
+const wide = window.matchMedia('(hover: hover) and (min-width: 900px)');
+let idleTimer = null, overChrome = false;
+function wake() {
+  body.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    const focused = document.activeElement && document.activeElement !== document.body;
+    if (wide.matches && !overChrome && !focused && body.dataset.view === 'stage'
+        && drawer.hidden && le.link === 'live') body.classList.add('idle');
+  }, 4500);
+}
+for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) {
+  document.addEventListener(type, wake, { passive: true });
+}
+for (const sel of ['.top', '.deck', '.safety', '.more-button']) {
+  for (const n of document.querySelectorAll(sel)) {
+    n.addEventListener('pointerenter', () => { overChrome = true; });
+    n.addEventListener('pointerleave', () => { overChrome = false; });
+  }
+}
+
+// ------------------------------------------------------------ follow the instrument
+
+le.on('describe', build);
+le.on('values', values);
+le.on('status', status);
+le.on('link', link);
+le.on('event', (e) => {
+  if (e.by === 'agent' || (e.event === 'glide' && le.state && le.state.pilot === 'agent')) {
+    agentAt = Date.now();
+    if (le.state) pilot(le.state);
+  }
+  if (e.event === 'refused' && e.id === 'global.audio') mic(SAY.audioNo);
+  if (e.event === 'set' && e.id === 'global.audio' && e.value) mic('');
+});
+le.on('reply', ({ op, body: sent, reply }) => {
+  if (op === 'set' && sent && sent.id === 'global.audio') {
+    if (!reply.ok) { mic(SAY.audioNo); return; }
+    mic('');
+  }
+  if (op === 'set' && sent && sent.id === 'global.blackout' && !reply.ok) {
+    $('blackout').setAttribute('aria-checked', String(!sent.value));
+  }
+  say(replyWords(reply));
+});
+
+link(le.link);
+build();
+if (le.link !== 'live') retry();
+sizeCanvas();
+if (body.dataset.view === 'home') openHome();
+wake();

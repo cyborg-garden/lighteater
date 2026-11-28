@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>LightEater</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="/gui/shared/fonts/fonts.css">
+<link rel="stylesheet" href="stage.css">
+<script type="module" src="stage.js"></script>
+</head>
+<body data-view="home" data-link="connecting">
+<p id="link" class="sr-only" role="status" data-link="connecting">Connecting.</p>
+
+<div id="app" class="app">
+  <header class="top">
+    <button id="mode-button" class="mode-button" type="button" aria-haspopup="dialog">
+      <span class="mode-words">
+        <span id="mode-name" class="mode-name">LightEater</span>
+        <span id="look-name" class="look-now"></span>
+      </span>
+    </button>
+    <div class="pilot-box">
+      <p id="pilot" class="pilot" data-pilot=""><span class="pilot-dot" aria-hidden="true"></span><span class="pilot-text"><span id="pilot-words" class="pilot-words"></span><span id="pilot-hint" class="pilot-hint"></span></span></p>
+      <button id="handback" class="quiet-button" type="button" hidden>Hand back</button>
+      <button id="takeover" class="quiet-button" type="button" hidden>Take over</button>
+    </div>
+  </header>
+
+  <main id="screen" class="screen">
+    <canvas id="picture" class="picture" aria-hidden="true"></canvas>
+    <img id="preview" class="feed" alt="">
+    <span class="sr-only">The live picture</span>
+    <button id="rec" class="rec" type="button" hidden aria-label="Recording. Stop recording"><span class="rec-dot" aria-hidden="true"></span><span id="rec-time">0:00</span></button>
+    <p id="notice" class="notice" role="status"></p>
+    <div class="blackout-frame" aria-hidden="true"></div>
+  </main>
+
+  <section class="deck" aria-label="Play">
+    <div id="looks" class="looks" role="group" aria-label="Looks"></div>
+    <div id="heroes" class="heroes" role="group" aria-label="Main controls"></div>
+  </section>
+
+  <nav class="safety" aria-label="Safety">
+    <button id="more" class="more-button" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="drawer"></button>
+    <button id="blackout" class="blackout" type="button" role="switch" aria-checked="false"></button>
+    <button id="panic" class="panic" type="button"></button>
+  </nav>
+</div>
+
+<p id="said" class="said" role="status" aria-live="polite"></p>
+
+<aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+  <div class="sheet-head">
+    <h2 id="drawer-title">More</h2>
+    <button id="drawer-close" class="icon-button" type="button" aria-label="Close"></button>
+  </div>
+  <div class="sheet-body">
+    <div id="switches" class="switches"></div>
+    <section class="sheet-part" id="moves-part">
+      <h3>Moves</h3>
+      <div id="commands" class="moves"></div>
+    </section>
+    <section class="sheet-part">
+      <h3>Fine tuning</h3>
+      <div id="groups" class="groups"></div>
+    </section>
+    <section class="sheet-part">
+      <h3 id="appearance-title">Appearance</h3>
+      <div id="theme" class="segments" role="radiogroup" aria-labelledby="appearance-title"></div>
+    </section>
+    <section class="sheet-part about">
+      <p id="source-line" class="source-line"></p>
+      <p id="keys-line" class="keys-line"></p>
+      <p class="sheet-links"><a href="/gui/skins/" id="skins-link"></a></p>
+      <button id="stop" class="stop-button" type="button"></button>
+    </section>
+  </div>
+</aside>
+
+<div id="home" class="home" role="dialog" aria-modal="true" aria-labelledby="home-title">
+  <div class="home-inner">
+    <div class="home-head">
+      <p class="wordmark">LightEater</p>
+      <button id="home-close" class="icon-button" type="button" aria-label="Back to the stage" hidden></button>
+    </div>
+    <h1 id="home-title" tabindex="-1"></h1>
+    <p id="home-first" class="home-first" hidden></p>
+    <div id="modes" class="modes"></div>
+  </div>
+</div>
+
+<div id="away" class="away" role="alertdialog" aria-modal="true" aria-labelledby="away-title" aria-describedby="away-words" hidden>
+  <div class="away-card">
+    <p class="wordmark">LightEater</p>
+    <h2 id="away-title"></h2>
+    <p id="away-words"></p>
+  </div>
+</div>
+</body>
+</html>
