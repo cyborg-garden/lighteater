@@ -1425,3 +1425,75 @@ def test_the_ink_controls_say_they_are_idle_while_the_fractal_is_off(tmp_path):
             assert "does nothing" not in rig.out["fold2"]["message"]
     finally:
         (getattr(rig.host.mode, "really_stop", None) or rig.host.mode.stop)()
+
+
+# ---------------------------------------------------------------- hands, flow debug, the air pen
+
+def test_hands_flow_debug_and_the_air_pen_have_ids(tmp_path):
+    host = Host(None, show=False, presets_path=str(tmp_path / "p.json"),
+                state_path=str(tmp_path / "s.json"))
+    d = ControlCore(host).describe()
+    shared = d["shared"]["params"]
+    assert shared["global.hands"]["type"] == "toggle"
+    assert shared["global.hands"]["default"] is False
+    assert shared["global.hands"]["scene_change"] is False
+    assert shared["global.hand_knobs"]["needs"] == "global.hands"
+    assert shared["global.flow_debug"]["default"] is False
+    assert shared["global.flow_debug"]["scene_change"] is False
+    pen = d["modes"]["physarum"]["params"]
+    assert pen["physarum.pen"]["needs"] == "global.hands"
+    assert "pinch" in pen["physarum.pen"]["options"]
+    for k in ("pen_weight", "pen_dry", "pen_feed"):
+        assert pen["physarum." + k]["needs"] == "physarum.pen"
+
+
+def test_hands_on_is_refused_in_plain_words_when_it_cannot_start(tmp_path):
+    rig = Rig(tmp_path, frames=12)
+    rig.host.hand_rig.available = lambda: "hand model missing - run: X"
+    rig.at(2, lambda: rig.core.set("global.hands", True, actor="human"), "on")
+    rig.at(3, lambda: rig.core.status(), "s")
+    rig.run()
+    on = rig.out["on"]
+    assert on["ok"] is False and on["error"] == "not_ready"
+    assert "hand model missing" in on["reason"] and on["fix"]
+    hands = rig.out["s"]["hands"]
+    assert hands == {"on": False, "ready": False,
+                     "why": "hand model missing - run: X",
+                     "missing": "model", "fix": hands["fix"]}
+    assert rig.host.ui.hands is False
+
+
+def test_hands_on_is_taken_when_hands_can_start(tmp_path):
+    class Tracker:
+        error = None
+
+        def start(self):
+            pass
+
+        def offer(self, frame, t):
+            pass
+
+        def poll(self):
+            return []
+
+        def stop(self, wait=None):
+            pass
+
+    rig = Rig(tmp_path, frames=12)
+    rig.host.hand_rig.available = lambda: None
+    rig.host.hand_rig.make_tracker = Tracker
+    rig.at(2, lambda: rig.core.set("global.hands", True, actor="human"), "on")
+    rig.at(6, lambda: rig.core.status(), "s")
+    rig.run()
+    assert rig.out["on"]["ok"] is True
+    assert rig.out["s"]["hands"] == {"on": True, "ready": True, "why": None}
+
+
+def test_the_flow_debug_view_turns_on_and_off_by_id(tmp_path):
+    rig = Rig(tmp_path, frames=12)
+    rig.at(2, lambda: rig.core.set("global.flow_debug", True), "on")
+    rig.at(3, lambda: rig.core.get("global.flow_debug"), "g")
+    rig.at(4, lambda: rig.core.set("global.flow_debug", False), "off")
+    rig.run()
+    assert rig.out["on"]["ok"] and rig.out["g"]["value"] is True
+    assert rig.out["off"]["ok"] and rig.host.flow_debug.on is False

@@ -90,7 +90,16 @@ NEEDS = {
     "signal.crush": "signal.glitch",
     "signal.scanlines": "signal.glitch",
     "global.sens": "global.audio",
+    "global.hand_knobs": "global.hands",
+    "physarum.pen": "global.hands",
+    "physarum.pen_weight": "physarum.pen",
+    "physarum.pen_dry": "physarum.pen",
+    "physarum.pen_feed": "physarum.pen",
 }
+
+# Switches that change no picture, so they take no flash budget.
+NO_PICTURE_SWITCHES = frozenset({"global.record", "global.audio",
+                                 "global.hands", "global.hand_knobs"})
 
 # Controls an agent may read and may not write, and why.
 LOCKED = {
@@ -230,6 +239,10 @@ def _default_for(w, mode, bare):
         raw = seeded[w.attr]
     elif hasattr(bare, w.attr):
         raw = getattr(bare, w.attr)
+    elif isinstance(w, Toggle):
+        # a switch the UI state does not carry until its owner seeds it
+        # (the hands rig's Hands and Pinch knobs) starts off
+        return False
     else:
         return None
     if opts is not None:
@@ -268,12 +281,11 @@ def spec_params(mode, spec, bare=None) -> List[ParamDef]:
             hi = None if w.hi is None else float(w.hi)
         label = getattr(w, "label", None) or key
         tip = one_line(getattr(w, "tip", "") or TIPS.get(pid, ""))
-        # Record and Sound react change no picture; every other toggle and
-        # every cycle switches the whole frame (the panel budgets the same
-        # clicks)
+        # Record, Sound react and the two hands switches change no picture
+        # (hand marks go on the window only); every other toggle and every
+        # cycle switches the whole frame (the panel budgets the same clicks)
         scene = kind == "cycle" or (kind == "toggle"
-                                    and pid not in ("global.record",
-                                                    "global.audio"))
+                                    and pid not in NO_PICTURE_SWITCHES)
         out.append(ParamDef(
             id=pid, scope=scope, key=key, type=kind, label=label, tip=tip,
             section=section.title if section is not None else None,

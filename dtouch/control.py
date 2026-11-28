@@ -513,6 +513,17 @@ class ControlCore:
             else:
                 host.overlay = OverlayState[v.upper()]
 
+        def get_flow_debug():
+            fd = getattr(host, "flow_debug", None)
+            return bool(fd is not None and fd.on)
+
+        def set_flow_debug(v):
+            fd = getattr(host, "flow_debug", None)
+            if fd is None:
+                raise BadValue("this instrument has no flow debug view")
+            if bool(v) != bool(fd.on):
+                fd.toggle(host.hud.toasts, host.overlay)
+
         def set_blackout(v):
             if bool(v) == bool(host.ps.blackout):
                 return
@@ -538,6 +549,12 @@ class ControlCore:
                        "Snapshots and recordings never include it.",
                        get=get_overlay, set=set_overlay,
                        options=["hidden", "hud", "panel"], default="hud"),
+            AgentParam("flow_debug", "toggle", "Flow debug view",
+                       "A small strip in the window, bottom left: the "
+                       "motion the modes read, as flow, energy and charge. "
+                       "Never in the output or a recording.",
+                       get=get_flow_debug, set=set_flow_debug,
+                       default=False),
             AgentParam("blackout", "toggle", "Blackout",
                        "Hard black output (it is recorded). On is immediate; "
                        "off waits out a half-second hold.",
@@ -955,6 +972,7 @@ class ControlCore:
                        for pid, g in self._glides.items()},
             "waiting_changes": [label for label, _ in self._scene_q],
             "cue": self.cues.info(),
+            "hands": self._hands_info(),
             "seq": self._seq,
         })
         out["message"] = "%s / %s, %s flying, %.0f fps" % (
@@ -1026,6 +1044,12 @@ class ControlCore:
             no = self._mic_no()
             if no is not None:
                 return self._note(_refused("needs_a_person", no, id=p.id),
+                                  "set", id=p.id)
+        if p.id == "global.hands" and target:
+            no = self._hands_no()
+            if no is not None:
+                return self._note(_refused("not_ready", no, id=p.id,
+                                           fix=self._hands_fix()),
                                   "set", id=p.id)
         why = self._would_not_hold(p, target)
         if why is not None:
@@ -1108,6 +1132,41 @@ class ControlCore:
         return ("sound react opens the microphone, and that takes a person "
                 "in the window (the A key) or LIGHTEATER_ALLOW_MIC=1 at "
                 "launch (%s)" % why)
+
+    def _hands_no(self):
+        """None when Hands can start here, else the sentence that says what
+        is missing (the rig's own: `hands_track.availability`)."""
+        rig = getattr(self.host, "hand_rig", None)
+        if rig is None:
+            return "this instrument has no hand tracking"
+        try:
+            return rig.available()
+        except Exception as e:                       # noqa: BLE001
+            return "hand tracking cannot start (%s)" % e
+
+    @staticmethod
+    def _hands_fix():
+        """The command that fetches the hand model in this install."""
+        from . import hands_track
+        return hands_track.fetch_command()
+
+    def _hands_info(self):
+        """Hands for status: on, ready, and when not ready why and the fix.
+        A page shows this before a person reaches for the switch."""
+        ui = self.host.ui
+        why = self._hands_no()
+        out = {"on": bool(getattr(ui, "hands", False)) if ui is not None
+               else False,
+               "ready": why is None, "why": why}
+        if why is not None:
+            from . import hands_track
+            if why == hands_track.NO_MEDIAPIPE:
+                out["missing"], out["fix"] = "mediapipe", None
+            elif why.startswith("hand model"):
+                out["missing"], out["fix"] = "model", self._hands_fix()
+            else:
+                out["missing"], out["fix"] = "other", None
+        return out
 
     def _would_not_hold(self, p, target):
         """Why a value that the parameter accepts would not stay set, or
@@ -1476,6 +1535,11 @@ class ControlCore:
                         continue
                     if p.id == "global.audio" and target:
                         no = self._mic_no()
+                        if no is not None:
+                            problems.append((c.index, "%s: %s" % (where, no)))
+                            continue
+                    if p.id == "global.hands" and target:
+                        no = self._hands_no()
                         if no is not None:
                             problems.append((c.index, "%s: %s" % (where, no)))
                             continue
