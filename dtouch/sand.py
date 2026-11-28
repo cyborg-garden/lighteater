@@ -10,14 +10,20 @@ started as.
 
 The potential has three parts:
 
-- the plate. A Chladni figure, |cos(n pi x) cos(m pi y) -/+ cos(m pi x)
-  cos(n pi y)| on aspect-corrected coordinates centred on the performer
-  (the matte's centre, eased), so sand collects on its nodal lines around
-  them and the figure follows them. It only rings while something drives it: the sound
-  (Sound react) or the performer's own motion. A silent, empty room has no
-  plate, so nothing moves. The figure (n, m) follows the bass and treble,
-  or with no sound how hard the performer moves, and a new figure fades in
-  over SAND["fade_s"] seconds, never a cut.
+- the plate. A Chladni figure: on the square plate (as wide as the frame)
+  |cos(n pi x) cos(m pi y) +/- cos(m pi x) cos(n pi y)|, the classic sand
+  figures; on the round plate |J_n(r) cos(n theta)|, rings and spokes. The
+  plate is centred on the performer (the matte's centre, eased), so the
+  figure is symmetric about them and follows them. It only rings while
+  something drives it: the sound (Sound react) or the performer's own
+  motion. A silent, empty room has no plate, so nothing moves. Sand runs
+  down the figure's slope onto its nodal lines, and a grain hops as far as
+  the plate under it shakes (SAND["hop"]), so the sand leaves the
+  antinodes and rests on the nodes, as it does on a real plate. The figure
+  follows the music's pitch (the spectral centroid of the bass, mid and
+  treble), or with no sound how hard the performer moves; louder draws
+  sharper lines. A new figure fades in over SAND["fade_s"] seconds, so the
+  sand flows from the old lines to the new ones, never a cut.
 - the body. Where the performer is (the matte) the plate is damped and
   sinks into a basin with a wide skirt; where they hold still (the flow
   unit's charge) the basin is deepest. The sand around a still body slides
@@ -32,8 +38,10 @@ scatters their own portrait.
 
 Rendering: a grain is drawn wherever a static blue-noise threshold sits
 under the local density. The noise never changes from frame to frame, so a
-grain only appears or goes where the sand really moved. A raking light from
-the density's slope gives the piles relief.
+grain only appears or goes where the sand really moved, except on a
+ringing plate, where the stray grains near the lines dance (a moving copy
+of the noise, the density unchanged). A raking light from the density's
+slope gives the piles relief.
 
 Clean-room from the physics (Chladni's nodal figures) and public
 descriptions of the TouchDesigner technique; no code or tables were copied.
@@ -100,32 +108,48 @@ SAND = {
     "edge_floor": 0.2,
     # how much of the plate a still body flattens inside itself
     "calm_inside": 1.0,
-    # the plate rings this far around the performer (a share of the height):
+    # motion rings the plate in a disc about the performer: full out to the
+    # body's reach plus `near`, fading to nothing over a further `fall`
+    # (shares of the height), so the figure ripples out from the body and
     # the far side of the frame stays plain sand
-    "near": 0.13,
+    "near": 0.1,
+    "fall": 0.35,
     # the plate's origin eases to the matte's centre over this long (s), so
     # the figure radiates from the performer and follows them; a matte
     # under `follow_min` of the frame leaves it where it was
-    "follow_tau": 0.6,
+    "follow_tau": 1.0,
     "follow_min": 0.002,
     # plate drive from motion: mean flow energy in the matte that rings it fully
     "motion_full": 0.30,
-    # plate drive easing (s): how fast the plate starts and stops ringing
-    "drive_tau": 0.35,
+    # plate drive easing (s): how fast the plate starts ringing, and how
+    # long it rings on once the drive stops (a struck plate sustains), so a
+    # figure has time to finish forming after a move
+    "drive_tau": 0.25,
+    "release_tau": 1.0,
+    # a grain's hop, a share a face, a substep, on the strongest antinode
+    # of a fully driven plate (it goes as the square of the plate's
+    # amplitude, so a grain on a nodal line barely moves)
+    "hop": 0.05,
+    # a ringing plate shakes its sand loose: this much diffusion a face, a
+    # substep, wherever it rings (full from `settle_drive` up). The
+    # figure's pull goes with the drive and this does not, so a nodal
+    # line is about plate_settle / pull wide: louder is sharper
+    "plate_settle": 0.15,
+    "settle_drive": 0.3,
+    # the stray grains still dancing on the antinodes (drawn, not moved):
+    # none under `dance_from` of the plate's shake, all over `dance_full`
+    "dance_from": 0.02,
+    "dance_full": 0.2,
     # a new figure fades in over this many seconds, and then holds at least
     # this long before the next may start
     "fade_s": 1.5,
     "hold_s": 2.0,
-    # the sound slides the plate: the drift's phase a second at full sound,
-    # and how far it reaches (plate units, the frame is 2 tall)
-    "drift": 0.15,
-    "drift_reach": 0.5,
-    # the landing: the sand starts already gathered on PAIRS[0]'s nodal
+    # the landing: the sand starts already gathered on PAIRS[LANDING]'s nodal
     # lines (the plate not ringing), so an empty room shows a quiet figure.
     # The lines' width (in plate amplitude) and the sand left between them
     # (against the lines' peak, before the total is set to one a cell)
     "landing_width": 0.09,
-    "landing_floor": 0.06,
+    "landing_floor": 0.3,
     # grain share of a level field (density 1)
     "fill": 0.22,
     # raking light: strength, and direction (x right, y down)
@@ -141,21 +165,41 @@ SAND = {
     "palm_r": 0.9,
 }
 
-# The figures, simplest first. Each is (n, m), n < m; |f(n, m)| is the same
-# figure as |f(m, n)|. Chosen by eye from a contact sheet of candidates:
-# each reads as a distinct figure at 16:9 and none is a plain grid.
-PAIRS = ((2, 3), (1, 4), (3, 4), (2, 5), (3, 5), (4, 5), (2, 7), (4, 7), (5, 6))
+# The plate's shapes. A square plate rings the classic Chladni figures
+# (sums of cos(n pi x) cos(m pi y)); a round one rings Bessel modes (rings
+# and spokes).
+PLATES = ("square", "round")
 
-# Each figure's form and turn: the sign joins the two cosine products (-1
-# the antisymmetric form, +1 the symmetric one) and the turn (degrees)
-# turns the figure about its origin. The antisymmetric form alone is zero
-# on both diagonals for every (n, m), so every figure carried the same X;
-# mixed forms and turns move the strongest lines at each change.
+# The square plate's figures, lowest pitch first: a real plate rings a
+# higher mode at a higher frequency, about as n^2 + m^2. Each is (n, m),
+# n < m; |f(n, m)| is the same figure as |f(m, n)|. Chosen by eye from a
+# contact sheet of the classic figures: each reads as its own figure at
+# 16:9, none is a plain grid, and none piles sand into a blob.
+PAIRS = ((1, 2), (2, 3), (1, 4), (3, 4), (2, 5), (4, 5), (2, 7), (5, 6), (6, 7))
+
+# The rung an untouched plate shows: the sand starts gathered on it, so an
+# empty room shows a quiet classic figure. Its lines are fine enough that a
+# body standing anywhere draws sand from near it, not from one big line.
+LANDING = 4
+
+# Each square figure's form: the sign that joins the two cosine products.
+# +1 (the symmetric form) has an antinode at the centre; -1 (the
+# antisymmetric form) a nodal X through it. Both keep the square plate's
+# full symmetry: mirror left to right, top to bottom, and across both
+# diagonals. The forms alternate up the ladder: two neighbours of one form
+# share the big diamond's lines, so a change of figure would leave the
+# strongest lines where they were.
 FORMS = {
-    (2, 3): (-1, 0.0), (1, 4): (1, 21.0), (3, 4): (1, -13.0),
-    (2, 5): (-1, 27.0), (3, 5): (1, 8.0), (4, 5): (-1, -24.0),
-    (2, 7): (1, 15.0), (4, 7): (-1, -31.0), (5, 6): (1, 33.0),
+    (1, 2): 1, (2, 3): -1, (1, 4): 1, (3, 4): -1, (2, 5): 1,
+    (4, 5): -1, (2, 7): 1, (5, 6): -1, (6, 7): 1,
 }
+
+# The round plate's figures, lowest pitch first, one for each square one
+# (the same rung of the ladder): (n, k) is n nodal diameters and the k-th
+# zero of the Bessel function J_n on the plate's rim, so k - 1 nodal
+# circles inside it (k with n = 0). Ordered by that zero, which sets the
+# frequency.
+ROUND = ((2, 1), (0, 2), (3, 1), (4, 1), (2, 2), (3, 2), (4, 2), (2, 3), (3, 3))
 
 # The brightest a lit grain gets, as a multiple of its ink colour.
 SHADE_MAX = 1.6
@@ -181,13 +225,15 @@ def blue_noise():
 _PLANES = {}
 
 
-def noise_plane(w, h):
+def noise_plane(w, h, turned=False):
     """The blue-noise tile repeated over a w x h canvas. Static: the same
-    canvas always gets the same plane (kept, so it is built once)."""
-    key = (int(w), int(h))
+    canvas always gets the same plane (kept, so it is built once).
+    `turned` uses the tile transposed: a second blue noise that does not
+    line up with the first."""
+    key = (int(w), int(h), bool(turned))
     plane = _PLANES.get(key)
     if plane is None:
-        t = blue_noise()
+        t = blue_noise().T if turned else blue_noise()
         th, tw = t.shape
         reps = (h // th + 1, w // tw + 1)
         plane = np.ascontiguousarray(np.tile(t, reps)[:h, :w])
@@ -224,47 +270,158 @@ def plate_axes(w, h, offset=(0.0, 0.0)):
     return xs, ys
 
 
-def chladni(n, m, w, h, offset=(0.0, 0.0), origin=(0.0, 0.0)):
-    """The Chladni figure (n, m) on a w x h grid, 0 on the nodal lines and
-    1 at the strongest antinodes, in its form and turn (FORMS): centred on
-    `origin` (plate units, as plate_axes), turned about it and then
-    shifted by `offset`. float32 (h, w). An unturned figure is separable,
-    so cheap."""
-    sign, turn = FORMS.get((n, m), (-1, 0.0))
+def chladni(n, m, w, h, origin=(0.0, 0.0)):
+    """The square plate's figure (n, m) on a w x h grid, 0 on the nodal
+    lines and 1 at the strongest antinodes, in its form (FORMS). The plate
+    is centred on `origin` (plate units, as plate_axes) and is as wide as
+    the frame, so a centred figure fills the frame once, cropped top and
+    bottom, never tiled. float32 (h, w). Separable, so cheap."""
+    sign = FORMS.get((n, m), 1)
     xs, ys = plate_axes(w, h, (-origin[0], -origin[1]))
-    if turn == 0.0:
-        px = np.pi * (xs + offset[0])
-        py = np.pi * (ys + offset[1])
-        f = (np.outer(np.cos(m * py), np.cos(n * px))
-             + sign * np.outer(np.cos(n * py), np.cos(m * px)))
-        return (np.abs(f) * 0.5).astype(np.float32)
-    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    k = np.pi * h / float(w)              # the plate is the frame's width
+    px, py = xs * k, ys * k
+    f = (np.outer(np.cos(m * py), np.cos(n * px))
+         + sign * np.outer(np.cos(n * py), np.cos(m * px)))
+    return (np.abs(f) * 0.5).astype(np.float32)
+
+
+def bessel_j(n, x):
+    """The Bessel function J_n(x) of a float array, from its integral
+    (1/pi) times the integral over 0..pi of cos(n t - x sin t), by the
+    trapezoid rule on 129 points: within 1e-6 for x under 40."""
+    t = np.linspace(0.0, np.pi, 129)
+    x = np.asarray(x, np.float64)
+    v = np.cos(n * t[None, :] - x.reshape(-1, 1) * np.sin(t)[None, :])
+    wts = np.full(t.shape, t[1] - t[0])
+    wts[0] = wts[-1] = 0.5 * (t[1] - t[0])
+    return ((v * wts[None, :]).sum(axis=1) / np.pi).reshape(x.shape)
+
+
+_ZEROS = {}
+
+
+def bessel_zero(n, k):
+    """The k-th positive zero of J_n (k from 1), by bracketing on a fine
+    grid and bisection. Kept once found."""
+    key = (int(n), int(k))
+    z = _ZEROS.get(key)
+    if z is None:
+        xs = np.linspace(max(0.5, n * 0.9), n + 4.0 * k + 8.0, 4000)
+        j = bessel_j(n, xs)
+        idx = np.nonzero(np.sign(j[:-1]) * np.sign(j[1:]) < 0)[0]
+        a, b = float(xs[idx[k - 1]]), float(xs[idx[k - 1] + 1])
+        for _ in range(40):
+            mid = 0.5 * (a + b)
+            if np.sign(bessel_j(n, np.array([a]))[0]) == np.sign(
+                    bessel_j(n, np.array([mid]))[0]):
+                a = mid
+            else:
+                b = mid
+        z = _ZEROS[key] = 0.5 * (a + b)
+    return z
+
+
+# The round plate's rim, in plate units (the frame is 2 tall): the k-th
+# nodal circle sits here, and the figure's rings carry on outward to the
+# frame's corners, fainter, as ripples.
+ROUND_RIM = 1.0
+
+_RADIAL = {}
+
+
+def _radial(n, k):
+    """J_n of the radius, sampled out past the frame's corners, scaled so
+    its k-th zero sits on the rim and its peak inside the rim is 1. Kept:
+    (radii, values) float32."""
+    key = (int(n), int(k))
+    got = _RADIAL.get(key)
+    if got is None:
+        z = bessel_zero(n, k)
+        rr = np.linspace(0.0, 6.0, 3001)
+        j = bessel_j(n, rr * z / ROUND_RIM)
+        peak = float(np.abs(j[rr <= ROUND_RIM]).max())
+        # past the rim J_n's swing dies as 1 / sqrt(r); lifting it back
+        # keeps the outer rings as crisp as the inner ones
+        j = j * np.sqrt(np.maximum(rr / ROUND_RIM, 1.0))
+        got = _RADIAL[key] = (rr.astype(np.float32),
+                              (j / peak).astype(np.float32))
+    return got
+
+
+def round_figure(n, k, w, h, origin=(0.0, 0.0)):
+    """The round plate's figure (n, k), J_n(r) cos(n theta) on a w x h grid:
+    0 on its n nodal diameters and its nodal circles, near 1 at its
+    strongest antinodes, centred on `origin` (plate units). float32 (h, w).
+    The rings carry on past the rim to the frame's corners."""
+    xs, ys = plate_axes(w, h, (-origin[0], -origin[1]))
     x = xs.astype(np.float32)[None, :]
     y = ys.astype(np.float32)[:, None]
-    px = np.float32(np.pi) * (x * np.float32(c) + y * np.float32(s)
-                              + np.float32(offset[0]))
-    py = np.float32(np.pi) * (y * np.float32(c) - x * np.float32(s)
-                              + np.float32(offset[1]))
-    f = (np.cos(m * py) * np.cos(n * px)
-         + np.float32(sign) * np.cos(n * py) * np.cos(m * px))
-    return (np.abs(f) * np.float32(0.5)).astype(np.float32)
+    r = np.sqrt(x * x + y * y)
+    rr, jv = _radial(n, k)
+    radial = np.interp(r.ravel(), rr, jv).reshape(r.shape).astype(np.float32)
+    if n == 0:
+        f = radial
+    else:
+        f = radial * np.cos(np.float32(n) * np.arctan2(y, x))
+    return np.minimum(np.abs(f), np.float32(1.0)).astype(np.float32)
 
 
-def drift_offset(phase):
-    """Where the sound has slid the plate to after `phase` radians: a slow
-    Lissajous path from (0, 0), so the figure never stops while the music
-    plays and sits centred on the performer before any has played."""
-    a = SAND["drift_reach"]
-    return (a * math.sin(phase), a * math.sin(0.618 * phase))
+def figure(pair, w, h, origin=(0.0, 0.0), plate="square"):
+    """The plate's figure for a rung of the ladder: the square figure
+    `pair` (one of PAIRS), or on a round plate the round figure on the
+    same rung. 0 on the nodal lines, 1 at the antinodes. float32 (h, w)."""
+    if plate == "round":
+        i = PAIRS.index(tuple(pair)) if tuple(pair) in PAIRS else 0
+        n, k = ROUND[i]
+        return round_figure(n, k, w, h, origin)
+    return chladni(pair[0], pair[1], w, h, origin)
 
 
-def pick_pair(energy, pitch=0.0):
-    """The figure for two drives in 0..1, as on a real plate: more energy
-    (the sound's level, or how hard the performer moves) and a higher pitch
-    (the treble's share against the bass) ring a finer figure; deep, quiet
-    sound rings a simple one."""
-    i = int(round(np.clip(energy, 0.0, 1.0) * 3 + np.clip(pitch, 0.0, 1.0) * 5))
+def centroid(bass, mid, treble):
+    """Where the sound's weight sits across the three bands, 0 (all bass)
+    to 1 (all treble): the spectral centroid, coarse. Silence is 0.5."""
+    tot = float(bass) + float(mid) + float(treble)
+    if tot <= 1e-6:
+        return 0.5
+    return float(np.clip((0.5 * float(mid) + float(treble)) / tot, 0.0, 1.0))
+
+
+def ladder_pos(energy, pitch=None):
+    """Where on the ladder of figures (0 simplest, 1 finest) a drive asks
+    to be. With sound the pitch picks the rung, as on a real plate, and
+    the loudness only leans on it a little; with no sound (pitch None) how
+    hard the performer moves picks it."""
+    e = float(np.clip(energy, 0.0, 1.0))
+    if pitch is None:
+        return e
+    p = float(np.clip(pitch, 0.0, 1.0))
+    return float(np.clip(p * 7.0 / 8.0 + e / 8.0, 0.0, 1.0))
+
+
+def pick_pair(energy, pitch=None):
+    """The figure a drive asks for, with no memory (Ladder adds one)."""
+    i = int(round(ladder_pos(energy, pitch) * (len(PAIRS) - 1)))
     return PAIRS[min(max(i, 0), len(PAIRS) - 1)]
+
+
+class Ladder:
+    """The rung of the ladder of figures, with memory: the asked position
+    eases over `tau` seconds and the rung moves only once the position is
+    `band` of a rung past it, so an input wavering on the line between two
+    figures keeps one of them."""
+
+    def __init__(self, tau=0.4, band=0.7, rungs=len(PAIRS), start=LANDING):
+        self.tau, self.band, self.rungs = tau, band, rungs
+        self.i = int(start)
+        self.x = self.i / float(max(rungs - 1, 1))
+
+    def step(self, pos, dt):
+        k = 1.0 - math.exp(-max(float(dt), 0.0) / self.tau) if self.tau > 0 else 1.0
+        self.x += (float(np.clip(pos, 0.0, 1.0)) - self.x) * k
+        f = self.x * (self.rungs - 1)
+        if abs(f - self.i) > self.band:
+            self.i = int(min(max(round(f), 0), self.rungs - 1))
+        return self.i
 
 
 class FigureFade:
@@ -274,9 +431,9 @@ class FigureFade:
     once per `fade_s` + `hold_s` seconds, every change is a crossfade, and
     the sand has time to gather into each figure."""
 
-    def __init__(self, pair=PAIRS[0], fade_s=SAND["fade_s"],
+    def __init__(self, pair=None, fade_s=SAND["fade_s"],
                  hold_s=SAND["hold_s"]):
-        self.cur = self.nxt = tuple(pair)
+        self.cur = self.nxt = tuple(PAIRS[LANDING] if pair is None else pair)
         self.t = 1.0
         self.held = hold_s
         self.fade_s, self.hold_s = fade_s, hold_s
@@ -298,11 +455,12 @@ class FigureFade:
         return t * t * (3.0 - 2.0 * t)
 
 
-def landing_density(w, h, pair=PAIRS[0]):
+def landing_density(w, h, pair=None, plate="square"):
     """The sand at rest before anything has touched it: gathered on the
     figure's nodal lines with a little left between them, centred on the
     frame, mean exactly 1 a cell. float32 (h, w)."""
-    a = chladni(pair[0], pair[1], w, h)
+    pair = PAIRS[LANDING] if pair is None else pair
+    a = figure(pair, w, h, plate=plate)
     lines = np.exp(-(a / np.float32(SAND["landing_width"])) ** 2)
     d = np.float32(SAND["landing_floor"]) + lines
     return (d * np.float32(w * h / float(d.sum(dtype=np.float64)))).astype(np.float32)
@@ -311,7 +469,7 @@ def landing_density(w, h, pair=PAIRS[0]):
 # ----- the flux step ------------------------------------------------------
 
 def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
-              budget=SAND["budget"]):
+              budget=SAND["budget"], hop=None):
     """One mass-conserving substep of the density `d` (float32 (h, w)).
 
     Across each face between two neighbours the sand moves downhill in `V`
@@ -321,7 +479,12 @@ def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
     cell that would give away more than `budget` of itself in one substep
     gives proportionally less on every face, so no cell goes negative. Each
     face's net flux is taken from one cell and added to the other, and the
-    frame's edges have no face, so the total is unchanged."""
+    frame's edges have no face, so the total is unchanged.
+
+    `hop` (per cell, a share a face, or None) is how far a grain jumps from
+    that cell: it leaves on every face by its own cell's hop, not the
+    face's average, so sand drains out of cells that shake hard and piles
+    up where they barely shake (a grain on a vibrating plate)."""
     dfx = 0.5 * (diff[:, :-1] + diff[:, 1:])
     dfy = 0.5 * (diff[:-1, :] + diff[1:, :])
     wx = gain * (V[:, :-1] - V[:, 1:]) + 0.5 * (ux[:, :-1] + ux[:, 1:])
@@ -332,6 +495,11 @@ def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
     bx = np.maximum(-wx, 0.0) + dfx        # out of the right cell
     ay = np.maximum(wy, 0.0) + dfy         # out of the upper cell
     by = np.maximum(-wy, 0.0) + dfy        # out of the lower cell
+    if hop is not None:
+        ax += hop[:, :-1]
+        bx += hop[:, 1:]
+        ay += hop[:-1, :]
+        by += hop[1:, :]
     out = np.zeros_like(d)
     out[:, :-1] += ax
     out[:, 1:] += bx
@@ -433,16 +601,18 @@ def hand_field(hs, w, h):
     return out
 
 
-def motion_drive(energy, matte=None, near=SAND["near"],
+def motion_drive(energy, matte=None, near=SAND["near"], fall=SAND["fall"],
                  full=SAND["motion_full"]):
     """How hard the performer's motion rings the plate: (level, map).
 
     `level` (0..1) is the flow unit's energy inside the matte (the whole
     frame with no matte), over `full`, on a square-root curve so a gentle
     sway already rings it a little. `map` (float32, the energy's size) is
-    that level near the performer, falling off over about `near` of the
-    frame height around the matte, so the figure forms around the body
-    that drives it."""
+    that level in a disc about the matte's centre: full out to the body's
+    reach (twice its spread) plus `near`, then fading to nothing over a
+    further `fall` (shares of the frame height). A disc, not the body's
+    outline, so the figure ripples out from the performer as one round
+    patch of the plate."""
     e = np.clip(np.asarray(energy, np.float32), 0.0, 1.0)
     fh, fw = e.shape
     if matte is None:
@@ -456,9 +626,15 @@ def motion_drive(energy, matte=None, near=SAND["near"],
         return 0.0, np.zeros((fh, fw), np.float32)
     level = float((e * m).sum()) / area
     lv = math.sqrt(min(1.0, level / full))
-    wide = wide_blur(m, max(1.0, near * fh))
-    peak = float(wide.max())
-    reach = np.clip(wide / (0.5 * peak), 0.0, 1.0) if peak > 1e-6 else wide
+    ys = (np.arange(fh, dtype=np.float32) + 0.5) / fh            # heights
+    xs = (np.arange(fw, dtype=np.float32) + 0.5) / fh
+    px, py = m.sum(axis=0) / area, m.sum(axis=1) / area
+    cx, cy = float((px * xs).sum()), float((py * ys).sum())
+    spread = math.sqrt(float((px * (xs - cx) ** 2).sum())
+                       + float((py * (ys - cy) ** 2).sum()))
+    r = np.sqrt((xs[None, :] - cx) ** 2 + (ys[:, None] - cy) ** 2)
+    t = np.clip((r - (2.0 * spread + near)) / max(fall, 1e-6), 0.0, 1.0)
+    reach = 1.0 - t * t * (3.0 - 2.0 * t)
     return lv, (reach * np.float32(lv)).astype(np.float32)
 
 
@@ -490,8 +666,15 @@ class SandField:
         self.d = landing_density(self.w, self.h)
         self.fade = FigureFade()
         self.drive = np.float32(0.0)
-        self.phase = 0.0
         self.V = np.zeros((self.h, self.w), np.float32)
+        # how hard the plate shakes each cell this frame, 0..1 (the drive
+        # times the figure, damped inside a body): the hop's source, and
+        # where render() draws grains dancing
+        self.shake = np.zeros((self.h, self.w), np.float32)
+        # the plate's shape, and the one it is fading from (shape_t 0..1)
+        self.shape = self.shape_from = PLATES[0]
+        self.shape_t = 1.0
+        self.steps = 0
         self.luma_avg = None
         self.origin = (0.0, 0.0)
 
@@ -515,19 +698,39 @@ class SandField:
         ox, oy = self.origin
         self.origin = (ox + (tx - ox) * k, oy + (ty - oy) * k)
 
+    def _figure(self, pair):
+        """One figure on the plate as it is now: the shape, or the fade
+        from the last shape to it."""
+        a = figure(pair, self.w, self.h, self.origin, self.shape)
+        if self.shape_t >= 1.0 or self.shape_from == self.shape:
+            return a
+        b = figure(pair, self.w, self.h, self.origin, self.shape_from)
+        t = np.float32(FigureFade._ease(self.shape_t))
+        return b + (a - b) * t
+
     def plate(self):
         """The plate's figure this frame: the fade between the showing figure
         and the next one, 0..1 (before the drive)."""
         cur, nxt, t = self.fade.cur, self.fade.nxt, self.fade._ease(self.fade.t)
-        off = drift_offset(self.phase)
-        a = chladni(cur[0], cur[1], self.w, self.h, off, self.origin)
+        a = self._figure(cur)
         if t <= 0.0 or nxt == cur:
             return a
-        b = chladni(nxt[0], nxt[1], self.w, self.h, off, self.origin)
+        b = self._figure(nxt)
         return a + (b - a) * np.float32(t)
 
+    def set_shape(self, shape, dt):
+        """Turn toward the plate shape `shape` (PLATES): a change fades over
+        SAND["fade_s"], as a figure change does."""
+        shape = shape if shape in PLATES else PLATES[0]
+        if shape != self.shape:
+            self.shape_from, self.shape = self.shape, shape
+            self.shape_t = 1.0 - self.shape_t if self.shape_t < 1.0 else 0.0
+        if self.shape_t < 1.0:
+            self.shape_t = min(1.0, self.shape_t + max(float(dt), 0.0)
+                               / SAND["fade_s"])
+
     def step(self, dt, energy=None, charge=None, flow=None, drive=0.0,
-             pair=None, ring=0.6, sound=0.0, hands_v=None, matte=None,
+             pair=None, ring=0.6, plate=None, hands_v=None, matte=None,
              luma=None):
         """Advance one frame.
 
@@ -539,10 +742,14 @@ class SandField:
         flow: the flow unit's flow (uv per second, (h, w, 2)) or None.
         drive: how hard the plate is driven this frame, 0..1 (sound or
         motion): one number for the whole plate, or a map (any size) when
-        it rings harder near the performer; eased by SAND["drive_tau"].
+        it rings harder near the performer; it rises over
+        SAND["drive_tau"] and dies away over SAND["release_tau"]. The
+        harder the drive, the harder the figure pulls the sand onto its
+        lines, so a loud sound draws thin, sharp lines and a soft one
+        wide, soft ones.
         pair: the figure the drive asks for (None keeps the current one).
         ring: the plate's pull against the body's (0 body only, 1 plate only).
-        sound: the sound level, 0..1 (slides the plate slowly).
+        plate: the plate's shape (PLATES), or None to keep it.
         hands_v: the hands' potential (hand_field) or None.
         luma: the camera's luma (any size, 0..1) or None. Inside a still
         body the edges of a held copy of it (SAND["portrait_band"]) are
@@ -551,16 +758,23 @@ class SandField:
         them."""
         dt = max(float(dt), 0.0)
         w, h = self.w, self.h
-        tau = SAND["drive_tau"]
-        k = np.float32(1.0 - math.exp(-dt / tau) if tau > 0 else 1.0)
+        up, down = SAND["drive_tau"], SAND["release_tau"]
+        ku = np.float32(1.0 - math.exp(-dt / up) if up > 0 else 1.0)
+        kd = np.float32(1.0 - math.exp(-dt / down) if down > 0 else 1.0)
         want = np.clip(np.asarray(drive, np.float32), 0.0, 1.0)
         if want.ndim == 2 and want.shape != (h, w):
             want = cv2.resize(want, (w, h), interpolation=cv2.INTER_LINEAR)
-        self.drive = self.drive + (want - self.drive) * k
+        gap = want - self.drive
+        self.drive = self.drive + gap * np.where(gap > 0, ku, kd).astype(np.float32)
         if pair is not None:
             self.fade.step(pair, dt)
-        if sound > 0.0:
-            self.phase += SAND["drift"] * float(min(sound, 1.0)) * dt
+        if self.steps == 0 and plate in PLATES and plate != self.shape:
+            # the first frame lands on the plate it starts on, no fade
+            self.shape = self.shape_from = plate
+            self.d = landing_density(w, h, self.fade.cur, plate)
+        elif plate is not None or self.shape_t < 1.0:
+            self.set_shape(plate if plate is not None else self.shape, dt)
+        self.steps += 1
         if matte is not None:
             self.follow(np.clip(matte, 0.0, 1.0), dt)
 
@@ -588,10 +802,13 @@ class SandField:
                 calm = inside
         else:
             reach = np.zeros((h, w), np.float32)
-        plate = self.plate() * self.drive
+        figure_now = self.plate()
         if calm is not None:
             # a body on the plate damps it: no figure forms inside the body
-            plate = plate * (np.float32(1.0) - np.float32(SAND["calm_inside"]) * calm)
+            figure_now = figure_now * (np.float32(1.0)
+                                       - np.float32(SAND["calm_inside"]) * calm)
+        plate = figure_now * self.drive
+        self.shake = np.broadcast_to(plate, (h, w)).astype(np.float32)
         V = (np.float32(ring) * plate
              + np.float32((1.0 - ring) * SAND["body_depth"])
              * (np.float32(1.0) - reach))
@@ -623,16 +840,25 @@ class SandField:
             uy = f[..., 1] * np.float32(h) * s
         else:
             ux = uy = np.zeros((h, w), np.float32)
-        touched = np.maximum(reach, self.drive)
+        ringing = np.clip(self.drive * np.float32(1.0 / SAND["settle_drive"]),
+                          0.0, 1.0)
+        touched = reach
         if energy is not None:
             e = cv2.resize(np.clip(energy, 0.0, 1.0).astype(np.float32), (w, h),
                            interpolation=cv2.INTER_LINEAR)
             touched = np.maximum(touched, e)
-        diff = np.float32(SAND["settle"]) * np.clip(touched, 0.0, 1.0)
+        diff = (np.float32(SAND["settle"]) * np.clip(touched, 0.0, 1.0)
+                + np.float32(SAND["plate_settle"] * ring) * ringing)
         if energy is not None:
             diff += np.float32(SAND["shake"]) * e
+        hop = None
+        if float(self.shake.max()) > 0.0:
+            # a grain hops as far as the plate under it shakes; the energy
+            # goes as the amplitude squared
+            hop = (np.float32(SAND["hop"] * ring) * self.shake * self.shake
+                   ).astype(np.float32)
         for _ in range(n):
-            self.d = flux_step(self.d, self.V, ux, uy, diff)
+            self.d = flux_step(self.d, self.V, ux, uy, diff, hop=hop)
         if charge is not None:
             self.d = level_step(self.d, inside, SAND["level"] * min(dt * 30.0, 1.0),
                                 SAND["level_reach"] * h)
@@ -676,13 +902,20 @@ def canvas_size(res, grain):
 
 def render(d, res, grain=1.5, ink=(236, 232, 222), ground=(6, 6, 8),
            paper=0.0, paper_ink=(22, 20, 24), paper_ground=(236, 230, 214),
-           rake=SAND["rake"], fill=SAND["fill"]):
+           rake=SAND["rake"], fill=SAND["fill"], dance=None, tick=0):
     """The sand as an RGB uint8 picture at `res` (w, h).
 
     A grain sits wherever the static blue noise is under the density times
     `fill`; the raking light from the density's slope lights one side of a
     pile and shades the other. `paper` (0..1) fades from `ink` on `ground`
-    to `paper_ink` on `paper_ground`."""
+    to `paper_ink` on `paper_ground`.
+
+    `dance` (the plate's shake, SandField.shake, or None) makes the stray
+    grains on a shaking plate jump: where it is over SAND["dance_from"], a
+    share of the grains (all of them at SAND["dance_full"]) read a copy of
+    the noise that moves with `tick` (the frame count), so they land
+    somewhere new each frame. The density does not change, so neither does
+    the brightness; on a still plate the grains are static."""
     w, h = int(res[0]), int(res[1])
     cw, ch = canvas_size(res, grain)
     soft = cv2.GaussianBlur(d, (0, 0), 1.2)
@@ -694,7 +927,19 @@ def render(d, res, grain=1.5, ink=(236, 232, 222), ground=(6, 6, 8),
     # (at the paper end, 2 - lit: 0.5..1.65; SHADE_MAX clips the top)
     dd = cv2.resize(d, (cw, ch), interpolation=cv2.INTER_LINEAR)
     ll = cv2.resize(lit, (cw, ch), interpolation=cv2.INTER_LINEAR)
-    grains = (noise_plane(cw, ch) < dd * np.float32(fill)).astype(np.float32)
+    plane = noise_plane(cw, ch)
+    if dance is not None:
+        lo, hi = SAND["dance_from"], SAND["dance_full"]
+        share = np.clip((np.asarray(dance, np.float32) - np.float32(lo))
+                        * np.float32(1.0 / (hi - lo)), 0.0, 1.0)
+        if float(share.max()) > 0.0:
+            share = cv2.resize(share, (cw, ch), interpolation=cv2.INTER_LINEAR)
+            t = int(tick)
+            ox, oy = (t * 29 + 7) % 64, (t * 41 + 3) % 64
+            moved = noise_plane(cw + 64, ch + 64)[oy:oy + ch, ox:ox + cw]
+            plane = np.where(noise_plane(cw, ch, turned=True) < share,
+                             moved, plane)
+    grains = (plane < dd * np.float32(fill)).astype(np.float32)
 
     p = float(np.clip(paper, 0.0, 1.0))
     ink_c = (1.0 - p) * np.asarray(ink, np.float64) \

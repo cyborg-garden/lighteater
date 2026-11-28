@@ -2,8 +2,10 @@
 
 Hold still and sand slides in until you appear in it; move and you scatter
 yourself, and your motion (or the music, with Sound react on) rings the
-plate so the loose sand runs into a Chladni figure around you. A silent,
-empty room has no plate and nothing moves.
+plate so the loose sand hops off the shaking parts and settles on the
+still ones: a Chladni figure around you. The music's pitch picks the
+figure and its loudness how sharp the lines are. A silent, empty room has
+no plate and nothing moves.
 
 The engine is dtouch.sand (numpy, no GL), fed by the shared flow unit
 (dtouch.flow: where the picture moves and where it holds still) and the
@@ -13,8 +15,9 @@ until the person matte sees a body again, and says so once. Optional hands: a pi
 clearing.
 
 Knobs: Ring (the plate's pull against the body's), Grain (grain size),
-Paper (white sand on black, or black sand on paper) and Fold (off, 2 or 4,
-the source half on the performer's side). K flips the paper and Y steps the
+Plate (a square plate's classic figures, or a round plate's rings and
+spokes), Paper (white sand on black, or black sand on paper) and Fold
+(off, 2 or 4, the source half on the performer's side). K flips the paper and Y steps the
 fold; both take the shared flash budget, and the paper itself flips at most
 once per half second and fades over 0.3 s, never a cut.
 
@@ -42,10 +45,13 @@ MATTES = ["person", "motion", "auto", "luma", "hands"]
 MATTE_W, MATTE_H = 416, 234      # the shared matte size (modes/particles.py)
 
 FOLDS = ["off", "2", "4"]
+PLATES = list(S.PLATES)
 FOLD_N = {"off": 0, "2": 2, "4": 4}
 
 # Sand colours (RGB, grain on ground). A look names one by its index in
 # TINT_NAMES: a look's undrawn values are numbers (panelspec.apply_look).
+# No built-in look uses gold now; it keeps its place so a saved look that
+# names ochre (or gold) by index still gets the same colour.
 TINTS = {
     "white": dict(ink=(236, 232, 222), ground=(6, 6, 8)),
     "gold": dict(ink=(242, 196, 112), ground=(10, 7, 4)),
@@ -99,18 +105,19 @@ class SandMode:
     # the panic target.
     BUILTIN = {
         "white sand": dict(ring=0.6, grain=1.5, paper=False, fold="off",
-                           tint=tint_index("white")),
+                           tint=tint_index("white"), plate="square"),
         "paper": dict(ring=0.5, grain=1.5, paper=True, fold="off",
-                      tint=tint_index("white")),
-        "gold fold": dict(ring=0.6, grain=1.5, paper=False, fold="4",
-                          tint=tint_index("gold")),
+                      tint=tint_index("white"), plate="square"),
+        "round plate": dict(ring=0.7, grain=1.5, paper=False, fold="off",
+                            tint=tint_index("white"), plate="round"),
         "dune": dict(ring=0.4, grain=3.0, paper=False, fold="off",
-                     tint=tint_index("ochre")),
+                     tint=tint_index("ochre"), plate="square"),
     }
     DEFAULTS = dict(BUILTIN["white sand"])
 
     _UI_DEFAULTS = dict(sd_ring=0.6, sd_grain=1.5, sd_paper=False,
-                        sd_fold_idx=0, sd_tint=tint_index("white"))
+                        sd_fold_idx=0, sd_tint=tint_index("white"),
+                        sd_plate_idx=0)
 
     def __init__(self, matte="person", grid=S.SAND["grid"]):
         self.matte_kind = matte
@@ -135,6 +142,8 @@ class SandMode:
         self.backup = None            # the motion matte behind the person one
         self.matte_area = 0.0         # the share of the frame the matte used covers
         self.steady = None            # the steadied person matte
+        self.ladder = S.Ladder()      # which figure, with memory
+        self.tick = 0                 # frames drawn: the dancing grains' clock
 
     # ----- lifecycle -----
     def start(self, host):
@@ -182,6 +191,9 @@ class SandMode:
     def fold(self):
         return FOLD_N[FOLDS[int(self._ui("sd_fold_idx", 0)) % len(FOLDS)]]
 
+    def plate(self):
+        return PLATES[int(self._ui("sd_plate_idx", 0)) % len(PLATES)]
+
     # ----- panel / commands -----
     def panel_spec(self):
         return [
@@ -205,6 +217,10 @@ class SandMode:
                 Slider("Grain", "sd_grain", 1.0, 4.0, save_key="grain",
                        hand="L",
                        tip="Grain size: fine sand to coarse gravel."),
+                Cycle("plate", "sd_plate_idx", list(PLATES), save_key="plate",
+                      status="plate {}",
+                      tip="The plate's shape: square rings the classic "
+                          "figures, round rings rings and spokes."),
                 Toggle("Paper", "sd_paper", save_key="paper", apply="reset",
                        tip="Black sand on paper (K). Fades, never cuts."),
                 Cycle("fold", "sd_fold_idx", list(FOLDS), save_key="fold",
@@ -252,16 +268,15 @@ class SandMode:
     # ----- per-frame -----
     def _sound(self, audio):
         """(drive, pitch, level) from the audio levels, or None: the drive
-        is the level on a square-root curve, the pitch the treble's share
-        against the bass."""
+        is the level on a square-root curve, the pitch the spectral
+        centroid of the three bands (S.centroid)."""
         if audio is None:
             return None
         sens = float(self._ui("sens", 1.0))
         amp = float(np.clip(audio.get("amp", 0.0) * sens, 0.0, 1.0))
-        bass = float(np.clip(audio.get("bass", 0.0), 0.0, 1.0))
-        treble = float(np.clip(audio.get("treble", 0.0), 0.0, 1.0))
-        pitch = treble / (bass + treble) if bass + treble > 1e-3 else 0.5
-        return amp ** 0.5, pitch, amp
+        bands = [float(np.clip(audio.get(k, 0.0), 0.0, 1.0))
+                 for k in ("bass", "mid", "treble")]
+        return amp ** 0.5, S.centroid(*bands), amp
 
     def _paper(self, dt):
         """What the paper shows this frame. The shown side follows the
@@ -367,10 +382,10 @@ class SandMode:
         if snd is not None:
             sdrive, pitch, amp = snd
             drive = np.maximum(drive, np.float32(sdrive))
-            pair = S.pick_pair(max(sdrive, self.level), pitch)
+            pos = S.ladder_pos(max(sdrive, self.level), pitch)
         else:
-            amp = 0.0
-            pair = S.pick_pair(self.level, 0.0)
+            pos = S.ladder_pos(self.level)
+        pair = S.PAIRS[self.ladder.step(pos, dt)]
 
         gw, gh = self.grid
         hv = None
@@ -380,7 +395,7 @@ class SandMode:
 
         ring = float(self._ui("sd_ring", self.DEFAULTS["ring"]))
         self.sand.step(dt, energy=f.energy, charge=f.charge, flow=f.flow,
-                       drive=drive, pair=pair, ring=ring, sound=amp,
+                       drive=drive, pair=pair, ring=ring, plate=self.plate(),
                        hands_v=hv, matte=m,
                        luma=cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
                        * np.float32(1.0 / 255.0))
@@ -388,10 +403,13 @@ class SandMode:
         fold = self.fold()
         side = self._fold_side(m, fold)
         d = S.fold_density(self.sand.d, fold, side)
+        shake = S.fold_density(self.sand.shake, fold, side)
+        self.tick += 1
         ti = int(round(float(self._ui("sd_tint", 0.0)))) % len(TINT_NAMES)
         tint = TINTS[TINT_NAMES[ti]]
         return S.render(d, self.host.res,
                         grain=float(self._ui("sd_grain", self.DEFAULTS["grain"])),
                         ink=tint["ink"], ground=tint["ground"],
                         paper=self._paper(dt),
-                        paper_ink=PAPER_INK, paper_ground=PAPER_GROUND)
+                        paper_ink=PAPER_INK, paper_ground=PAPER_GROUND,
+                        dance=shake, tick=self.tick)

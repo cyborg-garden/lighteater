@@ -120,7 +120,7 @@ def test_flux_step_conserves_and_never_goes_negative():
 
 def test_total_sand_is_constant_within_a_tenth_of_a_percent_over_2000_frames():
     """Every input at once: a body that moves and holds still, a ringing
-    plate whose figure changes, the sound's drift, and both hands."""
+    plate whose figure and shape change, and both hands."""
     f = S.SandField()
     t0 = f.total()
     fh, fw = 117, 208
@@ -139,7 +139,8 @@ def test_total_sand_is_constant_within_a_tenth_of_a_percent_over_2000_frames():
         f.step(DT, energy=energy, charge=charge, flow=flow,
                drive=0.5 + 0.5 * np.sin(i / 25.0),
                pair=S.PAIRS[(i // 60) % len(S.PAIRS)], ring=0.6,
-               sound=0.7, hands_v=S.hand_field(hs, f.w, f.h), matte=blob)
+               plate=S.PLATES[(i // 500) % len(S.PLATES)],
+               hands_v=S.hand_field(hs, f.w, f.h), matte=blob)
         assert f.d.min() >= 0.0
     assert abs(f.total() - t0) / t0 < 1e-3
 
@@ -189,13 +190,14 @@ def test_an_empty_silent_room_does_not_move_at_all():
 
 def test_an_empty_room_shows_a_quiet_sand_figure_not_static():
     """Switching to Sand with nobody in view showed flat 'no signal' snow.
-    The sand starts already gathered on the first figure's lines (the
+    The sand starts already gathered on the landing figure's lines (the
     plate not ringing), and that figure holds still."""
     m = _mode()
     room = np.full((234, 416, 3), 90, np.uint8)
     frames = _run(m, 30, lambda i: room)
     lum = cv2.GaussianBlur(frames[0].mean(axis=2), (0, 0), 2.0)
-    lines = S.chladni(S.PAIRS[0][0], S.PAIRS[0][1], RES[0], RES[1]) < 0.06
+    land = S.PAIRS[S.LANDING]
+    lines = S.chladni(land[0], land[1], RES[0], RES[1]) < 0.06
     c = float(np.corrcoef(lum.ravel(), lines.ravel().astype(np.float32))[0, 1])
     assert c > 0.3, c
     assert np.array_equal(frames[0], frames[-1])
@@ -428,16 +430,17 @@ def test_the_figure_radiates_from_the_performer_and_follows_them():
     f = S.SandField()
     for cx in (0.25, 0.75):
         m = _blob(cx, 0.4)
-        for _ in range(60):
+        for _ in range(120):
             f.step(DT, energy=m, charge=m * 0.0, matte=m, drive=1.0,
                    pair=S.PAIRS[0])
         aspect = f.w / float(f.h)
         assert f.origin[0] == pytest.approx((2 * cx - 1) * aspect, abs=0.08)
         assert f.origin[1] == pytest.approx(2 * 0.4 - 1, abs=0.08)
-        # the figure's centre (the antinode-free X of PAIRS[0]) sits there
+        # and the plate's figure is centred there: the figure mirrors about
+        # the performer
         p = f.plate()
-        gx = int(round(cx * f.w)); gy = int(round(0.4 * f.h))
-        assert p[gy - 1:gy + 2, gx - 1:gx + 2].min() < 0.05
+        assert np.allclose(p, S.figure(f.fade.cur, f.w, f.h, origin=f.origin),
+                           atol=1e-5)
 
 
 def test_an_empty_matte_leaves_the_figure_where_it_was():
@@ -536,7 +539,8 @@ def test_every_look_is_its_own_picture():
     for name, look in SandMode.BUILTIN.items():
         m = _mode(sd_ring=look["ring"], sd_grain=look["grain"],
                   sd_paper=look["paper"], sd_fold_idx=FOLDS.index(look["fold"]),
-                  sd_tint=look["tint"])
+                  sd_tint=look["tint"],
+                  sd_plate_idx=S.PLATES.index(look["plate"]))
         pics[name] = _run(m, 45, lambda i: _dot_frame(i, True))[-1]
     for a, b in itertools.combinations(pics, 2):
         assert _mad(pics[a], pics[b]) > 4 * FLOOR, (a, b)
@@ -547,6 +551,7 @@ def test_the_default_look_is_white_sand_on_black():
     assert SandMode.DEFAULTS == SandMode.BUILTIN["white sand"]
     assert SandMode.BUILTIN["white sand"]["ring"] == 0.6
     assert SandMode.BUILTIN["white sand"]["fold"] == "off"
+    assert SandMode.BUILTIN["white sand"]["plate"] == "square"
 
 
 # ----- 6. the new-mode recipe ----------------------------------------------
@@ -619,3 +624,157 @@ def test_booting_on_paper_starts_on_paper_and_later_flips_fade(tmp_path):
     assert max(abs(b - a) for a, b in zip(lums, lums[1:])) < 0.1
     assert lums[-1] < 0.3
     m.stop()
+
+
+# ----- 7. a real Chladni plate ---------------------------------------------
+#
+# Round 2: the owner asked for the outer pattern to read as the music sand
+# figures it comes from. The plate is now a real Chladni plate: classic
+# square-plate (or round-plate Bessel) standing waves, sand that hops off
+# the antinodes and comes to rest on the nodal lines, a figure chosen by
+# the music's pitch and drawn sharper the louder it is.
+
+def _share_on_lines(d, a, width=0.08):
+    """The share of all the sand that lies on the figure's nodal lines."""
+    return float(d[a < width].sum(dtype=np.float64) / d.sum(dtype=np.float64))
+
+
+def _ring(f, frames, pair, drive=1.0, plate="square"):
+    for _ in range(frames):
+        f.step(DT, drive=drive, pair=pair, plate=plate)
+
+
+@pytest.mark.parametrize("plate", S.PLATES)
+def test_a_ringing_plate_gathers_the_sand_onto_its_nodal_lines(plate):
+    f = S.SandField()
+    pair = S.PAIRS[3]
+    a = S.figure(pair, f.w, f.h, plate=plate)
+    before = _share_on_lines(f.d, a)
+    _ring(f, 150, pair, plate=plate)
+    after = _share_on_lines(f.d, a)
+    area = float((a < 0.08).mean())
+    assert after > 0.6, (before, after, area)
+    assert after > 3 * area, (after, area)
+    assert after > before + 0.2
+
+
+@pytest.mark.parametrize("plate", S.PLATES)
+def test_the_figure_is_symmetric_about_the_plate_centre(plate):
+    f = S.SandField()
+    _ring(f, 150, S.PAIRS[4], plate=plate)
+    d = cv2.GaussianBlur(f.d, (0, 0), 1.0)
+    for flipped in (d[:, ::-1], d[::-1, :]):
+        c = float(np.corrcoef(d.ravel(), flipped.ravel())[0, 1])
+        assert c > 0.95, c
+
+
+def test_grains_hop_off_the_antinodes_and_rest_on_the_nodes():
+    """With no slope at all, the hop alone moves the sand: a grain jumps
+    as far as the plate under it shakes, so it leaves the antinodes and
+    stays where the plate is still. Nothing is created or lost."""
+    a = S.figure(S.PAIRS[2], 160, 90)
+    d = np.ones((90, 160), np.float32)
+    zero = np.zeros_like(d)
+    hop = (a * a * 0.2).astype(np.float32)
+    for _ in range(400):
+        d = S.flux_step(d, zero, zero, zero, zero, hop=hop)
+        assert d.min() >= 0.0
+    assert abs(float(d.sum(dtype=np.float64)) - 160 * 90) < 1e-2 * 160 * 90
+    assert float(np.corrcoef(d.ravel(), a.ravel())[0, 1]) < -0.4
+    assert d[a < 0.1].mean() > 3.0 * d[a > 0.6].mean()
+
+
+def test_louder_sound_draws_sharper_lines():
+    """Sharpness follows loudness: the same figure, rung harder, holds its
+    sand in thinner lines."""
+    pair = S.PAIRS[3]
+    shares = []
+    for drive in (0.35, 1.0):
+        f = S.SandField()
+        _ring(f, 180, pair, drive=drive)
+        a = S.figure(pair, f.w, f.h)
+        shares.append(_share_on_lines(f.d, a, width=0.03))
+    assert shares[1] > shares[0] * 1.15, shares
+
+
+def test_the_figure_follows_pitch():
+    """The spectral centroid of the three bands picks the figure: a deep
+    tone rings a simple figure, a bright one a fine one, at any loudness."""
+    assert S.centroid(1.0, 0.0, 0.0) == 0.0
+    assert S.centroid(0.0, 0.0, 1.0) == 1.0
+    assert 0.3 < S.centroid(0.5, 0.5, 0.5) < 0.7
+    assert S.centroid(0.0, 0.0, 0.0) == 0.5
+    lo = S.PAIRS.index(S.pick_pair(0.8, 0.1))
+    hi = S.PAIRS.index(S.pick_pair(0.8, 0.9))
+    assert hi - lo >= 5
+    # loudness alone barely moves it: pitch picks, loudness sharpens
+    assert abs(S.PAIRS.index(S.pick_pair(0.2, 0.5))
+               - S.PAIRS.index(S.pick_pair(1.0, 0.5))) <= 1
+
+
+def _tone(bass, mid, treble, amp=0.8):
+    return {"amp": amp, "bass": bass, "mid": mid, "treble": treble}
+
+
+def test_a_deep_tone_and_a_bright_tone_ring_different_figures_in_the_mode():
+    room = np.full((234, 416, 3), 90, np.uint8)
+    deep, bright = _mode(), _mode()
+    _run(deep, 120, lambda i: room, audio=_tone(1.0, 0.1, 0.0))
+    _run(bright, 120, lambda i: room, audio=_tone(0.0, 0.2, 1.0))
+    i_deep = S.PAIRS.index(deep.sand.fade.nxt)
+    i_bright = S.PAIRS.index(bright.sand.fade.nxt)
+    assert i_deep <= 1 and i_bright >= 6, (i_deep, i_bright)
+
+
+def test_the_figure_does_not_chatter_on_a_boundary():
+    """An input that wavers on the line between two figures keeps one."""
+    lad = S.Ladder()
+    edge = 3.5 / (len(S.PAIRS) - 1)
+    for i in range(60):
+        lad.step(edge, DT)
+    picks = [lad.step(edge + 0.03 * math.sin(i * 0.9), DT) for i in range(300)]
+    assert len(set(picks)) == 1, set(picks)
+    # and a real change still lands
+    for i in range(60):
+        lad.step(1.0, DT)
+    assert lad.i == len(S.PAIRS) - 1
+
+
+def test_a_steady_tone_holds_one_figure_while_the_grains_dance():
+    """A real plate under one tone keeps its figure; only the stray grains
+    on the antinodes keep jumping. The sand's figure holds still, the
+    picture does not freeze."""
+    m = _mode()
+    room = np.full((234, 416, 3), 90, np.uint8)
+    _run(m, 30 * 6, lambda i: room, audio=STEADY)
+    d0 = m.sand.d.copy()
+    frames = _run(m, 30 * 2, lambda i: room, audio=STEADY)
+    c = float(np.corrcoef(cv2.GaussianBlur(d0, (0, 0), 2.0).ravel(),
+                          cv2.GaussianBlur(m.sand.d, (0, 0), 2.0).ravel())[0, 1])
+    assert c > 0.97, c
+    assert _mad(frames[0], frames[-1]) > FLOOR
+
+
+def test_a_change_of_figure_reforms_the_sand_without_a_flash():
+    """Deep then bright: the sand leaves the old lines and gathers on the
+    new ones, and mean luma never jumps."""
+    m = _mode()
+    room = np.full((234, 416, 3), 90, np.uint8)
+    frames = _run(m, 30 * 4, lambda i: room, audio=_tone(1.0, 0.1, 0.0))
+    old = m.sand.fade.nxt
+    frames += _run(m, 30 * 6, lambda i: room, audio=_tone(0.0, 0.2, 1.0))
+    new = m.sand.fade.nxt
+    assert new != old
+    lums = [_lum(f) for f in frames]
+    assert max(abs(b - a) for a, b in zip(lums, lums[1:])) < 0.02
+    a_new = S.figure(new, m.sand.w, m.sand.h, origin=m.sand.origin)
+    assert _share_on_lines(m.sand.d, a_new) > 0.5
+
+
+def test_the_round_plate_is_a_look_and_a_knob():
+    spec_attrs = [getattr(w, "attr", None) for s in SandMode().panel_spec()
+                  for w in getattr(s, "widgets", getattr(s, "items", []))]
+    assert "sd_plate_idx" in spec_attrs, spec_attrs
+    assert SandMode.DEFAULTS["plate"] == "square"
+    assert any(look.get("plate") == "round" for look in SandMode.BUILTIN.values())
+    assert "gold fold" not in SandMode.BUILTIN
