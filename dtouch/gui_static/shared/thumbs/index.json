@@ -35,11 +35,14 @@
    "textured": "particles/textured.jpg"
   },
   "physarum": {
+   "air sigil": "physarum/air-sigil.jpg",
+   "air trace": "physarum/air-trace.jpg",
    "amoeba": "physarum/amoeba.jpg",
    "breath": "physarum/breath.jpg",
    "ghost": "physarum/ghost.jpg",
    "inkblot": "physarum/inkblot.jpg",
    "lightning": "physarum/lightning.jpg",
+   "molten sigil": "physarum/molten-sigil.jpg",
    "veinwork": "physarum/veinwork.jpg"
   }
  },
