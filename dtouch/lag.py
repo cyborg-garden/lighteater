@@ -1,8 +1,8 @@
 """Lag: the table and the arithmetic the mode's shaders share (no GL here).
 
 Every pixel looks a different distance into the past. A still body is live
-and sharp; whatever moves arrives late and fans into red, green and blue
-ghosts. The GPU half is `dtouch.lag_gl.LagGL`, its shaders are in
+and sharp; whatever moves arrives late, and the older a part, the dimmer
+and cooler it is drawn (the age grade). The GPU half is `dtouch.lag_gl.LagGL`, its shaders are in
 `dtouch/shaders/lag/`, and the mode is `dtouch.modes.lag.LagMode`.
 
 Words used throughout:
@@ -33,20 +33,17 @@ import math
 
 import numpy as np
 
-# The four shapes, in the panel's order. Each draws the field differently
+# The three shapes, in the panel's order. Each draws the field differently
 # from the same motion energy:
 #   smooth  the energy blurred wide: lag follows the moving limb itself
 #   tiles   the most motion in each cell of a coarse grid: whole cells lag
 #   rows    the most motion in each horizontal band: whole bands lag
-#   rings   distance from the middle of the motion, in bands: the further
-#           out, the older, so a gesture ripples outward in time
-SHAPES = ("smooth", "tiles", "rows", "rings")
+SHAPES = ("smooth", "tiles", "rows")
 
 LAG = {
     # the delay map, in texels (output uv)
     "delayW": 240, "delayH": 135,
-    # the cell grid tiles take the most motion over (and rings read the
-    # centre of motion from)
+    # the cell grid tiles take the most motion over
     "cellsW": 16, "cellsH": 9,
     # the horizontal bands rows take the most motion over
     "rows": 18,
@@ -68,15 +65,10 @@ LAG = {
     "blockSpread": 0.7,
     # the smooth shape's blur, in flow texels (two separable passes)
     "blurSigma": 2.5,
-    # rings: distance from the motion's centre (frame heights) that reaches
-    # full depth, and how many bands it is cut into
-    "ringReach": 0.45,
-    "ringBands": 6,
-    # how much motion counts as "someone is moving" for rings and flip:
-    # activity is smoothstep(lo, hi, the busiest cell's energy)
+    # how much motion counts as "someone is moving" for flip: activity is
+    # smoothstep(lo, hi, the busiest cell's energy)
     "activityLo": 0.03, "activityHi": 0.25,
     "activityTau": 0.25,       # s, its smoothing
-    "centreTau": 0.3,          # s, the centre of motion's smoothing
     # D moves toward its target by at most this many slices a frame, over
     # (1 + 2 * PRISM_MAX * prism), so the reddest channel keeps the rule.
     # Rising slower than falling: a limb that starts to move holds still in
@@ -118,6 +110,12 @@ LAG = {
     # the live frame's fine detail goes back on the past where the past is
     # within [0] of the newest slice in every channel, fading out by [1]
     "sameLo": 0.03, "sameHi": 0.09,
+    # the age grade: a part that looks gradeFull slices back or more is
+    # mixed this far toward its own luminance times gradeTint (a dim, cool
+    # monochrome), so what lags reads as the past even in a still room
+    "grade": 0.6,
+    "gradeTint": (0.62, 0.68, 0.95),
+    "gradeFull": 10.0,
 }
 
 PRISM_MAX = LAG["prismMax"]
@@ -171,23 +169,13 @@ def motion_floor(cells):
     return float(np.percentile(c, LAG["floorPercentile"])) if c.size else 0.0
 
 
-def activity_and_centre(cells):
+def activity(cells):
     """From the cell grid of motion energy (cellsH x cellsW), with the
     motion floor already taken off: how much someone is moving (0..1,
-    before smoothing) and the energy-weighted centre of that motion in uv
-    (None when nothing moves)."""
+    before smoothing)."""
     c = np.asarray(cells, np.float32)
     peak = float(c.max()) if c.size else 0.0
-    act = smoothstep(LAG["activityLo"], LAG["activityHi"], peak)
-    total = float(c.sum())
-    if total <= 1e-6:
-        return act, None
-    h, w = c.shape
-    ys = (np.arange(h, dtype=np.float32) + 0.5) / h
-    xs = (np.arange(w, dtype=np.float32) + 0.5) / w
-    cx = float((c.sum(axis=0) * xs).sum() / total)
-    cy = float((c.sum(axis=1) * ys).sum() / total)
-    return act, (cx, cy)
+    return smoothstep(LAG["activityLo"], LAG["activityHi"], peak)
 
 
 def keep_step(keep, effect, last, dt):

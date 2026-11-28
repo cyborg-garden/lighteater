@@ -24,8 +24,7 @@ import numpy as np
 import pytest
 
 from dtouch import hands as H
-from dtouch.lag import (LAG, PRISM_MAX, SHAPES, activity_and_centre,
-                        cover_crop, keep_step, motion_floor, prism_a, slew,
+from dtouch.lag import (LAG, PRISM_MAX, SHAPES, activity, cover_crop, keep_step, motion_floor, prism_a, slew,
                         step_delay, step_prism)
 from dtouch.modes import REGISTRY, mode_by_id
 from dtouch.modes.lag import COMMAND_KEYS, LagMode
@@ -167,14 +166,11 @@ def test_the_brightness_budget_holds_whatever_the_probe_says():
     assert keep_step(0.5, float("nan"), 0.0, dt) == (0.0, 0.0)
 
 
-def test_no_motion_gives_no_activity_and_no_centre():
-    act, centre = activity_and_centre(np.zeros((9, 16), np.float32))
-    assert act == 0.0 and centre is None
+def test_no_motion_gives_no_activity():
+    assert activity(np.zeros((9, 16), np.float32)) == 0.0
     cells = np.zeros((9, 16), np.float32)
     cells[2, 12] = 0.5
-    act, (cx, cy) = activity_and_centre(cells)
-    assert act == 1.0
-    assert cx == pytest.approx(12.5 / 16) and cy == pytest.approx(2.5 / 9)
+    assert activity(cells) == 1.0
 
 
 def test_the_motion_floor_ignores_a_performer_and_catches_a_pan():
@@ -210,8 +206,8 @@ def test_registered_on_t_with_keys_that_collide_with_nothing():
 def test_looks_land_on_the_default_and_stay_in_range():
     names = list(LagMode.BUILTIN)
     assert 2 <= len(names) <= 4
-    assert LagMode().safe_look() == names[0] == "prism lag"
-    assert LagMode.DEFAULTS == LagMode.BUILTIN["prism lag"]
+    assert LagMode().safe_look() == names[0] == "time tiles"
+    assert LagMode.DEFAULTS == LagMode.BUILTIN["time tiles"]
     assert {cfg["shape"] for cfg in LagMode.BUILTIN.values()} <= set(SHAPES)
 
 
@@ -221,7 +217,7 @@ def test_panel_has_four_knobs_and_says_how_it_differs():
     m.configure_ui(m.host.ui)
     knobs = [w for _s, w in walk_spec(m.panel_spec())
              if getattr(w, "attr", "").startswith("lg_")]
-    assert [w.label for w in knobs] == ["Depth", "Prism", "shape", "Flip"]
+    assert [w.label for w in knobs] == ["Depth", "Spread", "shape", "Flip"]
     assert [w.hand for w in knobs[:2]] == ["R", "L"]
     doc = sys.modules[LagMode.__module__].__doc__
     assert "long exposure" in doc and "Echo" in doc and "BLEND" in doc
@@ -261,7 +257,7 @@ def test_the_launcher_boots_lag(monkeypatch):
     run.main()
     assert isinstance(made["mode"], LagMode)
     assert run.MODE_ARG["lag"] == "lag"
-    assert run.preset_owners("prism lag") == ["lag"]
+    assert run.preset_owners("time tiles") == ["lag"]
 
 
 # ----- 1. still means live --------------------------------------------------
@@ -399,6 +395,60 @@ def test_an_open_palm_shows_the_past_and_a_pinch_closes_it():
 def test_every_shape_answers_motion(shape):
     _, moving = _effect(1.0, _moving, lg_shape_idx=SHAPES.index(shape))
     assert moving >= 2.0, (shape, moving)
+
+
+def _small_mover(i):
+    """A small disc swinging in the middle third of a colourful room."""
+    x = W / 2 + 40 * np.sin(i / 5.0)
+    return _noisy(_disc(_backdrop(), x, HH * 0.55, HH / 10, (60, 230, 250)), i)
+
+
+def _saturation(rgb):
+    o = rgb.astype(np.float32)
+    return float((o.max(axis=-1) - o.min(axis=-1)).mean())
+
+
+def test_flip_shows_on_a_still_room():
+    """A still room's past is the room itself, so lag alone cannot show
+    Flip. The age grade does: while a small body moves, the room far from
+    it turns visibly dim and grey; held still, it comes back in colour."""
+    m, _ = _rig(lg_depth=1.0, lg_flip=True)
+    far = (slice(0, HH), slice(0, W // 5))           # the left fifth
+    try:
+        outs = _run(m, _small_mover, 60)
+        o, f = outs[-1]
+        live = _live(f).astype(np.float32)
+        assert _mad(o[far], live[far]) >= 6.0, _mad(o[far], live[far])
+        assert _saturation(o[far]) < 0.75 * _saturation(live[far])
+        assert _lum(o[far]) < _lum(live[far])
+        frozen = _backdrop()
+        for i in range(75):
+            out = m.step(_noisy(frozen, 3000 + i), None, DT)
+        assert _mad(out[far], _live(frozen)[far]) <= 1.5
+    finally:
+        m.stop()
+
+
+def test_a_late_part_is_drawn_dim_and_cool():
+    """Without Flip the grade lands only where the picture lags: the room
+    far from the mover stays the camera."""
+    m, _ = _rig(lg_depth=1.4, lg_prism=0.0)
+    far = (slice(0, HH), slice(0, W // 5))
+    try:
+        outs = _run(m, _small_mover, 60)
+        d = m.gl.delay()
+    finally:
+        m.stop()
+    o, f = outs[-1]
+    live = _live(f)
+    assert _mad(o[far], live[far]) <= 1.5
+    dh, dw = d.shape
+    ys, xs = np.nonzero(d >= LAG["gradeFull"])
+    assert len(ys) > 50
+    py, px = (ys * HH) // dh, (xs * W) // dw
+    lagged, now = o[py, px].astype(np.float32), live[py, px].astype(np.float32)
+    sat = lambda a: float((a.max(-1) - a.min(-1)).mean())
+    assert sat(lagged) < 0.6 * sat(now), (sat(lagged), sat(now))
 
 
 def test_flip_lags_the_still_room_while_you_move():
@@ -608,13 +658,16 @@ def _sharpness(rgb):
 
 
 @pytest.mark.parametrize("flip", [False, True])
-def test_moving_keeps_the_picture_sharp(flip):
+def test_moving_keeps_the_picture_sharp(flip, monkeypatch):
     """At 720p a finely textured room with a finely textured body swinging
-    through it, against Depth 0. The past is stored at 960 x 540; where the
+    through it, smooth shape, against Depth 0. The past is stored at 960 x 540; where the
     room has not changed over its delay the live detail is put back on it.
     With Flip the still room lags and keeps 80% of the detail. Without it
     the late body copies cover a third of the frame and are softer than a
-    live body: the frame keeps over half (a 480 x 270 history kept 26%)."""
+    live body: the frame keeps over half (a 480 x 270 history kept 26%).
+    The age grade is off here: it dims the past on purpose, which is tone,
+    not lost detail."""
+    monkeypatch.setitem(LAG, "grade", 0.0)
     w, h = 1280, 720
     room, body = _fine(w, h, 1), _fine(260, 560, 2, 150, 250)
 
@@ -626,7 +679,8 @@ def test_moving_keeps_the_picture_sharp(flip):
 
     got = {}
     for depth in (0.0, 1.0):
-        m, _ = _rig(res=(w, h), lg_depth=depth, lg_flip=flip)
+        m, _ = _rig(res=(w, h), lg_depth=depth, lg_flip=flip,
+                    lg_shape_idx=SHAPES.index("smooth"))
         try:
             outs = [m.step(scene(i), None, DT) for i in range(60)]
             if depth:

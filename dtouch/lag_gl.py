@@ -13,7 +13,7 @@ Per frame, `render(frame_bgr, params, dt)`:
   3. fresh motion is reduced to the cell grid and the bands, and blurred wide;
   4. the cell grid is read back (16 x 9 floats) for the motion floor (what
      the whole frame has: a moving camera) and, above it, how much someone
-     is moving and where (rings and flip read both);
+     is moving (flip reads it);
   5. the delay map moves one frame on (delay.frag);
   6. the picture is drawn small first as a probe (out.frag, u_probe 1): the
      mean luminance the past would add, which sets how much of the past
@@ -31,7 +31,7 @@ import numpy as np
 
 from . import hands as _hands
 from .history_gl import HistoryGL, with_history
-from .lag import (LAG, SHAPES, activity_and_centre, cover_crop, ema, keep_step,
+from .lag import (LAG, SHAPES, activity, cover_crop, ema, keep_step,
                   motion_floor, prism_a, slew)
 
 SHADERS_ROOT = os.path.join(os.path.dirname(__file__), "shaders")
@@ -74,7 +74,7 @@ class LagGL:
     hands (a dtouch.hands.Hands), seed (any float that changes each frame).
 
     delay() reads the delay map back (slices, float32) for tests;
-    activity and centre are the last frame's smoothed readings.
+    activity is the last frame's smoothed reading.
     """
 
     def __init__(self):
@@ -86,7 +86,6 @@ class LagGL:
         self._cam_size = self._out_size = None
         self._i = 0
         self.activity = 0.0
-        self.centre = (0.5, 0.5)
         self.keep = 1.0              # the share of the past that shows
         self.offset = 0.0            # the brightness it added last frame
         self.frames = 0
@@ -218,16 +217,13 @@ class LagGL:
                 self._set(prog, "u_dir", d)
                 self._draw(self.p_blur, fbo, tex.size)
 
-            # how much someone is moving, and where
+            # how much someone is moving
             cells = np.frombuffer(
                 self.cells[1].read(components=1, dtype="f2", alignment=1),
                 np.float16).astype(np.float32).reshape(LAG["cellsH"], LAG["cellsW"])
             floor = motion_floor(cells)
-            act, centre = activity_and_centre(np.maximum(cells - floor, 0.0))
+            act = activity(np.maximum(cells - floor, 0.0))
             self.activity = ema(self.activity, act, dt, LAG["activityTau"])
-            if centre is not None:
-                self.centre = (ema(self.centre[0], centre[0], dt, LAG["centreTau"]),
-                               ema(self.centre[1], centre[1], dt, LAG["centreTau"]))
 
             # the delay map, one frame on
             prev_t, _ = self.delay_maps[self._i]
@@ -248,10 +244,8 @@ class LagGL:
             self._set(prog, "u_shape", float(SHAPES.index(p["shape"])))
             self._set(prog, "u_flip", 1.0 if p["flip"] else 0.0)
             self._set(prog, "u_activity", float(self.activity))
-            self._set(prog, "u_centre", tuple(map(float, self.centre)))
             self._set(prog, "u_aspect", fw / float(fh))
             self._set(prog, "u_gain", (LAG["smoothGain"], LAG["cellGain"], LAG["rowGain"]))
-            self._set(prog, "u_ring", (LAG["ringReach"], float(LAG["ringBands"])))
             self._set(prog, "u_depth", min(depth_slices, hist.slices - 1.0))
             self._set(prog, "u_slew", (slew(prism, True), slew(prism, False)))
             self._set(prog, "u_handRadius", LAG["handRadius"])
@@ -274,6 +268,8 @@ class LagGL:
             self._set(prog, "u_phase", float(hist.phase))
             self._set(prog, "u_sliceEdge", LAG["sliceEdge"])
             self._set(prog, "u_same", (LAG["sameLo"], LAG["sameHi"]))
+            self._set(prog, "u_grade", tuple(map(float, LAG["gradeTint"])) + (float(LAG["grade"]),))
+            self._set(prog, "u_gradeFull", float(LAG["gradeFull"]))
             self._set(prog, "u_probe", 1.0)
             ptex, pfbo = self.probe
             self._draw(self.p_out, pfbo, ptex.size)

@@ -16,13 +16,11 @@ uniform sampler2D u_rows;     // most motion per band (camera uv)
 uniform vec4 u_crop;          // camera uv = u_crop.xy + uv * u_crop.zw
 uniform float u_floor;        // motion the whole frame has, taken off first
 uniform float u_spread;       // tiles, rows: a block lags 1 - spread * hash
-uniform float u_shape;        // 0 smooth, 1 tiles, 2 rows, 3 rings
+uniform float u_shape;        // 0 smooth, 1 tiles, 2 rows
 uniform float u_flip;         // 1: still parts sink into the past instead
 uniform float u_activity;     // 0..1, someone is moving
-uniform vec2 u_centre;        // the centre of motion (camera uv)
-uniform float u_aspect;       // camera width over height
+uniform float u_aspect;       // camera width over height (hand discs)
 uniform vec3 u_gain;          // smooth, cell, row: field = gain * energy
-uniform vec2 u_ring;          // reach (frame heights), bands
 uniform float u_depth;        // slices a field of 1 asks for
 uniform vec2 u_slew;          // most D may rise, fall, in slices this frame
 uniform float u_handRadius;   // spans: an open palm's disc
@@ -40,13 +38,6 @@ float motion(float gain, float e) {
   return clamp(gain * max(e - u_floor, 0.0), 0.0, 1.0);
 }
 
-float ringField(vec2 c) {
-  float r = clamp(length((c - u_centre) * vec2(u_aspect, 1.0)) / u_ring.x, 0.0, 1.0);
-  float x = r * u_ring.y;
-  float b = floor(x);
-  return (b + smoothstep(0.8, 1.0, x - b)) / u_ring.y;
-}
-
 void main() {
   vec2 c = u_crop.xy + v_uv * u_crop.zw;
   float f;
@@ -55,16 +46,11 @@ void main() {
   } else if (u_shape < 1.5) {
     vec2 cell = floor(clamp(c, 0.0, 0.999) * vec2(textureSize(u_cells, 0)));
     f = motion(u_gain.y, texture(u_cells, c).r) * (1.0 - u_spread * blockHash(cell + 1.0));
-  } else if (u_shape < 2.5) {
+  } else {
     float band = floor(clamp(c.y, 0.0, 0.999) * float(textureSize(u_rows, 0).y));
     f = motion(u_gain.z, texture(u_rows, c).r) * (1.0 - u_spread * blockHash(vec2(7.0, band + 1.0)));
-  } else {
-    f = ringField(c);
   }
-  if (u_shape > 2.5) {
-    // rings are drawn from where the motion is, scaled by how much there is
-    f = u_activity * mix(f, 1.0 - f, u_flip);
-  } else if (u_flip > 0.5) {
+  if (u_flip > 0.5) {
     f = u_activity * (1.0 - f);
   }
   // an open palm shows the past inside its disc; a pinch closes it to now

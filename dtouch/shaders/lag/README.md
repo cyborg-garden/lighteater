@@ -1,7 +1,7 @@
 # lag shaders: shared with the browser
 
 Lag: every pixel looks a different distance into the past. A still body is
-live; whatever moves arrives late and fans into red, green and blue ghosts.
+live; whatever moves arrives late, dimmer and cooler the older it is.
 The single source of truth for the Python host (`dtouch/lag_gl.py`,
 moderngl, GL 3.3 core) and for a WebGL2 page, which would vendor this
 directory verbatim. No page runs it yet.
@@ -36,8 +36,7 @@ reads hands (`../hands/`) when the host has them.
    (what the whole frame has, as when the camera moves); it is taken off
    every motion sample. Above it, `activity` is
    `smoothstep(activityLo, activityHi, the busiest cell)`, smoothed over
-   `activityTau`; the centre of motion is the cells' energy-weighted mean,
-   smoothed over `centreTau`, and kept where it was when nothing moves.
+   `activityTau`.
 5. `delay.frag` from last frame's D into this frame's (ping-pong, LINEAR).
 6. `out.frag` with `u_probe` 1 into a `probeW` x `probeH` R16F target: the
    luminance the past adds at full share, per texel. Read it back; its
@@ -50,8 +49,7 @@ reads hands (`../hands/`) when the host has them.
 - **No motion, no delay.** Every shape's field is 0 on a still scene: the
   smooth, tiles and rows fields are gain times fresh motion above the
   floor (tiles and rows times each block's fixed share,
-  `1 - blockSpread * hash`); rings and Flip
-  are multiplied by `activity`. D falls to 0 and the picture is the live
+  `1 - blockSpread * hash`); Flip is multiplied by `activity`. D falls to 0 and the picture is the live
   camera plus the grain.
 - **Time never cuts.** `u_slew` is `(rise, fall) / (1 + 2a)` slices a frame
   (`dtouch.lag.slew`), and the host moves `a` by at most `prismMax *
@@ -77,6 +75,11 @@ reads hands (`../hands/`) when the host has them.
   has not changed over the delay, and the live frame minus the newest
   slice (the fine detail the history drops) is added back to the past. A
   late limb keeps the tier's detail only.
+- **The age grade.** After the budget, a part `gradeFull` slices back or
+  more is mixed `grade` of the way toward its own luminance times
+  `gradeTint`, less for younger parts. It follows D alone, so it changes
+  as slowly as D does; with Flip the still room turns dim and cool while
+  the performer stays in full colour.
 - **Camera uv.** The flow fields, the history and hands are in the camera
   picture's uv (x right, y down the rows). D and the output are in output
   uv; `u_crop` maps one to the other, cover-fit (`dtouch.lag.cover_crop`).
@@ -84,14 +87,14 @@ reads hands (`../hands/`) when the host has them.
 ## Uniforms
 
 `delay.frag`: `u_prev`, `u_trail`, `u_cells`, `u_rows` (samplers), `u_crop`
-(vec4), `u_floor` (the motion floor), `u_spread` (blockSpread), `u_shape` (0 smooth, 1 tiles, 2 rows, 3 rings), `u_flip` (0 or 1),
-`u_activity`, `u_centre` (camera uv), `u_aspect` (camera w / h), `u_gain`
-(smoothGain, cellGain, rowGain), `u_ring` (ringReach, ringBands), `u_depth`
+(vec4), `u_floor` (the motion floor), `u_spread` (blockSpread), `u_shape` (0 smooth, 1 tiles, 2 rows), `u_flip` (0 or 1),
+`u_activity`, `u_aspect` (camera w / h), `u_gain`
+(smoothGain, cellGain, rowGain), `u_depth`
 (slices), `u_slew` (rise, fall), `u_handRadius`, and the hands include's
 `uHand`, `uTip`.
 
 `out.frag`: `u_cam`, `u_delay` (samplers), `u_crop`, `u_prism` (a),
 `u_liveBelow`, `u_grain`, `u_seed`, `u_phase` (the history's phase),
 `u_keep` (0..1), `u_probe` (0 or 1), `u_sliceEdge`, `u_same` (sameLo,
-sameHi), and the history include's `u_hist`,
+sameHi), `u_grade` (gradeTint, grade), `u_gradeFull`, and the history include's `u_hist`,
 `u_histGrid`, `u_histTile`, `u_histHead`.

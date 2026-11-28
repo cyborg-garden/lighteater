@@ -1,9 +1,11 @@
 """Lag: every pixel looks a different distance into the past.
 
-A still body is live and sharp. Whatever moves arrives late, and fans into
-red, green and blue ghosts, because red looks a little further back than
-green and green than blue. Stillness brings each part back to now. With
-Hands on, an open palm is a window onto the past and a pinch closes it.
+A still body is live and sharp. Whatever moves arrives late, and the older
+a part of the picture, the more it turns to a dim, cool monochrome, so the
+past reads at a glance. Spread pulls the colours apart in time: red looks a
+little further back than green, and green than blue. Stillness brings each
+part back to now. With Hands on, an open palm is a window onto the past and
+a pinch closes it.
 
 How it differs from the two time effects that already exist: Circuit
 Bender's long exposure and the web page's Echo BLEND frames together (a
@@ -29,7 +31,7 @@ from ..lag import LAG, SHAPES, ema, step_prism
 from ..overlay_ui import RES_OPTIONS
 from ..panelspec import Cycle, PresetList, Section, Slider, Toggle
 
-# Prism violet: clear of Physarum's amber, Dither's magenta, Bender's cyan,
+# Lag violet: clear of Physarum's amber, Dither's magenta, Bender's cyan,
 # Particles' green and AUTO's gold. BGR (255, 110, 150) = RGB (150, 110, 255).
 ACCENT = (255, 110, 150)
 
@@ -40,13 +42,12 @@ COMMAND_KEYS = {"lag.shape": "h", "lag.flip": "f"}
 
 DEPTH_HELP = ("How far back a moving part looks, at most (0 to 2 s). "
               "Fast moves reach it, slow ones lag less.")
-PRISM_HELP = ("Red looks further back than green, green than blue: "
-              "a moving limb fans into colour ghosts.")
-SHAPE_HELP = ("smooth: the moving limb lags. tiles: whole cells lag. "
-              "rows: whole bands lag. rings: the further from you, the "
-              "older (H).")
-FLIP_HELP = ("While you move, the still parts sink into the past and you "
-             "stay live (F).")
+SPREAD_HELP = ("Pulls the colours apart in time: red looks further back "
+               "than green, green than blue. 0 gives clean late copies.")
+SHAPE_HELP = ("smooth: the moving limb lags. tiles: a moving body breaks "
+              "into blocks of different moments. rows: into strips (H).")
+FLIP_HELP = ("While you move, the room sinks into a dim, cool past and you "
+             "stay live in full colour (F).")
 
 
 def _depth_on(s):
@@ -65,15 +66,15 @@ class LagMode:
     release_keys = "".join(COMMAND_KEYS.values())
 
     # Built-in looks, most playable first. The first is where the mode lands
-    # and the panic target: a normal picture that tears into colour ghosts
-    # only where you move.
+    # and the panic target: a normal picture where a moving body breaks into
+    # blocks of different moments, the older ones dim and cool.
     BUILTIN = {
-        "prism lag": dict(depth=1.0, prism=0.6, shape="smooth", flip=False),
-        "time tiles": dict(depth=1.4, prism=0.3, shape="tiles", flip=False),
-        "slit rows": dict(depth=1.2, prism=0.7, shape="rows", flip=False),
-        "ripple": dict(depth=1.6, prism=0.35, shape="rings", flip=False),
+        "time tiles": dict(depth=1.4, prism=0.2, shape="tiles", flip=False),
+        "late self": dict(depth=1.4, prism=0.15, shape="smooth", flip=False),
+        "only now": dict(depth=1.0, prism=0.15, shape="smooth", flip=True),
+        "slit rows": dict(depth=1.2, prism=0.5, shape="rows", flip=False),
     }
-    DEFAULTS = dict(BUILTIN["prism lag"])
+    DEFAULTS = dict(BUILTIN["time tiles"])
 
     _UI_DEFAULTS = dict(lg_depth=DEFAULTS["depth"], lg_prism=DEFAULTS["prism"],
                         lg_shape_idx=SHAPES.index(DEFAULTS["shape"]),
@@ -135,7 +136,8 @@ class LagMode:
         return min(max(float(self._ui("lg_prism", self.DEFAULTS["prism"])), 0.0), 1.0)
 
     def shape(self):
-        return SHAPES[int(self._ui("lg_shape_idx", 0)) % len(SHAPES)]
+        idx = self._ui("lg_shape_idx", SHAPES.index(self.DEFAULTS["shape"]))
+        return SHAPES[int(idx) % len(SHAPES)]
 
     def flip(self):
         return bool(self._ui("lg_flip", False))
@@ -153,8 +155,8 @@ class LagMode:
                 Slider("Depth", "lg_depth", 0.0, LAG["depthMax"], fmt=".1f",
                        save_key="depth", status="{:.1f} s", hand="R",
                        tip=DEPTH_HELP),
-                Slider("Prism", "lg_prism", 0.0, 1.0, save_key="prism",
-                       hand="L", show_when=_depth_on, tip=PRISM_HELP),
+                Slider("Spread", "lg_prism", 0.0, 1.0, save_key="prism",
+                       hand="L", show_when=_depth_on, tip=SPREAD_HELP),
                 Cycle("shape", "lg_shape_idx", list(SHAPES), save_key="shape",
                       status=str, show_when=_depth_on, tip=SHAPE_HELP),
                 Toggle("Flip", "lg_flip", on_text="on", save_key="flip",
@@ -182,7 +184,7 @@ class LagMode:
         }
 
     def safe_look(self):
-        return "prism lag"
+        return "time tiles"
 
     def status_tail(self, cam_name):
         tail = f"cam {cam_name[:16]}"

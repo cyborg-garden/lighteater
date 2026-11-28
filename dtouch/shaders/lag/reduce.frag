@@ -1,7 +1,7 @@
 // browser-shared: dtouch/shaders/lag (README there).
 // The most motion energy over a block of the flow grid: one output texel per
-// block. The host draws it twice: into the cell grid (tiles, and the centre
-// of motion for rings) and into the bands (rows).
+// block. The host draws it twice: into the cell grid (tiles, and how much
+// someone is moving) and into the bands (rows).
 in vec2 v_uv;
 layout(location = 0) out vec4 o;
 uniform sampler2D u_src;      // the flow unit's energy, 0..1

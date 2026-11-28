@@ -11,12 +11,18 @@
   "cellGain": 4.0,
   "cellsH": 9,
   "cellsW": 16,
-  "centreTau": 0.3,
   "delayH": 135,
   "delayW": 240,
   "depthMax": 2.0,
   "fall": 0.75,
   "floorPercentile": 30.0,
+  "grade": 0.6,
+  "gradeFull": 10.0,
+  "gradeTint": [
+   0.62,
+   0.68,
+   0.95
+  ],
   "grain": 0.012,
   "handRadius": 1.2,
   "historyTier": "sharp",
@@ -26,8 +32,6 @@
   "prismSlew": 0.006,
   "probeH": 72,
   "probeW": 128,
-  "ringBands": 6,
-  "ringReach": 0.45,
   "rise": 0.6,
   "rowGain": 4.0,
   "rows": 18,
@@ -37,36 +41,35 @@
   "smoothGain": 8.0
  },
  "looks": {
-  "prism lag": {
-   "depth": 1.0,
+  "late self": {
+   "depth": 1.4,
    "flip": false,
-   "prism": 0.6,
+   "prism": 0.15,
    "shape": "smooth"
   },
-  "ripple": {
-   "depth": 1.6,
-   "flip": false,
-   "prism": 0.35,
-   "shape": "rings"
+  "only now": {
+   "depth": 1.0,
+   "flip": true,
+   "prism": 0.15,
+   "shape": "smooth"
   },
   "slit rows": {
    "depth": 1.2,
    "flip": false,
-   "prism": 0.7,
+   "prism": 0.5,
    "shape": "rows"
   },
   "time tiles": {
    "depth": 1.4,
    "flip": false,
-   "prism": 0.3,
+   "prism": 0.2,
    "shape": "tiles"
   }
  },
- "safeLook": "prism lag",
+ "safeLook": "time tiles",
  "shapes": [
   "smooth",
   "tiles",
-  "rows",
-  "rings"
+  "rows"
  ]
 }

@@ -7,7 +7,8 @@
 // fine detail is put back on it; a late limb is softer than a live one.
 // Between two stored slices the past blends only near the middle
 // (u_sliceEdge), so a fast limb shows one moment, not two see-through ones.
-// u_keep (the brightness budget) is the share of the past that shows. A
+// u_keep (the brightness budget) is the share of the past that shows. The
+// older a part, the more it turns to a dim, cool monochrome (u_grade). A
 // light grain covers both, so the softer history does not read as a seam. With u_probe at 1 the pass writes, instead, the
 // luminance the past adds at full share: the host draws it small and takes
 // its mean for the budget. The host prepends history.glsl (hist).
@@ -25,6 +26,8 @@ uniform float u_keep;         // 0..1, the share of the past that shows
 uniform float u_probe;        // 1: write the past's luminance change instead
 uniform float u_sliceEdge;    // half the width of the blend between slices
 uniform vec2 u_same;          // past within .x of now: detail back; past .y
+uniform vec4 u_grade;         // rgb: the past's tint; a: its strength
+uniform float u_gradeFull;    // slices: the delay that takes the full grade
 
 // hash without sine (Dave Hoskins, MIT): 0..1 from a pixel position
 float grainHash(vec2 p) {
@@ -63,6 +66,11 @@ void main() {
     return;
   }
   vec3 col = mix(live, past, w * u_keep);
+  // the age grade: the further back a part looks, the more it turns to a
+  // dim, cool monochrome, so what lags reads as the past at a glance. It
+  // follows D alone, which moves slowly, so it never cuts.
+  float age = u_grade.a * smoothstep(0.0, u_gradeFull, d);
+  col = mix(col, dot(col, vec3(0.2126, 0.7152, 0.0722)) * u_grade.rgb, age);
   float g = grainHash(gl_FragCoord.xy + vec2(u_seed * 17.0, u_seed * 31.0)) - 0.5;
   o = vec4(clamp(col + g * u_grain, 0.0, 1.0), 1.0);
 }

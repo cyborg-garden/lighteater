@@ -271,7 +271,7 @@ CYCLE_CANDS = {
     "ph_matte_idx": [0, 1, 5],
     "dg_matte_idx": [0, 2, 6],       # off / motion / luma
     "dg_algo_idx": [0, 2, 4],        # Bayer / Floyd-Steinberg / ASCII
-    "lg_shape_idx": [0, 1, 2, 3],    # smooth / tiles / rows / rings
+    "lg_shape_idx": [0, 1, 2],       # smooth / tiles / rows
 }
 
 
