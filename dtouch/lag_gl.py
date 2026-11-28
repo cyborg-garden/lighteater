@@ -28,7 +28,7 @@ Per frame, `render(frame_bgr, params, dt)`:
      the flow read back), the lines' roots grow from them
      (dtouch.lag_roots), and the roots and the web are drawn on it.
 
-Each layer has a strength (0..1) that eases toward its toggle over
+Each layer has a strength (0..1) that eases toward its switch over
 LAG["layerTau"], so a layer switched on or off never cuts. A layer at 0
 costs nothing and leaves the picture as it was.
 
@@ -86,7 +86,8 @@ class LagGL:
     holds: res (w, h), depth (s), prism (0..1, already slewed by the caller
     through dtouch.lag.step_prism), shape (a SHAPES name), flip (bool),
     hands (a dtouch.hands.Hands), seed (any float that changes each frame),
-    and optionally lines, web, chrome (bool: the layers' toggles).
+    and optionally lines, web, chrome (bool: the layers' switches; the
+    mode turns on at most one, and while one eases out the next eases in).
 
     delay() reads the delay map back (slices, float32) for tests;
     activity is the last frame's smoothed reading.

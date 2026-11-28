@@ -91,8 +91,9 @@ reads hands (`../hands/`) when the host has them.
   as slowly as D does; with Flip the still room turns dim and cool while
   the performer stays in full colour.
 - **The layers.** Lines, web and chrome each have a strength that eases
-  toward its toggle over `layerTau`, and is 0 at Depth 0. A layer at 0
-  costs nothing and leaves the picture as it was.
+  toward its switch over `layerTau`, and is 0 at Depth 0. The mode turns
+  on at most one (its Layer cycle), so a step eases one out as the next
+  eases in. A layer at 0 costs nothing and leaves the picture as it was.
 - **The late body.** out.frag's alpha is how far the past that shows is
   from now (`apart`), times the past's share and `u_keep`: 0 on the
   unchanged room inside the lag, and 0 everywhere when the budget cuts

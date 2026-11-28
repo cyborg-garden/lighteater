@@ -40,8 +40,9 @@ import numpy as np
 #   rows    the most motion in each horizontal band: whole bands lag
 SHAPES = ("smooth", "tiles", "rows")
 
-# The layers drawn over the picture, each its own toggle (off in the first
-# looks). They ride on the lag: at Depth 0 none of them draws.
+# The layers drawn over the picture. The engine takes a switch for each; the
+# mode's Layer cycle turns on at most one (none in the first looks). They
+# ride on the lag: at Depth 0 none of them draws.
 #   lines  contour lines on the late body, read as a surface (its
 #          brightness, raised inside its outline), and roots that branch
 #          out from the parts that move, grow, then draw back
