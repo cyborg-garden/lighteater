@@ -117,7 +117,36 @@ ALIVE = {
     # at most once per `cooldown` s whatever asks (a key, a look, 0), and
     # then fades over `fade` s instead of cutting.
     "style": {"cooldown": 0.5, "fade": 0.3},
+    # G. the air pen (the "air sigil" looks: the owner's favourite ink with
+    # a pen in it; pen.frag): a pinched fingertip (or, as "finger", the
+    # index tip of any hand in view) writes a tapering brush line. Lengths
+    # are frame heights, times seconds. The pinch puts the pen down at
+    # `down` and lifts it under `up`. The line's radius is k / tip speed
+    # between rMin and rMax (slow is fat, fast is a hairline), times the
+    # Weight, never under `rFloor` (1.6 texels on the smallest sim grid, so
+    # the ink can still draw a dancer's quickest gesture), eased over
+    # `ease`, grown in from nothing over `start` at a pen-down, and a lift
+    # flicks the last `flick` s of motion out to a point (at most
+    # `flickMax` long). A tip that moves more than `jump` in one frame
+    # starts a new line. `skirt` is the line's soft glow, which the ink
+    # reads as heat and the slime as a landing site. `food` (per level, x
+    # the trail's bright end, x Feed) is how much the line is worth to the
+    # sensors, `land` how strongly reseeding fine agents land on it, `eat`
+    # how fast a full trail eats the line (per second, x Feed), `glow` how
+    # much of the skirt the ink adds to its heat off paper, `clear` how much
+    # of the veins the skirt clears round the wet line.
+    "pen": {"down": 0.75, "up": 0.45, "rMin": 0.003, "rMax": 0.011, "k": 0.006,
+            "rFloor": 0.0022, "ease": 0.05, "start": 0.15, "flick": 0.06,
+            "flickMax": 0.04, "jump": 0.3, "skirt": 0.018, "food": [0.4, 1.4, 2.4], "land": 0.8,
+            "eat": 0.5, "glow": 0.45, "clear": 0.85},
 }
+
+# The air pen's modes (the Pen knob): off, a pinch writes, any index
+# fingertip in view writes.
+PEN_MODES = ("off", "pinch", "finger")
+# One hand's pen between frames: down, x, y (uv, +y down), radius (frame
+# heights), seconds since it went down, velocity (uv per second).
+PEN_UP = (False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
 # The fold amounts Y steps through (0 off), and where a fold starts: the
 # left half, the top-left quadrant, the wedge pointing up (image space,
@@ -195,6 +224,76 @@ def paper_step(amount, on, dt, table=None):
     t = ALIVE["style"] if table is None else table
     d = max(float(dt), 0.0) / max(t["fade"], 1e-6)
     return min(amount + d, 1.0) if on else max(amount - d, 0.0)
+
+
+def pen_weight(weight):
+    """The Weight knob (0..1) as a radius multiplier: 0.5x .. 2x, 1x at 0.5."""
+    return 2.0 ** (2.0 * min(max(float(weight), 0.0), 1.0) - 1.0)
+
+
+def pen_dry(dry_s, dt):
+    """How much of the line's ink (1 on a fresh centre line, 0.5 on its edge)
+    dries off per frame, so a line is gone `dry_s` seconds after it was
+    written: the edge closes in on the centre line and meets it then."""
+    return 0.5 * max(float(dt), 0.0) / max(float(dry_s), 1e-3)
+
+
+def _pen_tip(hand, mode):
+    """Where the pen is: midway between the thumb and index tips for a
+    pinch, the index tip for a finger."""
+    tips = hand.tips
+    if mode == "pinch":
+        return (0.5 * (float(tips[0][0]) + float(tips[1][0])),
+                0.5 * (float(tips[0][1]) + float(tips[1][1])))
+    return float(tips[1][0]), float(tips[1][1])
+
+
+def pen_step(state, hand, mode, dt, aspect, weight=0.5, table=None):
+    """One hand's pen, one frame on: (state, segment). `state` is PEN_UP or
+    what the last call returned; `hand` is a dtouch.hands.Hand (on, tracked,
+    pinch, tips); `mode` one of PEN_MODES; `aspect` the frame's width over
+    height. The segment is (ax, ay, bx, by, ra, rb): from where the pen was
+    to where it is now, in uv (+y down), radii in frame heights, or None
+    when nothing is written this frame. A pen-down frame writes nothing
+    (the line grows in from there), and a lift writes one last segment that
+    flicks out along the hand's motion to a point."""
+    t = ALIVE["pen"] if table is None else table
+    down, x, y, r, age, vx, vy = state
+    dt = max(float(dt), 1e-4)
+    seen = mode in ("pinch", "finger") and bool(hand.on) and bool(hand.tracked)
+    if seen and mode == "pinch":
+        p = float(hand.pinch)
+        want = p > t["up"] if down else p >= t["down"]
+    else:
+        want = seen
+    if not want:
+        if not down:
+            return PEN_UP, None
+        # the lift: the last bit of motion carried on, tapering to a point
+        fx, fy = vx * t["flick"], vy * t["flick"]
+        n = math.hypot(fx * aspect, fy)
+        if n > t["flickMax"]:
+            fx, fy = fx * t["flickMax"] / n, fy * t["flickMax"] / n
+        if r <= 0.0 or n <= 1e-6:
+            return PEN_UP, None
+        return PEN_UP, (x, y, x + fx, y + fy, r, 0.0)
+    nx, ny = _pen_tip(hand, mode)
+    if not down:
+        return (True, nx, ny, 0.0, 0.0, 0.0, 0.0), None
+    d = math.hypot((nx - x) * aspect, ny - y)
+    if d > t["jump"]:
+        return (True, nx, ny, 0.0, 0.0, 0.0, 0.0), None
+    # the hand's velocity, lightly smoothed (it sets the width and the flick)
+    k = 1.0 - math.exp(-dt / max(t["ease"], 1e-4))
+    vx += ((nx - x) / dt - vx) * k
+    vy += ((ny - y) / dt - vy) * k
+    speed = math.hypot(vx * aspect, vy)
+    target = min(max(t["k"] / max(speed, 1e-6), t["rMin"]), t["rMax"]) * pen_weight(weight)
+    target = max(target, t["rFloor"])
+    age += dt
+    target *= min(age / max(t["start"], 1e-4), 1.0)
+    nr = r + (target - r) * k
+    return (True, nx, ny, nr, age, vx, vy), (x, y, nx, ny, r, nr)
 
 
 def keep_for(half_life, dt):

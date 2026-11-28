@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from dtouch.modes.particles import MATTES
-from dtouch.modes.physarum import (DEPTH_AZ0, DEPTH_DEFAULT, DEPTH_ELEV_HI,
+from dtouch.modes.physarum import (AIR_LOOKS, DEPTH_AZ0, DEPTH_DEFAULT, DEPTH_ELEV_HI,
                                    DEPTH_ELEV_LO, DEPTH_FEEL_CURVE, DEPTH_ORBIT_S,
                                    DEPTH_RAKE, FEEL_CURVE, LOOK_DEPTH, PALETTES_PH,
                                    PhysarumMode, _colorize, _fmt_agents,
@@ -415,7 +415,8 @@ def test_looks_json_matches_the_python_source():
     assert on_disk == json.loads(dumps()), (
         "looks.json is stale: run `python -m dtouch.physarum_looks`")
     assert set(on_disk["points"]) == set(POINTS)
-    assert set(on_disk["builtin"]) == set(PhysarumMode.BUILTIN)
+    # every look but the desktop-only air looks (the page has no pen)
+    assert set(on_disk["builtin"]) == set(PhysarumMode.BUILTIN) - set(AIR_LOOKS)
     for name, pal in on_disk["palettes"].items():
         assert len(pal["lut"]) == 256 and all(len(c) == 3 for c in pal["lut"])
         assert pal["lut"] == _palette_lut(name).tolist()

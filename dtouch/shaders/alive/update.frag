@@ -112,6 +112,13 @@ uniform float u_slope;       // stride on steep depth: 1 / sqrt(1 + (slope * ste
 float aliveFresh(vec2 p) { return texture(u_scene, p / vec2(u_grid)).r; }
 // signed angle from unit vector f to direction t
 float aliveAngle(vec2 f, vec2 t) { return atan(f.x * t.y - f.y * t.x, dot(f, t)); }
+// the air pen (pen.frag): its line is food and a landing site, so the
+// slime grows along what the performer wrote; off (u_penOn 0) reads nothing
+uniform float u_penOn;       // 1 while the pen's line is on the page
+uniform sampler2D u_pen;     // the pen, grid size: r its ink, g its skirt
+uniform vec3 u_penFood;      // per level, trail units: the line read as food
+uniform float u_penLand;     // landing weight on the line's skirt for a reseeding fine agent
+vec2 alivePen(vec2 p) { return texture(u_pen, p / vec2(u_grid)).rg; }
 // alive-
 
 layout(location = 0) out vec4 f_agent;
@@ -299,6 +306,8 @@ float foodFractal(vec2 p, int sp, float repel) {
     // alive+
     // fresh motion is fast food, strongest for the finest level
     if (u_alive > 0.0) s += u_freshFood[sp] * aliveFresh(p);
+    // the pen's wet line is food too: its skirt, and its centre most
+    if (u_penOn > 0.0) { vec2 pn = alivePen(p); s += u_penFood[sp] * (0.5 * clamp(pn.r, 0.0, 1.0) + pn.g); }
     // alive-
     return s + u_food * u_lvlFood[sp] * texelFetch(u_gray, cell(p), 0).r;
 }
@@ -317,6 +326,8 @@ float landWeight(vec2 c, int lv) {
     // near fresh motion, a coarser flank is a strong landing site: new
     // threads sprout from the network at the edge of the motion and reach in
     if (u_alive > 0.0) w = max(w, u_freshLand * texture(u_scene, c / vec2(u_grid)).a * flank);
+    // and the pen's line is one wherever it lies: threads sprout along it
+    if (u_penOn > 0.0) w = max(w, u_penLand * alivePen(c).g);
     // alive-
     return max(w, (0.8 + 2.0 * bloomAt(c)) * flank);
 }

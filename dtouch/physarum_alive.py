@@ -16,11 +16,14 @@ exactly as before.
      walks, and a slow shuttle pulse travelling along the veins from food;
   B. bending in: veins steer along lines of equal depth (a dome over the
      matte, or a luminance pseudo-depth) so they wrap around shapes;
-  C. the molten calligraphy (ink.frag), the display pass.
+  C. the molten calligraphy (ink.frag), the display pass;
+  D. the air pen (pen.frag): the line a fingertip writes, folded, food for
+     the slime and one more stroke in the ink, while the field's `pen` asks
+     for it (the mode's air sigil looks) and until its line has dried.
 
 Pass order with the step on (the field drives it):
-  update(): scene -> update (alive copy) -> deposit -> life -> blur (alive
-  copy) -> events, glow, pulse;  luminance_into_tex(): stats -> fractal
+  update(): scene -> pen -> update (alive copy) -> deposit -> life -> blur
+  (alive copy) -> events, glow, pulse;  luminance_into_tex(): stats -> fractal
   tonemap -> compose (alive copy, into this module's RGBA16F picture) ->
   heads -> (.r copied into the field's luminance target);  ink_draw():
   ink (capped at INK_MAX_PX) -> ink_blit / ink_read: flip + scale on the GPU.
@@ -42,7 +45,7 @@ import os
 import numpy as np
 
 from .alive import (ALIVE, FOLD_START, advance_pulse, count_events,
-                    depth_quantile, head_stride, keep_for)
+                    depth_quantile, head_stride, keep_for, pen_dry)
 from .physarum import FRACTAL, FRACTAL_NL, PX_REF
 
 SHADERS_ROOT = os.path.join(os.path.dirname(__file__), "shaders")
@@ -70,6 +73,7 @@ PROGRAMS = {
     "pulse": ("quad", ("pulse.frag",)),
     "heads": ("heads.vert", ("heads.frag",)),
     "ink": ("quad", ("video.glsl", "ink.frag")),
+    "pen": ("quad", ("pen.frag",)),
 }
 
 # the ink pass's pixel budget (ink_size): above it the ink draws smaller and
@@ -160,7 +164,14 @@ class AliveGL:
         self.read_failed = False
         self.pairs = {}           # key -> [(tex, fbo), (tex, fbo)]
         self.cur = {}
-        self.fresh = {k: True for k in ("scene", "life", "events", "glow", "pulse")}
+        self.fresh = {k: True for k in ("scene", "life", "events", "glow", "pulse", "pen")}
+        # the air pen: its line is on the page (pen_live) until pen_until, a
+        # little past its Dry after the last stroke; pen_cfg is what the
+        # field last asked for, so a line left when the pen goes off dries
+        # out as it would have
+        self.pen_live = False
+        self.pen_until = -1.0
+        self.pen_cfg = None
         self.out = None           # (tex, fbo): the alive picture, output size
         self.ink_out = None       # (tex, fbo): the ink pass's RGBA8 picture
         self.blit_out = None      # (tex, fbo): ink_read's output-size RGBA8
@@ -326,6 +337,65 @@ class AliveGL:
             self._u(p, "u_ease", ALIVE["depthEase"])
         self._run("scene", "scene", setup)
 
+    def step_pen(self, dt):
+        """Before the update: the pen's line, stamped (folded), dried and
+        eaten. The field's `pen` is None (no pen) or a dict: segs (up to
+        four (ax, ay, bx, by, ra, rb), uv and frame heights, from
+        dtouch.alive.pen_step), dry (s), feed (0..1), fold, angle, aspect.
+        With no pen and no wet line left, the pass does not run, its target
+        is freed and every consumer reads nothing (the shipped ink)."""
+        f = self.f
+        pen = getattr(f, "pen", None)
+        if pen is not None:
+            self.pen_cfg = pen
+        cfg = self.pen_cfg
+        segs = list(pen.get("segs") or ())[:4] if pen is not None else []
+        if cfg is not None and segs:
+            self.pen_until = self.sim_t + float(cfg.get("dry", 6.0)) * 1.05 + 0.1
+        if cfg is None or (not segs and self.sim_t >= self.pen_until):
+            self.pen_live = False
+            self.pen_cfg = None if pen is None else self.pen_cfg
+            if "pen" in self.pairs:
+                for tf in self.pairs.pop("pen"):
+                    self._free(tf)
+                self.fresh["pen"] = True
+            return
+        self.pen_live = True
+        self._pair("pen", f.gw, f.gh)
+        T = ALIVE["pen"]
+        feed = min(max(float(cfg.get("feed", 0.5)), 0.0), 1.0)
+        dry = pen_dry(cfg.get("dry", 6.0), dt)
+        seg = [(0.0, 0.0, 0.0, 0.0)] * 4
+        rad = [(0.0, 0.0)] * 4
+        for i, (ax, ay, bx, by, ra, rb) in enumerate(segs):
+            seg[i] = (float(ax), float(ay), float(bx), float(by))
+            rad[i] = (float(ra), float(rb))
+        nl = self.norms()
+
+        def setup(p):
+            self._bind(p, 1, f.tex_trail_a, self.s_near, "u_trail")
+            self._u(p, "u_nseg", len(segs))
+            p["u_seg"].write(np.array(seg, np.float32).tobytes())
+            p["u_segR"].write(np.array(rad, np.float32).tobytes())
+            self._u(p, "u_aspect", float(cfg.get("aspect", 16.0 / 9.0)))
+            self._u(p, "u_fold", float(cfg.get("fold", 0)))
+            self._u(p, "u_foldAngle", float(cfg.get("angle", FOLD_START[2])))
+            self._u(p, "u_dry", dry)
+            self._u(p, "u_skirtDry", 4.0 * dry)
+            self._u(p, "u_eat", T["eat"] * feed * max(float(dt), 0.0))
+            self._u(p, "u_inv_nl", tuple(1.0 / v for v in nl))
+            self._u(p, "u_skirt", float(T["skirt"]))
+        self._run("pen", "pen", setup)
+
+    def _pen_uniforms(self, p, unit):
+        """The pen's line for a consumer (the update, the ink): on and bound
+        while it is live, else off and reading nothing."""
+        live = self.pen_live and "pen" in self.pairs
+        self._u(p, "u_penOn", 1.0 if live else 0.0)
+        if live:
+            self._bind(p, unit, self.tex("pen"), self.s_lin, "u_pen")
+        return live
+
     def update_uniforms(self, p, fa):
         """The alive update's extra uniforms (the field sets every stock one)."""
         norm = max(self.f._food_norm(), 1e-4)
@@ -341,6 +411,10 @@ class AliveGL:
         self._u(p, "u_contour", tuple(v * fa for v in ALIVE["contour"]))
         self._u(p, "u_contourGain", float(ALIVE["contourGain"]))
         self._u(p, "u_slope", ALIVE["slope"] * fa)
+        if self._pen_uniforms(p, 5):
+            feed = min(max(float((self.pen_cfg or {}).get("feed", 0.5)), 0.0), 1.0)
+            self._u(p, "u_penFood", tuple(v * feed * norm for v in ALIVE["pen"]["food"]))
+            self._u(p, "u_penLand", ALIVE["pen"]["land"] * feed)
 
     def step_life(self, dt):
         """After the deposit: trail age and the deposit memory. The fields
@@ -617,6 +691,10 @@ class AliveGL:
             self._u(p, "u_fold", float(st.get("fold", 0)))
             self._u(p, "u_foldSide", tuple(float(v) for v in st.get("side", FOLD_START[:2])))
             self._u(p, "u_foldAngle", float(st.get("angle", FOLD_START[2])))
+            # the air pen's line, while it is on the page
+            if self._pen_uniforms(p, 6):
+                self._u(p, "u_penGlow", float(ALIVE["pen"]["glow"]))
+                self._u(p, "u_penClear", float(ALIVE["pen"]["clear"]))
         self._draw("ink", self.ink_out[1], setup)
 
     def ink_blit(self, fbo, w, h):
@@ -675,6 +753,7 @@ class AliveGL:
         self.out = self.ink_out = self.blit_out = None
         for k in self.fresh:
             self.fresh[k] = True
+        self.pen_live, self.pen_until, self.pen_cfg = False, -1.0, None
 
     def _release_programs(self):
         for v in list(self.vao.values()) + list(self.prog.values()):

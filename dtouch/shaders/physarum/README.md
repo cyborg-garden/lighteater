@@ -41,7 +41,9 @@ and GLSL ES 3.00:
 `looks.json` is generated from the Python source of truth by
 `python -m dtouch.physarum_looks`; `tests/test_physarum_gl.py` fails when
 the two drift, so regenerate it whenever `POINTS`, `BUILTIN`, `DEFAULTS` or the
-palette stops change. `tests/test_physarum_gl.py` also lints these files for
+palette stops change. The desktop-only air looks (`AIR_LOOKS`) and the pen's
+look keys (`WEB_SKIP_KEYS`) are left out of it: the page has no hands and no
+pen pass. `tests/test_physarum_gl.py` also lints these files for
 the ES-3.00 rules above and compiles each one under `#version 330 core`.
 
 Changing a uniform name, a texture layout, or the agent texture format here

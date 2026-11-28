@@ -134,12 +134,62 @@ _MODES = {
 # sweep's physarum runs on the CPU fallback (deterministic, no GPU in CI),
 # where such a control is hidden and must be dead; its gate-ON side is
 # checked here, on the engine that draws it (skipped where there is none).
+class _PenHand:
+    """Stands in for the hand tracker on the sweep's clock: one pinching
+    hand drawing a slow loop, a result every frame. No camera, no model."""
+
+    def __init__(self):
+        self.ready, self.error = True, None
+        self._t = None
+
+    def start(self):
+        pass
+
+    def offer(self, frame, t):
+        self._t = t
+        return True
+
+    def poll(self):
+        if self._t is None:
+            return []
+        from hand_fixture import hand_points
+        t, self._t = self._t, None
+        return [(t, [hand_points(0.5 + 0.25 * np.cos(2.4 * t), 0.45 + 0.25 * np.sin(1.9 * t),
+                                 pinch=1.0)])]
+
+    def stop(self, wait=0.0):
+        pass
+
+
+class _PenPhysarum(PhysarumMode):
+    """The GPU rig with a scripted hand: the air pen's knobs act only with
+    a hand writing, so their gate-ON side is measured with one, on the
+    paper the air sigil looks write on."""
+
+    def look_applied(self, cfg):
+        PhysarumMode.look_applied(self, cfg)
+        self.ink_paper = True
+
+    def start(self, host):
+        PhysarumMode.start(self, host)
+        rig = getattr(host, "hand_rig", None)
+        if rig is None:                   # the stub host that only asks for the engine
+            return
+        rig.available = lambda: None
+        rig.make_tracker = _PenHand
+        rig.clock = lambda: shell_mod.time.monotonic()
+
+
 _ENGINE_MODES = {
     "physarum-gl": lambda: PhysarumMode(engine="gl", grid=RES, n=16000,
                                         seed=7, matte="luma"),
+    "physarum-gl-pen": lambda: _PenPhysarum(engine="gl", grid=RES, n=16000,
+                                            seed=7, matte="luma"),
 }
 # attr -> the rig its gate-ON perceptibility is measured on
-ENGINE_GATED = {"ph_fractal": "physarum-gl"}
+ENGINE_GATED = {"ph_fractal": "physarum-gl", "ph_pen_idx": "physarum-gl-pen",
+                "ph_pen_weight": "physarum-gl-pen", "ph_pen_dry": "physarum-gl-pen",
+                "ph_pen_feed": "physarum-gl-pen"}
 
 _render_cache = {}
 
@@ -234,6 +284,15 @@ GATE_ON = {
     # engine-gated (ENGINE_GATED): the mode publishes whether its engine
     # draws the fractal veins; the ON render runs on the GPU rig
     "ph_fractal": {"ph_fractal_ok": True},
+    # the air pen: GPU only, with Hands on, writing in the ink (the
+    # fractal step on paper), the pen down for the three sliders
+    "ph_pen_idx": {"ph_fractal_ok": True, "hands": True, "ph_fractal": 1.0},
+    "ph_pen_weight": {"ph_fractal_ok": True, "hands": True, "ph_fractal": 1.0,
+                      "ph_pen_idx": 1},
+    "ph_pen_dry": {"ph_fractal_ok": True, "hands": True, "ph_fractal": 1.0,
+                   "ph_pen_idx": 1},
+    "ph_pen_feed": {"ph_fractal_ok": True, "hands": True, "ph_fractal": 1.0,
+                    "ph_pen_idx": 1},
 }
 
 # attr -> the state overrides under which a show_when-gated control is HIDDEN.
@@ -252,6 +311,9 @@ GATE_OFF = {
 # is mathematically an identity at every depth; amber's off-white ink moves.
 ON_EXTRA = {
     ("dithergirl", "crush"): {"dg_palette_idx": 1},
+    # the pen's line is a few pixels wide at this size; Dry shows on the
+    # broad brush (it thins and dries the line, and the slime follows)
+    ("physarum", "ph_pen_dry"): {"ph_pen_weight": 1.0},
 }
 
 # Cycle candidates: default first three options; matte cycles skip the

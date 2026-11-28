@@ -33,7 +33,7 @@ import cv2
 import numpy as np
 import pytest
 
-from dtouch.modes.physarum import (FRACTAL_DEFAULT, INK_LOOKS, LOOK_FRACTAL,
+from dtouch.modes.physarum import (AIR_LOOKS, FRACTAL_DEFAULT, INK_LOOKS, LOOK_FRACTAL,
                                    PALETTES_PH, PhysarumMode)
 from dtouch.panelspec import apply_look, visible
 from dtouch.physarum import (BLOOM, FRACTAL, FRACTAL_MIX_FULL, FRACTAL_NL,
@@ -469,7 +469,7 @@ def test_looks_json_exports_the_fractal_tables():
         assert look["fractal_on"] == LOOK_FRACTAL[name] == \
             PhysarumMode.BUILTIN[name]["fractal_on"]
         assert 0.0 < look["fractal_on"] <= 1.0
-    assert set(d["builtin"]) == set(LOOK_FRACTAL)
+    assert set(d["builtin"]) == set(LOOK_FRACTAL) - set(AIR_LOOKS)
     assert d["defaults"]["fractal"] == d["defaults"]["fractal_on"] == FRACTAL_DEFAULT == 0.0
 
 
