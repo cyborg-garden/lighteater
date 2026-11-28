@@ -58,6 +58,7 @@ TIPS = {
                             "diffusion, or ASCII characters.",
     "dithergirl.palette": "The ink and paper colours.",
     "physarum.video_bg": "Show the raw camera picture behind the mold.",
+    "sand.tint": "The sand's colour, by number: 0 white, 1 gold, 2 ochre.",
     "signal.glitch": "The circuit-bent rack: colour bleed, scan drift, bit "
                      "crush and dither. Every signal control acts only while "
                      "this is on.",

@@ -100,6 +100,9 @@ class SandMode:
     accepts_still = False
     blurb = "sand on a\nringing plate"
     release_keys = "".join(COMMAND_KEYS.values())
+    # the commands as data, name -> (key, help); see ParticlesMode.COMMAND_HELP
+    COMMAND_HELP = {"sand.paper": (COMMAND_KEYS["sand.paper"], "Paper"),
+                    "sand.fold": (COMMAND_KEYS["sand.fold"], "Mirror fold 2/4")}
     mattes = list(MATTES)
 
     # Built-in looks, most playable first. "white sand" is the landing and
@@ -122,6 +125,9 @@ class SandMode:
 
     def __init__(self, matte="person", grid=S.SAND["grid"]):
         self.matte_kind = matte
+        # the matte this instance starts on, so describe names it as the default
+        self._UI_DEFAULTS = dict(SandMode._UI_DEFAULTS, sd_matte_idx=(
+            MATTES.index(matte) if matte in MATTES else 0))
         self.grid = tuple(grid)
         self.host = None
         self.mat = None
@@ -228,7 +234,8 @@ class SandMode:
                 Cycle("fold", "sd_fold_idx", list(FOLDS), save_key="fold",
                       tip="Mirror fold (Y): 2 or 4. The half you stand in "
                           "is the one that shows."),
-                Param("sd_tint", save_key="tint"),
+                Param("sd_tint", save_key="tint", lo=0.0,
+                      hi=float(len(TINT_NAMES) - 1)),
             ]),
         ]
 
