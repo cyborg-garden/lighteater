@@ -4,7 +4,10 @@
     "particles": ["particles.fade", "particles.exposure", "particles.curl_amp", "particles.spark", "particles.count"],
     "dithergirl": ["dithergirl.algorithm", "dithergirl.scale", "dithergirl.contrast", "dithergirl.palette"],
     "physarum": ["physarum.gain", "physarum.weave", "physarum.react", "physarum.exposure", "physarum.evolve"],
-    "bender": ["bender.effect", "bender.amount", "bender.sort", "bender.long"]
+    "bender": ["bender.effect", "bender.amount", "bender.sort", "bender.long"],
+    "chrome": ["chrome.melt", "chrome.grow", "chrome.sheen", "chrome.void"],
+    "lag": ["lag.depth", "lag.prism", "lag.layer"],
+    "sand": ["sand.ring", "sand.grain", "sand.plate"]
   },
   "labels": {
     "particles.palette": "Colour",
