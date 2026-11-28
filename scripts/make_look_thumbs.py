@@ -11,11 +11,15 @@ files. le.js reads the index (`lookThumb`, and `thumb` on every look in
 still is shown by name.
 
 Each still is drawn the way the instrument draws: the real mode, headless,
-on the synthetic source, with no window, no camera and no microphone, in a
-temporary folder so no saved look of the owner's is read. The picture is
-the frame after `--frames` frames, by which time the slow modes have
-grown in. This is a build step, run when a built-in look is added or
-changed; nothing is rendered while the instrument runs.
+with no window, no camera and no microphone, in a temporary folder so no
+saved look of the owner's is read. The source is `Scene`, a drawn room with
+a person in it who sways and waves: the plain synthetic blob gave the
+bending and dither looks nothing to work on, and the looks that key on a
+person drew a black frame. The picture is the frame after `--frames`
+frames, by which time the slow modes have grown in. A still that comes out
+nearly black, or nearly the same as another still of its mode, is named at
+the end so it can be looked at. This is a build step, run when a built-in
+look is added or changed; nothing is rendered while the instrument runs.
 """
 import argparse
 import json
@@ -32,8 +36,103 @@ os.environ["LIGHTEATER_ALLOW_MIC"] = "0"
 OUT = os.path.join(ROOT, "dtouch", "gui_static", "shared", "thumbs")
 SIZE = (320, 180)
 RENDER = (640, 360)
-FRAMES = 240
+FRAMES = 300
 QUALITY = 80
+# The same two tests the Stage skin runs on a still before it shows one
+# (parts.js plainStill): a still is "nearly black" under a mean level of
+# DARK, and two "look alike" under a mean difference of SAME, both on a
+# 32x18 colour copy, 0-255.
+DARK = 12
+SAME = 6.0
+
+
+class Scene:
+    """A drawn picture with something in it for every look: a person (head,
+    shoulders and a waving hand, which the person matte finds) in front of
+    a warm wall, a bright window with bars, and shelves of colour blocks.
+    The person sways and a soft light circles the room, so the looks that
+    follow motion have some. The same
+    frame N on every run; cv2-style `read()` like the instrument's sources."""
+
+    def __init__(self, size=RENDER, seed=7):
+        import numpy as np
+        self.w, self.h = int(size[0]), int(size[1])
+        self.name = "scene"
+        self.i = 0
+        w, h = self.w, self.h
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        room = np.zeros((h, w, 3), np.float32)             # BGR
+        room[..., 0] = 60 + 90 * (xx / w)
+        room[..., 1] = 70 + 40 * (yy / h)
+        room[..., 2] = 150 - 70 * (xx / w)
+        window = (xx > w * 0.66) & (xx < w * 0.94) & (yy > h * 0.08) & (yy < h * 0.55)
+        room[window] = (235, 240, 245)
+        room[(np.abs(xx - w * 0.80) < 3) & window] = (40, 40, 50)
+        room[(np.abs(yy - h * 0.31) < 3) & window] = (40, 40, 50)
+        blocks = [(40, 60, 220), (40, 200, 230), (60, 190, 60),
+                  (210, 120, 40), (180, 60, 170), (30, 30, 30)]
+        for row in range(3):
+            y = int(h * (0.15 + 0.22 * row)) + 30
+            room[y:y + 4, int(w * 0.03):int(w * 0.3)] = (30, 40, 60)
+            for k, colour in enumerate(blocks):
+                x = int(w * 0.04) + k * int(w * 0.042) + row * 5
+                tall = 18 + (k * 7 + row * 5) % 12
+                room[y - tall:y, x:x + int(w * 0.034)] = colour
+        room[yy > h * 0.86] = (50, 70, 95)
+        rng = np.random.default_rng(seed)
+        self._room = room + rng.normal(0, 5, (h, w, 1)).astype(np.float32)
+        self._xx, self._yy = xx, yy
+
+    def read(self):
+        import cv2
+        import numpy as np
+        t = self.i / 30.0
+        self.i += 1
+        w, h = self.w, self.h
+        # a soft light that circles the room, as the synthetic source's does
+        lx = w * (0.5 + 0.34 * np.cos(t * 0.9))
+        ly = h * (0.5 + 0.3 * np.sin(t * 1.3))
+        r = 0.16 * min(w, h)
+        glow = 170.0 * np.exp(-((self._xx - lx) ** 2 + (self._yy - ly) ** 2)
+                              / (2.0 * r * r))
+        img = self._room + glow[..., None]
+        skin, shirt, hair = (120, 150, 205), (150, 112, 74), (30, 35, 45)
+        aa = cv2.LINE_AA
+
+        def oval(x, y, rx, ry, angle, colour):
+            cv2.ellipse(img, (int(x), int(y)), (int(rx), int(ry)), angle,
+                        0, 360, colour, -1, aa)
+
+        cx = w * (0.5 + 0.1 * np.sin(t * 0.8))
+        top = h * 0.62
+        body = np.array([[cx - w * 0.21, h], [cx - w * 0.19, top + h * 0.08],
+                         [cx - w * 0.08, top], [cx + w * 0.08, top],
+                         [cx + w * 0.19, top + h * 0.08], [cx + w * 0.21, h]],
+                        np.int32)
+        cv2.fillPoly(img, [body], shirt, aa)
+        cv2.rectangle(img, (int(cx - w * 0.03), int(h * 0.5)),
+                      (int(cx + w * 0.03), int(top) + 6), (102, 128, 174), -1)
+        hx, hy = cx + w * 0.02 * np.sin(t * 0.6), h * 0.38
+        tilt = float(np.degrees(0.06 * np.sin(t * 0.6)))
+        oval(hx, hy - h * 0.03, w * 0.085, h * 0.2, tilt, hair)
+        oval(hx, hy, w * 0.07, h * 0.165, tilt, skin)
+        for side in (-1, 1):
+            oval(hx + side * w * 0.027, hy - h * 0.02, w * 0.009, h * 0.009, 0,
+                 (40, 30, 30))
+            cv2.line(img, (int(hx + side * w * 0.015), int(hy - h * 0.055)),
+                     (int(hx + side * w * 0.04), int(hy - h * 0.06)),
+                     (40, 40, 50), 2, aa)
+        cv2.ellipse(img, (int(hx), int(hy + h * 0.07)),
+                    (int(w * 0.02), int(h * 0.012)), 0, 0, 180, (60, 60, 150), 2, aa)
+        hand_x = cx + w * (0.25 + 0.03 * np.sin(t * 2.0))
+        hand_y = h * (0.5 + 0.06 * np.cos(t * 2.0))
+        cv2.line(img, (int(cx + w * 0.17), int(top + h * 0.1)),
+                 (int(hand_x), int(hand_y + h * 0.08)), shirt, int(w * 0.04), aa)
+        oval(hand_x, hand_y, w * 0.025, h * 0.06, 10, skin)
+        return True, np.clip(img, 0, 255).astype(np.uint8)
+
+    def release(self):
+        pass
 
 
 def slug(name):
@@ -48,14 +147,13 @@ def builtin_looks():
 
 def render(mode_id, look, frames=FRAMES):
     """The output frame of `look` after `frames` frames, as an RGB array."""
-    from dtouch.framesource import SyntheticSource
     from dtouch.modes import mode_by_id
     from dtouch.shell import Host
     cls = mode_by_id(mode_id)
     mode = cls()
     with tempfile.TemporaryDirectory(prefix="lighteater-thumbs-") as tmp:
         try:
-            host = Host(mode, source=SyntheticSource(RENDER), res=RENDER,
+            host = Host(mode, source=Scene(RENDER), res=RENDER,
                         show=False, preset=look, max_frames=frames,
                         fps_cap=30.0,
                         presets_path=os.path.join(tmp, "presets.json"),
@@ -116,6 +214,32 @@ def problems():
     return out
 
 
+def doubtful():
+    """Stills a person could not tell apart: nearly black, or nearly the
+    same as another still of the same mode. Lines of words; none is good."""
+    import numpy as np
+    from PIL import Image
+    out = []
+    for mode_id, entries in sorted(read_index().get("looks", {}).items()):
+        small = {}
+        for name, rel in sorted(entries.items()):
+            try:
+                img = Image.open(os.path.join(OUT, rel)).convert("RGB")
+            except OSError:
+                continue
+            small[name] = np.asarray(img.resize((32, 18), Image.BILINEAR),
+                                     np.float32)
+            if small[name].mean() < DARK:
+                out.append("nearly black: %s / %s" % (mode_id, name))
+        names = list(small)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                if np.abs(small[a] - small[b]).mean() < SAME:
+                    out.append("look alike: %s / %s and %s"
+                               % (mode_id, a, b))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--mode", default=None, help="only this mode")
@@ -172,6 +296,8 @@ def main():
             print("ok    %s" % rel, flush=True)
             write_index(index)
     write_index(index)
+    for line in doubtful():
+        print("look  " + line)
     return 1 if failed else 0
 
 

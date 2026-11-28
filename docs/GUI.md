@@ -103,8 +103,8 @@ The instrument's description has no hero flag, so the heroes per mode
 live in `dtouch/gui_static/shared/hints.json`, with plainer labels and
 option names; `tests/test_gui_static.py` checks every id in it. A mode
 missing from it gets its first three sliders. Stills of the built-in looks
-(`shared/thumbs/`, mapped by `index.json`) are drawn headless from the
-synthetic source by `python scripts/make_look_thumbs.py`. Run it when a
+(`shared/thumbs/`, mapped by `index.json`) are drawn headless from a
+drawn scene by `python scripts/make_look_thumbs.py`. Run it when a
 built-in look changes; `--check` says what is missing.
 
 ## Checking a skin
