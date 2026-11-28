@@ -23,27 +23,44 @@ export const FAVOURITES = {
   physarum: ['veinwork', 'inkblot'],
 };
 
-// The mode's own commands, as moves on the More sheet.
-export const MOVES = {
-  'physarum.burst': 'Burst',
-  'physarum.wave': 'Wave',
-  'physarum.swap': 'Swap',
-  'physarum.random': 'Surprise me',
-  'physarum.depth': 'Depth',
-  'physarum.ink_paper': 'Paper ink',
-  'physarum.ink_fold': 'Mirror fold',
-  'layer.flock': 'Flock',
-  'video_bg.toggle': 'Camera behind',
-  'bender.effect': 'Next bend',
-  'bender.amount': 'Bite',
-  'bender.split': 'Split',
-  'bender.copy': 'Copy runs',
-  'bender.sort': 'Pixel sort',
-  'bender.long': 'Long exposure',
+// The knobs on the stage: the first three of these the stage can draw (a
+// list whose choices are the looks is the look row already). The rest of
+// a mode's main controls wait under Fine tuning. A mode missing here
+// shows the first three the instrument names.
+export const STAGE_HEROES = {
+  physarum: ['physarum.weave', 'physarum.react', 'physarum.exposure'],
+  particles: ['particles.fade', 'particles.curl_amp', 'particles.spark'],
+  dithergirl: ['dithergirl.algorithm', 'dithergirl.palette', 'dithergirl.scale'],
+  bender: ['bender.effect', 'bender.amount', 'bender.sort', 'bender.long'],
 };
 
-// Plainer names, where the instrument's are terse.
+// The mode's own commands, as moves on the More sheet. A command that does
+// what a control on the sheet already does is not a move: the same id, or
+// the control named in REPEATS.
+export const MOVES = {
+  'physarum.burst': 'Burst from you',
+  'physarum.wave': 'Ripple out',
+  'physarum.swap': 'Swap body and field',
+  'physarum.random': 'Shuffle the growth',
+};
+export const REPEATS = {
+  'layer.flock': 'flock',
+  'video_bg.toggle': 'video_bg',
+};
+
+// Plainer names, where the instrument's are terse: a knob says what it
+// changes.
 export const LABELS = {
+  'physarum.gain': 'Speed', 'physarum.weave': 'Vein density',
+  'physarum.react': 'Reacts to you', 'physarum.exposure': 'Brightness',
+  'physarum.evolve': 'Changes by itself',
+  'particles.fade': 'Trail length', 'particles.exposure': 'Glow',
+  'particles.curl_amp': 'Swirl', 'particles.spark': 'Sparks',
+  'particles.count': 'How many',
+  'dithergirl.algorithm': 'Dot pattern', 'dithergirl.scale': 'Detail',
+  'dithergirl.palette': 'Colours',
+  'bender.effect': 'Bend', 'bender.amount': 'How broken',
+  'bender.sort': 'Pixel sort', 'bender.long': 'Motion smear',
   'particles.matte': 'Cut out', 'physarum.matte': 'Cut out', 'dithergirl.matte': 'Cut out',
   'particles.video_bg': 'Camera behind', 'physarum.video_bg': 'Camera behind',
   'particles.video_mix': 'Camera mix', 'physarum.video_mix': 'Camera mix',
@@ -59,8 +76,15 @@ export const LABELS = {
 // Group titles on the More sheet.
 export const GROUPS = {
   signal: 'Glitch rack',
-  output: 'Output',
 };
+
+// Looks whose names read like something else on the stage.
+export const LOOK_NAMES = {
+  menu: 'Fine grain',
+};
+
+// Controls drawn under one of the sheet's switches instead of in a group.
+export const UNDER = { 'global.sens': 'global.audio' };
 
 // Controls that the sheet draws as its own switches, not in a group.
 export const SWITCHES = ['global.record', 'global.audio', 'global.mirror',
@@ -86,13 +110,13 @@ export const SAY = {
   },
   takeOverHint: 'Touch anything to take over',
   handback: 'Hand back',
-  handbackLong: 'Hand back to the agent',
+  handbackLong: 'Hand back to agent',
   takeOver: 'Take over',
   record: 'Record',
   recordHint: 'Saves the clean picture to your recordings folder',
   audio: 'Sound react',
   audioHint: 'The microphone moves the picture',
-  audioNo: 'Needs the microphone. Press A in the LightEater window, or start LightEater with the microphone allowed.',
+  audioNo: 'Sound react needs the microphone on the computer running LightEater. Allow it there: press A in its window, or start it with the microphone allowed.',
   mirror: 'Mirror',
   mirrorHint: 'Flip the camera like a mirror',
   autopilot: 'Let it play',
@@ -104,11 +128,15 @@ export const SAY = {
   skins: 'Other skins',
   stop: 'Stop LightEater',
   stopSure: 'Tap again to stop',
-  keys: 'Space blackout, 0 panic, Esc closes',
+  keys: 'B or Space blackout, 0 panic, Esc closes',
+  glitchOn: 'Glitch rack on',
+  glitchOff: 'Turn off',
+  why: 'Why',
   holding: 'Easing in so the picture does not flash',
   source: {
     synthetic: 'Picture from the test pattern',
     none: 'No camera',
+    noneYet: 'No camera yet',
     noneWhy: 'LightEater opens the camera only when it starts from a terminal, or once camera access is allowed. It keeps checking.',
     file: (name) => 'Picture from ' + name,
     camera: (name) => 'Picture from ' + name,
@@ -120,6 +148,12 @@ export const SAY = {
     'signed-out': ['This page is not signed in', 'Run "lighteater gui" in a terminal for a fresh link.'],
   },
 };
+
+/** A look's name for the page: "bent cam" is "Bent cam", "menu" is
+ *  "Fine grain"; "CCCCCC" stays as it is. */
+export function lookName(name) {
+  return nice(LOOK_NAMES[name] || name);
+}
 
 /** "bent cam" is "Bent cam"; "CCCCCC" stays as it is. */
 export function nice(name) {

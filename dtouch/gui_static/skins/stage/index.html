@@ -23,7 +23,7 @@
     </button>
     <div class="pilot-box">
       <p id="pilot" class="pilot" data-pilot=""><span class="pilot-dot" aria-hidden="true"></span><span class="pilot-text"><span id="pilot-words" class="pilot-words"></span><span id="pilot-hint" class="pilot-hint"></span></span></p>
-      <button id="handback" class="quiet-button" type="button" hidden>Hand back</button>
+      <button id="handback" class="quiet-button" type="button" hidden></button>
       <button id="takeover" class="quiet-button" type="button" hidden>Take over</button>
     </div>
   </header>
@@ -33,12 +33,19 @@
     <img id="preview" class="feed" alt="">
     <span class="sr-only">The live picture</span>
     <button id="rec" class="rec" type="button" hidden aria-label="Recording. Stop recording"><span class="rec-dot" aria-hidden="true"></span><span id="rec-time">0:00</span></button>
-    <p id="notice" class="notice" role="status"></p>
+    <div class="flags">
+      <p id="notice" class="notice" role="status" data-open="false"><span id="notice-words"></span><button id="notice-why" class="flag-action" type="button" hidden></button></p>
+      <p id="glitch" class="notice shown glitch-flag" hidden><span id="glitch-words"></span><button id="glitch-off" class="flag-action" type="button"></button></p>
+    </div>
     <div class="blackout-frame" aria-hidden="true"></div>
   </main>
 
   <section class="deck" aria-label="Play">
-    <div id="looks" class="looks" role="group" aria-label="Looks"></div>
+    <div class="looks-wrap">
+      <div id="looks" class="looks" role="group" aria-label="Looks"></div>
+      <button id="looks-prev" class="looks-step prev" type="button" aria-label="Earlier looks" tabindex="-1" hidden></button>
+      <button id="looks-next" class="looks-step next" type="button" aria-label="More looks" tabindex="-1" hidden></button>
+    </div>
     <div id="heroes" class="heroes" role="group" aria-label="Main controls"></div>
   </section>
 

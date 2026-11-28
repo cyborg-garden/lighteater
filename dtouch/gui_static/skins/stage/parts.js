@@ -59,10 +59,11 @@ function sliderText(c, v) {
   return Math.round(p * 100) + '%';
 }
 
-/** A slider as a wide strip. A mouse click puts the value where it lands;
- *  a finger drags it from where it is, so a stray touch never jumps it. A
- *  double tap puts it back to its default. The range input inside carries
- *  the keyboard and the name for assistive technology. */
+/** A slider as a wide strip. A drag, by finger or mouse, moves the value
+ *  from where it is, so a stray tap or click never jumps it. A double tap
+ *  or double click puts it back to its default. The range input inside
+ *  carries the keyboard and the name for assistive technology; the
+ *  control's tip shows on hover. */
 export function sliderStrip(c, onSet, { compact = false } = {}) {
   const root = el('div', 'strip' + (compact ? ' compact' : ''));
   root.dataset.id = c.id;
@@ -75,6 +76,7 @@ export function sliderStrip(c, onSet, { compact = false } = {}) {
   input.min = c.min; input.max = c.max;
   input.step = (c.step || 0) >= 1 ? c.step : (c.max - c.min) / 100;
   input.setAttribute('aria-label', c.label);
+  if (c.tip) { root.title = c.tip; input.setAttribute('aria-description', c.tip); }
   root.append(fill, label, value, input);
 
   let current = Number(c.value);
@@ -101,15 +103,11 @@ export function sliderStrip(c, onSet, { compact = false } = {}) {
   root.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     const box = root.getBoundingClientRect();
-    start = { x: e.clientX, y: e.clientY, v: current, w: box.width, left: box.left,
-              mouse: e.pointerType === 'mouse', moved: false, id: e.pointerId };
+    start = { x: e.clientX, v: current, w: box.width, moved: false, id: e.pointerId };
     root.setPointerCapture(e.pointerId);
     holding = true;
     root.classList.add('active');
-    if (start.mouse) {
-      input.focus({ preventScroll: true });
-      choose(c.min + clamp((e.clientX - box.left) / box.width, 0, 1) * (c.max - c.min));
-    }
+    if (e.pointerType === 'mouse') input.focus({ preventScroll: true });
     e.preventDefault();
   });
   root.addEventListener('pointermove', (e) => {
@@ -117,11 +115,7 @@ export function sliderStrip(c, onSet, { compact = false } = {}) {
     const dx = e.clientX - start.x;
     if (!start.moved && Math.abs(dx) < 6) return;
     start.moved = true;
-    if (start.mouse) {
-      choose(c.min + clamp((e.clientX - start.left) / start.w, 0, 1) * (c.max - c.min));
-    } else {
-      choose(start.v + (dx / start.w) * (c.max - c.min));
-    }
+    choose(start.v + (dx / start.w) * (c.max - c.min));
   });
   const release = (e) => {
     if (!start || e.pointerId !== start.id) return;
@@ -129,14 +123,13 @@ export function sliderStrip(c, onSet, { compact = false } = {}) {
     start = null;
     holding = false;
     if (document.activeElement !== input) root.classList.remove('active');
-    if (tapped && !e.pointerType.startsWith('mouse')) {
+    if (tapped) {
       const now = performance.now();
       if (now - lastTap < 320) { choose(Number(c.default)); lastTap = 0; } else lastTap = now;
     }
   };
   root.addEventListener('pointerup', release);
   root.addEventListener('pointercancel', release);
-  root.addEventListener('dblclick', () => choose(Number(c.default)));
 
   draw(current);
   input.value = current;
@@ -160,6 +153,7 @@ export function cycleStrip(c, onSet, { compact = false } = {}) {
   root.dataset.type = 'cycle';
   root.setAttribute('role', 'group');
   root.setAttribute('aria-label', c.label);
+  if (c.tip) root.title = c.tip;
   const prev = el('button', 'cycle-step prev');
   prev.type = 'button';
   prev.setAttribute('aria-label', 'Previous ' + c.label.toLowerCase());
@@ -282,7 +276,9 @@ export function choiceRow(c, onSet) {
   };
 }
 
-/** A look as a picture. A look with no still shows its name instead. */
+/** A look as a picture with its name under it. A look with no still shows
+ *  its name on the tile instead; so does one `namePlainStills` finds too
+ *  dark or too like a neighbour's to tell apart. */
 export function lookTile(mode, look, name, onPick) {
   const b = el('button', 'look');
   b.type = 'button';
@@ -290,19 +286,55 @@ export function lookTile(mode, look, name, onPick) {
   b.dataset.lookMode = mode;
   b.setAttribute('aria-label', name);
   b.title = name;
+  const pic = el('span', 'look-pic');
   if (look.thumb) {
     const img = el('img');
     img.alt = '';
     img.decoding = 'async';
     img.width = 160; img.height = 90;
     img.src = look.thumb;
-    b.append(img);
+    pic.append(img);
   } else {
     b.classList.add('named');
-    b.append(el('span', 'look-name', name));
   }
+  pic.append(el('span', 'look-name', name));
+  b.append(pic, el('span', 'look-cap', name));
   b.addEventListener('click', () => onPick(look.name));
   return b;
+}
+
+/** Give the name, not the picture, to each tile in a row whose still is
+ *  nearly black, or nearly the same as one earlier in the row: the first of
+ *  two alike keeps its picture. Both tests run on a 32x18 colour copy, with
+ *  the numbers scripts/make_look_thumbs.py reports by (DARK, SAME). */
+export async function namePlainStills(tiles) {
+  const imgs = await Promise.all(tiles.map((t) => {
+    const img = t.querySelector('img');
+    return img ? img.decode().then(() => img, () => null) : null;
+  }));
+  const seen = [];
+  imgs.forEach((img, i) => {
+    const v = img && smallPrint(img);
+    if (!v) return;
+    const mean = v.reduce((a, x) => a + x, 0) / v.length;
+    const alike = seen.some((p) => p.reduce((a, x, k) => a + Math.abs(x - v[k]), 0) / v.length < 6);
+    seen.push(v);
+    if (mean < 12 || alike) tiles[i].classList.add('named');
+  });
+}
+
+function smallPrint(img) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 32; c.height = 18;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, 32, 18);
+    const d = g.getImageData(0, 0, 32, 18).data;
+    const v = [];
+    for (let i = 0; i < d.length; i += 4) v.push(d[i], d[i + 1], d[i + 2]);
+    return v;
+  } catch (e) { return null; }
 }
 
 /** A button that ignores a tap that was really a scroll or a drag, or one

@@ -4,9 +4,9 @@
 
 import { connect } from '/gui/shared/le.js';
 import { el, icon, sliderStrip, cycleStrip, switchRow, choiceRow, lookTile,
-  steadyTap } from './parts.js';
-import { MODES, AUTO_TILE, FAVOURITES, MOVES, GROUPS, LABELS, SWITCHES, UNSHOWN,
-  SAY, nice, replyWords } from './words.js';
+  namePlainStills, steadyTap } from './parts.js';
+import { MODES, AUTO_TILE, FAVOURITES, STAGE_HEROES, MOVES, REPEATS, GROUPS, LABELS,
+  SWITCHES, UNDER, UNSHOWN, SAY, nice, lookName, replyWords } from './words.js';
 
 const $ = (id) => document.getElementById(id);
 const body = document.body;
@@ -31,8 +31,12 @@ $('drawer-close').append(icon('close'));
 $('home-close').append(icon('close'));
 $('home-title').textContent = SAY.heading;
 $('home-first').textContent = SAY.firstRun;
-$('handback').textContent = SAY.handback;
+$('handback').append(el('span', 'handback-short', SAY.handback),
+  el('span', 'handback-long', SAY.handbackLong));
 $('handback').setAttribute('aria-label', SAY.handbackLong);
+$('glitch-words').textContent = SAY.glitchOn;
+$('glitch-off').textContent = SAY.glitchOff;
+$('notice-why').textContent = SAY.why;
 $('takeover').textContent = SAY.takeOver;
 $('keys-line').textContent = SAY.keys;
 $('skins-link').textContent = SAY.skins;
@@ -56,12 +60,17 @@ function drawFrame(img) {
   paint.fillRect(0, 0, cw, ch);
   if (!f || !f.naturalWidth) return;
   const iw = f.naturalWidth, ih = f.naturalHeight;
-  // fill the screen, unless that would cut away a lot of the picture
-  const off = (cw / ch) / (iw / ih);
-  const cover = off > 0.74 && off < 1.36;
-  const k = cover ? Math.max(cw / iw, ch / ih) : Math.min(cw / iw, ch / ih);
+  // fill the screen, but never cut away more than a quarter of the
+  // picture's width or height; what is left over shows a dim copy
+  const fit = Math.min(cw / iw, ch / ih), fill = Math.max(cw / iw, ch / ih);
+  const k = Math.min(fill, fit * 1.33);
   const w = iw * k, h = ih * k;
   paint.imageSmoothingQuality = 'high';
+  if (k < fill - 1e-6) {
+    paint.globalAlpha = 0.28;
+    paint.drawImage(f, (cw - iw * fill) / 2, (ch - ih * fill) / 2, iw * fill, ih * fill);
+    paint.globalAlpha = 1;
+  }
   paint.drawImage(f, (cw - w) / 2, (ch - h) / 2, w, h);
 }
 
@@ -203,12 +212,33 @@ function modeTile(id, title, blurb, pic, act) {
 function buildLooks(model) {
   lookTiles = new Map();
   const tiles = ordered(model.mode.id, model.looks).map((l) => {
-    const t = lookTile(model.mode.id, l, nice(l.name), pickLook);
+    const t = lookTile(model.mode.id, l, lookName(l.name), pickLook);
     lookTiles.set(l.name, t);
     return t;
   });
   $('looks').replaceChildren(...tiles);
   $('looks').scrollLeft = 0;
+  rowEnds();
+  namePlainStills(tiles);
+}
+
+// the look row says when there is more of it either side
+function rowEnds() {
+  const row = $('looks');
+  const more = row.scrollWidth - row.clientWidth > 2;
+  row.dataset.left = String(more && row.scrollLeft > 2);
+  row.dataset.right = String(more && row.scrollLeft < row.scrollWidth - row.clientWidth - 2);
+  $('looks-prev').hidden = row.dataset.left !== 'true';
+  $('looks-next').hidden = row.dataset.right !== 'true';
+}
+$('looks').addEventListener('scroll', rowEnds, { passive: true });
+new ResizeObserver(rowEnds).observe($('looks'));
+for (const [id, d] of [['looks-prev', -1], ['looks-next', 1]]) {
+  $(id).append(icon(d < 0 ? 'prev' : 'next'));
+  $(id).addEventListener('click', () => {
+    const row = $('looks');
+    row.scrollBy({ left: d * row.clientWidth * 0.8, behavior: 'smooth' });
+  });
 }
 
 function heroPiece(c, compact) {
@@ -223,8 +253,10 @@ function heroPiece(c, compact) {
 function buildHeroes(model) {
   const lookNames = new Set(model.looks.map((l) => l.name));
   // a list whose choices are the looks themselves is already the tile row
-  const heroes = model.heroes.filter((c) => !(c.options && c.options.length
-    && c.options.every((o) => lookNames.has(String(o.value)))));
+  const usable = (c) => c && !c.locked && !(c.options && c.options.length
+    && c.options.every((o) => lookNames.has(String(o.value))));
+  const chosen = (STAGE_HEROES[model.mode.id] || []).map((id) => model.byId[id]);
+  const heroes = (chosen.some(usable) ? chosen : model.heroes).filter(usable).slice(0, 3);
   $('heroes').replaceChildren(...heroes.map((c) => keep(c.id, heroPiece(c, false))));
 }
 
@@ -244,11 +276,20 @@ function buildSheet(model) {
     row.input.id = name;
     row.baseHint = hint;
     rows.push(keep(id, row));
+    // a control that belongs to this switch sits right under it
+    for (const [under, of] of Object.entries(UNDER)) {
+      const c = model.byId[under];
+      if (of === id && c && c.type === 'slider' && !c.locked) {
+        rows.push(keep(c.id, sliderStrip(c, set, { compact: true })));
+      }
+    }
   }
   $('switches').replaceChildren(...rows);
 
-  // the mode's moves
-  const moves = model.commands.map((c) => {
+  // the mode's moves; a command that repeats a control on the sheet is not one
+  const repeats = (c) => model.byId[c.name]
+    || (REPEATS[c.name] && model.byId[model.mode.id + '.' + REPEATS[c.name]]);
+  const moves = model.commands.filter((c) => !repeats(c)).map((c) => {
     const b = el('button', 'move', MOVES[c.name] || nice(c.label));
     b.type = 'button';
     b.dataset.command = c.name;
@@ -260,7 +301,7 @@ function buildSheet(model) {
 
   // everything else, folded away
   const heroIds = new Set([...$('heroes').querySelectorAll('[data-id]')].map((n) => n.dataset.id));
-  const skip = new Set([...SWITCHES, ...UNSHOWN, ...heroIds]);
+  const skip = new Set([...SWITCHES, ...Object.keys(UNDER), ...UNSHOWN, ...heroIds]);
   const groups = [];
   for (const g of model.groups) {
     const controls = g.controls.filter((c) => !skip.has(c.id) && !c.locked);
@@ -291,6 +332,7 @@ function values() {
     const vis = le.visible[id];
     for (const p of list) p.update(v, vis);
   }
+  glitchFlag();
 }
 
 // ------------------------------------------------------------ status
@@ -306,8 +348,8 @@ function status(s) {
   body.dataset.mode = s.mode;
   const title = (le.surface && le.surface.modes[s.mode] && le.surface.modes[s.mode].title) || s.mode_title;
   $('mode-name').textContent = title || 'LightEater';
-  $('look-name').textContent = s.look ? nice(s.look) : '';
-  $('mode-button').setAttribute('aria-label', 'Mode: ' + title + '. Look: ' + nice(s.look) + '. Choose another mode');
+  $('look-name').textContent = s.look ? lookName(s.look) : '';
+  $('mode-button').setAttribute('aria-label', 'Mode: ' + title + '. Look: ' + lookName(s.look) + '. Choose another mode');
 
   for (const [name, t] of lookTiles) {
     const on = name === s.look;
@@ -349,7 +391,11 @@ function status(s) {
 
   const holding = (s.waiting_changes && s.waiting_changes.length)
     || (s.flash_limiter && s.flash_limiter.active);
-  notice(holding ? SAY.holding : warn ? SAY.source.none + ' yet' : '');
+  notice(holding ? SAY.holding : warn ? SAY.source.noneYet : '',
+    !holding && warn ? SAY.source.noneWhy : '');
+
+  landed(s);
+  glitchFlag();
 
   // the window's own home menu opened: this page shows its home too
   if (s.menu_open && !homeWasOpen && body.dataset.view !== 'home') openHome();
@@ -378,14 +424,58 @@ function tick() {
 }
 setInterval(tick, 1000);
 
-let noticeText = '';
-function notice(text) {
-  if (text === noticeText) return;
-  noticeText = text;
+// a short line on the picture; `why`, when given, is one tap away
+let noticeText = '', noticeWhy = '';
+function notice(text, why = '') {
+  if (text === noticeText && why === noticeWhy) return;
   const n = $('notice');
-  if (text) n.textContent = text;
+  if (why !== noticeWhy || !text) n.dataset.open = 'false';
+  noticeText = text;
+  noticeWhy = why;
+  if (text) {
+    $('notice-words').textContent = n.dataset.open === 'true' ? text + '. ' + why : text;
+    $('notice-why').hidden = !why || n.dataset.open === 'true';
+  }
   n.classList.toggle('shown', !!text);
 }
+$('notice-why').addEventListener('click', () => {
+  $('notice').dataset.open = 'true';
+  $('notice-words').textContent = noticeText + '. ' + noticeWhy;
+  $('notice-why').hidden = true;
+});
+
+// ------------------------------------------------------------ the glitch rack
+// The rack is shared by every mode, and a look that does not name it leaves
+// it as it was, so after a look that turns it on, every other look would
+// come out through it. A look or mode picked here brings the rack with it:
+// on for a look that asks for it, off for any other. When something else
+// leaves it on where the look did not ask, the stage says so.
+
+let wanted = null;               // { mode, look (null: whatever it opens on), at }
+
+function asks(mode, look) {
+  const m = le.surface && le.surface.modes[mode];
+  const row = m && (m.looks || []).find((l) => l.name === look);
+  return !!(row && row.glitch);
+}
+
+function landed(s) {
+  if (!wanted) return;
+  if (performance.now() - wanted.at > 8000) { wanted = null; return; }
+  if (s.mode !== wanted.mode || (wanted.look !== null && s.look !== wanted.look)) return;
+  wanted = null;
+  if (!le.surface || !le.surface.shared || !le.surface.shared.params
+      || !le.surface.shared.params['signal.glitch']) return;
+  const want = asks(s.mode, s.look);
+  if (!!le.values['signal.glitch'] !== want) le.set('signal.glitch', want);
+}
+
+function glitchFlag() {
+  const s = le.state;
+  const on = !!le.values['signal.glitch'] && !!s && !asks(s.mode, s.look);
+  $('glitch').hidden = !on;
+}
+$('glitch-off').addEventListener('click', () => le.set('signal.glitch', false));
 
 let saidTimer = null;
 function say(text) {
@@ -438,6 +528,7 @@ async function retry() {
 // ------------------------------------------------------------ choosing
 
 function pickLook(name) {
+  if (le.state) wanted = { mode: le.state.mode, look: name, at: performance.now() };
   const t = lookTiles.get(name);
   if (t && t.getAttribute('aria-pressed') !== 'true') {
     t.dataset.pending = 'true';
@@ -450,6 +541,8 @@ function pickMode(id) {
   closeHome();
   const s = le.state;
   if (s && s.pilot === 'auto') le.set('global.autopilot', false);
+  wanted = { mode: id, look: null, at: performance.now() };
+  if (s && s.mode === id) landed(s);
   if (!s || s.mode !== id) le.mode(id);
 }
 
@@ -498,14 +591,30 @@ $('home-close').addEventListener('click', closeHome);
 // ------------------------------------------------------------ the More sheet
 
 const drawer = $('drawer');
+// the layouts where the picture fills the page (stage.css says the same)
+const filled = window.matchMedia('(min-width: 900px) and (min-height: 560px), '
+  + '(orientation: landscape) and (max-height: 559px)');
+
+// On a phone held upright the sheet starts under the picture, so what it
+// changes stays in sight; a picture too tall for that leaves the sheet half
+// the screen.
+function placeDrawer() {
+  if (filled.matches) { drawer.style.top = ''; return; }
+  // the picture's height with the sheet open: stage.css, body[data-sheet="open"] .screen
+  const picture = Math.min(window.innerWidth * 0.5625, window.innerHeight * 0.42);
+  const under = document.querySelector('.top').getBoundingClientRect().bottom + picture;
+  drawer.style.top = Math.round(Math.min(under, window.innerHeight * 0.5)) + 'px';
+}
+
 function openDrawer() {
+  body.dataset.sheet = 'open';
+  placeDrawer();
   drawer.hidden = false;
   scrim.hidden = false;
   drawer.classList.add('opening');
   requestAnimationFrame(() => requestAnimationFrame(() => drawer.classList.remove('opening')));
   app.inert = true;
   $('more').setAttribute('aria-expanded', 'true');
-  body.dataset.sheet = 'open';
   $('drawer-close').focus({ preventScroll: true });
   settle();
 }
@@ -523,6 +632,7 @@ function closeDrawer() {
 }
 
 $('more').addEventListener('click', openDrawer);
+window.addEventListener('resize', () => { if (!drawer.hidden) placeDrawer(); });
 $('drawer-close').addEventListener('click', closeDrawer);
 scrim.addEventListener('click', closeDrawer);
 
@@ -574,16 +684,32 @@ steadyTap($('rec'), quiet, () => le.set('global.record', false));
 $('handback').addEventListener('click', () => le.handback());
 $('takeover').addEventListener('click', () => le.set('global.autopilot', false));
 
+// how focus last moved: a pointer pressing something, or keys walking to it
+let movedBy = 'pointer';
+document.addEventListener('pointerdown', () => { movedBy = 'pointer'; }, true);
+document.addEventListener('keydown', (e) => {
+  if (/^(Tab|Arrow)/.test(e.key)) movedBy = 'keys';
+}, true);
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!drawer.hidden) { closeDrawer(); e.preventDefault(); } else if (body.dataset.view === 'home') { closeHome(); e.preventDefault(); }
     return;
   }
-  if (e.metaKey || e.ctrlKey || e.altKey || body.dataset.view === 'home' || !drawer.hidden) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || body.dataset.view === 'home'
+      || !drawer.hidden) return;
   const t = e.target;
-  const typing = t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName);
-  if (e.key === '0' && !typing) { panic(); e.preventDefault(); }
-  if (e.key === ' ' && (t === document.body || t === canvas)) { blackout(); e.preventDefault(); }
+  // typing means a field that takes letters: a knob, a switch or a button
+  // with focus is not one
+  const typing = t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable
+    || (t.tagName === 'INPUT' && !/^(range|checkbox|radio|button)$/.test(t.type)));
+  if (typing) return;
+  // Space still presses a button the keyboard went to; one a pointer
+  // pressed has done its job, and Space is Blackout again
+  const pressable = t && t.closest && t.closest('button, a, summary, [role="switch"]');
+  const keyed = pressable && movedBy === 'keys';
+  if (e.key === '0') { panic(); e.preventDefault(); }
+  else if (e.key === 'b' || e.key === 'B' || (e.key === ' ' && !keyed)) { blackout(); e.preventDefault(); }
 });
 
 // ------------------------------------------------------------ a quiet stage (wide screens)
@@ -602,7 +728,7 @@ function wake() {
 for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) {
   document.addEventListener(type, wake, { passive: true });
 }
-for (const sel of ['.top', '.deck', '.safety', '.more-button']) {
+for (const sel of ['.top', '.deck', '.safety', '.more-button', '.flags']) {
   for (const n of document.querySelectorAll(sel)) {
     n.addEventListener('pointerenter', () => { overChrome = true; });
     n.addEventListener('pointerleave', () => { overChrome = false; });
