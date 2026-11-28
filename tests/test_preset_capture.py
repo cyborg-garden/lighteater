@@ -55,10 +55,11 @@ def test_capture_produces_v1_compatible_flat_keys_plus_nested_signal():
     # MOTION stays flat (mode-owned); SIGNAL nests (shell rack, DESIGN.md §2.4)
     for key in ("flock", "cohere", "align", "separate"):
         assert key in cfg, key
-    # incl. the §4.1 dither-quality controls (pixel/bits/gamma/bias)
-    assert set(cfg["signal"]) == {"glitch", "dither", "pixel", "bits", "gamma",
-                                  "bias", "chroma", "drift", "crush",
-                                  "scanlines"}
+    # incl. the §4.1 dither-quality controls (pixel/bits/gamma/bias) and
+    # MOSH's row and knobs (dtouch.mosh)
+    assert set(cfg["signal"]) == {"glitch", "mosh", "melt", "hold", "dither",
+                                  "pixel", "bits", "gamma", "bias", "chroma",
+                                  "drift", "crush", "scanlines"}
     # save=False widgets stay out
     for key in ("record", "mirror", "res", "res_idx"):
         assert key not in cfg
@@ -83,6 +84,25 @@ def test_capture_apply_round_trips_to_identical_state():
     other = _ui()
     _apply(other, cfg)
     assert _state(other) == _state(ui)
+
+
+def test_a_look_saved_with_mosh_off_turns_mosh_off_when_recalled():
+    """Mosh is saved like Glitch: a look carries it, so recalling a look
+    saved with Mosh off turns a running tear off, and one saved on turns it
+    back on with its Melt and Hold."""
+    ui = _ui()
+    clean = capture_look(ui, ui.spec)
+    assert clean["signal"]["mosh"] == "off"
+    ui.mosh_idx = 2
+    ui.mosh_melt, ui.mosh_hold = 2.6, 4.0
+    torn = capture_look(ui, ui.spec)
+    assert torn["signal"]["mosh"] == "shatter"
+    _apply(ui, clean)
+    assert ui.mosh_idx == 0
+    _apply(ui, torn)
+    assert ui.mosh_idx == 2
+    assert ui.mosh_melt == pytest.approx(2.6)
+    assert ui.mosh_hold == pytest.approx(4.0)
 
 
 # ---------- apply semantics ----------
