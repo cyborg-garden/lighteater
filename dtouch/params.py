@@ -90,6 +90,8 @@ NEEDS = {
     "signal.drift": "signal.glitch",
     "signal.crush": "signal.glitch",
     "signal.scanlines": "signal.glitch",
+    "signal.melt": "signal.mosh",
+    "signal.hold": "signal.mosh",
     "global.sens": "global.audio",
     "global.hand_knobs": "global.hands",
     "physarum.pen": "global.hands",
