@@ -386,6 +386,25 @@ def test_a_moving_dot_carves_at_melt_0_3():
     assert d("tight", "move") > FLOOR
 
 
+@pytest.mark.parametrize("fold_idx", [0, 1, 2])
+def test_metal_cut_by_the_frame_ends_round_not_straight(fold_idx):
+    """A performer whose head and shoulders run off the top of the frame:
+    the metal fades out toward the picture's edge rather than ending in a
+    hard straight line along it, with the fold off and on."""
+    big = cv2.resize(_big_body(lift=0.3)[0], (320, 180))
+    m = _mode(res=(384, 216), cr_fold_idx=fold_idx)
+    try:
+        out = _run(m, [big] * 45)[-1]
+    finally:
+        m.stop()
+    lum = _lum(out)
+    cols = lum[:, :].max(axis=0) > 0.02          # columns the body crosses
+    edge = float(lum[0:2, cols].mean())
+    inside = float(lum[12:30, cols].mean())
+    assert inside > 0.02, "the body did reach the top"
+    assert edge < 0.25 * inside, (edge, inside)
+
+
 def test_motion_makes_ripples_and_stillness_makes_none():
     m = _mode()
     try:
