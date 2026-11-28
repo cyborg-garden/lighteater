@@ -115,6 +115,15 @@ CHROME = {
     # over a few frames at least
     "grow_breath": 0.1, "grow_breath_hz": 0.1, "grow_crawl_hz": 0.012,
     "grow_bass": 0.3, "grow_rise_per_s": 4.0, "grow_fall_per_s": 3.0,
+    # a piece of growth that touches no body and covers fewer than
+    # `grow_loose_area` sim texels (over `grow_loose_level`) floats free:
+    # a ring or a dash, so it fades out. Bigger pieces stay, so the
+    # creature keeps its outer shapes
+    "grow_loose_area": 400.0, "grow_loose_level": 0.2,
+    # a spine's width varies along the rim by this share of its width, so
+    # a spine rooted along a stretch of straight rim ends in uneven points,
+    # not one flat end
+    "grow_ragged": 0.6,
     # Grow turned to 0 draws the spines back at this rate (a second)
     "grow_drain_per_s": 1.2,
 }
@@ -245,6 +254,33 @@ def signed_distance(metal, level=0.5, table=None):
     sd = cv2.GaussianBlur(d_out - d_in, (0, 0), 0.8)
     scale = SIM_W / float(SD_W) / cap
     return np.clip(sd * scale, -1.0, 1.0).astype(np.float32)
+
+
+def loose_keep(grow, sd, table=None):
+    """Where the growth may stay, SD_W x SD_H float32: 0 on each small
+    piece of `grow` (the growth field, any size) that floats free of the
+    body, 1 elsewhere. `sd` is signed_distance's field; the body is where
+    it is within 3 sim texels of the rim. A piece is small under
+    `grow_loose_area` sim texels."""
+    t = CHROME if table is None else table
+    g = np.asarray(grow, np.float32)
+    if g.shape != (SD_H, SD_W):
+        g = cv2.resize(g, (SD_W, SD_H), interpolation=cv2.INTER_AREA)
+    keep = np.ones((SD_H, SD_W), np.float32)
+    grown = g > t["grow_loose_level"]
+    if not grown.any():
+        return keep
+    body = np.asarray(sd, np.float32) * t["grow_sd_max"] < 3.0
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(
+        (grown | body).astype(np.uint8), connectivity=8)
+    rooted = np.zeros(n, bool)
+    rooted[np.unique(lab[body])] = True
+    scale = (SIM_W / float(SD_W)) * (SIM_H / float(SD_H))
+    small = stats[:, cv2.CC_STAT_AREA] * scale < t["grow_loose_area"]
+    loose = small & ~rooted
+    loose[0] = False                     # the background
+    keep[loose[lab]] = 0.0
+    return keep
 
 
 def per_step(keep_per_s, step_s):

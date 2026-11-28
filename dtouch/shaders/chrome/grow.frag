@@ -6,16 +6,20 @@
 // bent by a slow curl, a droop and the motion) toward the body, stepping
 // by its signed distance, so it lands on the rim. Spines root where the
 // rim crosses the edges of a slowly drifting cell pattern: a texel is
-// metal when it lands within the spine's half width of an edge, and the
-// width narrows to a point at the spine's length. Each spine has its own
-// length, which grows and draws back slowly. The host prepends flow.glsl
-// (u_flow, u_energy, flowAt, flowEnergy).
+// metal when it lands within the spine's half width of that crossing,
+// measured along the rim, and the width narrows to a point at the spine's
+// length and before the picture's edge. Each spine has its own length,
+// which grows and draws back slowly. Small pieces the host finds floating
+// free of the body (u_keep) fade out. The host prepends flow.glsl (its
+// samplers u_flow, u_energy and u_charge; this pass reads flowAt and
+// flowEnergy).
 in vec2 v_uv;
 layout(location = 0) out vec4 o_grow;
 
 uniform sampler2D u_grow;    // the last frame's growth
 uniform sampler2D u_sd;      // r: signed distance to the body / u_sdMax, < 0 inside
 uniform sampler2D u_state;   // r: the metal's height; spines root only in metal
+uniform sampler2D u_keep;    // r: 0 where a small piece of last frame's growth floats free
 uniform vec2 u_texel;        // one sim texel in uv
 uniform float u_sdMax;       // texels the signed distance spans
 uniform float u_reach;       // the longest spine, texels; 0 grows nothing
@@ -33,9 +37,11 @@ uniform float u_crawl;       // the crawl's clock, cycles
 uniform float u_rise;        // the most the growth rises this frame
 uniform float u_fall;        // the most it falls this frame
 uniform float u_root;        // the metal height a spine needs to root in (the void's)
+uniform float u_ragged;      // how unevenly a spine's width runs along the rim, a share of u_width
 
 const float TAU = 6.2831853;
 const int STEPS = 18;
+const float SHEET = 0.35;
 
 float sdAt(vec2 uv) { return texture(u_sd, uv).r * u_sdMax; }
 
@@ -62,6 +68,15 @@ vec2 outward(vec2 uv) {
   vec2 n = vec2(sdAt(uv + vec2(t.x, 0.0)) - sdAt(uv - vec2(t.x, 0.0)),
                 sdAt(uv + vec2(0.0, t.y)) - sdAt(uv - vec2(0.0, t.y)));
   return n / max(length(n), 1e-4);
+}
+
+// smooth value noise, 0..1, about one feature per unit
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i).x, hash2(i + vec2(1.0, 0.0)).x, f.x),
+             mix(hash2(i + vec2(0.0, 1.0)).x, hash2(i + vec2(1.0, 1.0)).x, f.x), f.y);
 }
 
 // a cell's point, drifting slowly about the cell's middle
@@ -121,9 +136,10 @@ void main() {
         }
       }
       float across = abs(dot(c - 0.5 * (a + b), normalize(b - a))) * u_cell;
+      vec2 root = px * t;
+      vec2 nr = outward(root);
       // the spine's own nature, the same from either side of its edge
       vec2 h = hash2(ca + cb + 0.37 * abs(ca - cb));
-      vec2 root = px * t;
       float surge = flowEnergy(root);
       // each spine grows and draws back on its own slow cycle; recent
       // motion wakes it
@@ -133,20 +149,39 @@ void main() {
                 * (1.0 + u_breath * sin(TAU * (u_phase + h.x)))
                 * (1.0 + u_surge * surge);
       float q = s / max(len, 1e-3);
-      float w = u_width * (0.75 + 0.5 * h.x) * sqrt(max(1.0 - q, 0.0));
-      float r = across / max(w, 1e-3);
+      // the spine narrows to a point at its length, and to a point before
+      // the picture's edge too, so fold.frag's fade at the edge never
+      // slices it into a flat-ended stub
+      vec2 e0 = min(v_uv, 1.0 - v_uv);
+      float w = u_width * (0.75 + 0.5 * h.x) * sqrt(max(1.0 - q, 0.0))
+              * smoothstep(0.02, 0.12, min(e0.x, e0.y));
+      // the distance from the spine's middle along the rim: the distance
+      // to the edge, shifted unevenly along the rim, over the sine of the
+      // angle between edge and rim (at least SHEET). An edge lying along
+      // a straight rim would otherwise grow one wide sheet that ends in a
+      // flat line, a brick; this way it grows a few uneven points
+      float along = abs(across + u_ragged * u_width * (vnoise(px / 5.0) - 0.5))
+                  / max(abs(dot(normalize(b - a), vec2(-nr.y, nr.x))), SHEET);
+      float r = along / max(w, 1e-3);
       float tube = sqrt(max(1.0 - r * r, 0.0));
       // the metal a few texels in from where it lands (the rim itself is
       // where the metal thins out): spines root only in metal that shows,
       // so none floats free of a limb too thin to see. They fade a few
       // texels into the body, so they never stud its middle, and away
       // from the picture's edge, where fold.frag fades the metal out
-      float metal = texture(u_state, root - outward(root) * 5.0 * t).r;
+      float metal = texture(u_state, root - nr * 5.0 * t).r;
       vec2 e = min(root, 1.0 - root);
+      // a spine thinner than about 1.5 texels ends there rather than
+      // crumbling into dashes under the shade
       g = tube * mix(1.0, 0.8, min(q, 1.0)) * step(0.001, len)
         * smoothstep(u_root, u_root + 0.08, metal)
         * (1.0 - smoothstep(2.0, 6.0, -sd0))
-        * smoothstep(0.05, 0.11, min(e.x, e.y));
+        * smoothstep(0.05, 0.11, min(e.x, e.y))
+        * smoothstep(1.0, 2.0, w);
+      // a small piece the host found floating free of the body last
+      // frame (where neighbouring walks land on different edges) fades
+      // out instead of drifting about as a ring or a dash
+      g *= texture(u_keep, v_uv).r;
     }
   }
   // a spine fades in and draws back over a few frames at least, so a

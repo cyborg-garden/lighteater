@@ -1033,21 +1033,103 @@ def test_an_empty_room_is_black_with_growth(look):
     assert max(float(f.max()) for f in frames) <= 2.0
 
 
+def _with_thread(frame):
+    """The performer and, off to one side, a loose thread 2 pixels wide: in
+    the matte, but too thin to show as metal."""
+    f = frame.copy()
+    cv2.line(f, (250, 30), (290, 130), (200, 200, 200), 2)
+    return f
+
+
 @pytest.mark.parametrize("look", GROW_LOOKS)
-def test_growth_stays_rooted_to_the_body(look):
-    """No metal floats free: everything lit lies within the longest reach
-    (with its surge) of the body."""
-    m = _mode(look=look, cr_fold_idx=0)
+def test_growth_roots_only_in_metal_that_shows(look):
+    """A thread the matte sees but the metal does not show grows nothing:
+    no spines float around something the viewer cannot see."""
+    f, _ = body(cx=0.3)
+    m = _mode(look=look, res=(384, 216), cr_fold_idx=0)
     try:
-        frames = _run(m, _waving(int(6 / DT), speed=8.0))
+        _run(m, [_with_thread(f)] * int(5 / DT))
+        grow = m.gl.fields()["grow"]
     finally:
         m.stop()
-    _, mask = body()
-    reach = C.grow_reach(1.0, 1.0, bass=0.0, stir=1.0) * (1.0 + C.CHROME["grow_surge"])
-    pad = int(math.ceil(reach * RES[0] / C.SIM_W)) + 6
-    near = cv2.dilate(cv2.resize(mask, RES), np.ones((2 * pad + 1, 2 * pad + 1), np.uint8))
-    stray = (_lum(frames[-1]) > 8.0 / 255) & (near < 0.5)
-    assert float(stray.mean()) < 0.002, float(stray.mean())
+    # the sim's right quarter: the thread, and out of the performer's reach
+    near = grow[:230, 360:]
+    assert int((near > 0.3).sum()) < 20, int((near > 0.3).sum())
+
+
+def _loose_bits(m, rgb):
+    """Lit pixels in small pieces (under `grow_loose_area`) of the picture
+    that touch no body: rings, dashes and broken-off tips floating free."""
+    lit = (_lum(rgb) > 0.04).astype(np.uint8)
+    h, w = lit.shape
+    sd = cv2.resize(C.signed_distance(m.arrived, 0.15), (w, h))
+    body_ = sd * C.CHROME["grow_sd_max"] < 3.0
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(lit, connectivity=8)
+    free = np.ones(n, bool)
+    free[np.unique(lab[body_ & (lit > 0)])] = False
+    free &= stats[:, cv2.CC_STAT_AREA] < C.CHROME["grow_loose_area"]
+    free[0] = False
+    return int(((lit > 0) & free[lab]).sum())
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+def test_growth_leaves_few_loose_bits(look):
+    """Rings, dashes and broken-off tips floating free of the waving
+    performer stay rare: on average under 300 lit pixels of 130 000 a
+    frame (the growth before this rule left 500 and more). Big outer
+    shapes may stand off the body: they read as the creature's wings."""
+    m = _mode(look=look, res=(C.SIM_W, C.SIM_H), cr_fold_idx=0)
+    bits, grown = [], 0.0
+    try:
+        for i, f in enumerate(_waving(int(8 / DT), speed=8.0)):
+            out = m.step(f, None, DT).astype(np.float32)
+            if i >= FPS and i % 3 == 0:
+                bits.append(_loose_bits(m, out))
+                grown = max(grown, _grown(m))
+    finally:
+        m.stop()
+    assert grown > 0.01, "the growth did grow"
+    assert float(np.mean(bits)) < 300.0, float(np.mean(bits))
+
+
+def _low_arm():
+    """A forearm across the lower picture, its underside a little above the
+    bottom edge, and a fist: the usual webcam framing of a raised arm."""
+    m = np.zeros((180, 320), np.float32)
+    cv2.rectangle(m, (0, 112), (230, 156), 1.0, -1)
+    cv2.circle(m, (225, 100), 30, 1.0, -1)
+    img = 18 + (200 - 18) * m
+    return cv2.cvtColor(img.astype(np.uint8), cv2.COLOR_GRAY2BGR)
+
+
+def _tip_widths(lit, top):
+    """How wide each piece of metal is at its lowest row, below row `top`:
+    a spine ends in a point (a pixel or three), a stub cut flat ends as
+    wide as the spine."""
+    n, lab = cv2.connectedComponents(lit[top:].astype(np.uint8), connectivity=8)
+    widths = []
+    for i in range(1, n):
+        ys = np.where(lab == i)[0]
+        widths.append(int((ys == ys.max()).sum()))
+    return widths
+
+
+@pytest.mark.parametrize("look", GROW_LOOKS)
+@pytest.mark.parametrize("fold_idx", [0, 1])
+def test_spines_taper_before_the_picture_edge(look, fold_idx):
+    """Spines that grow toward the bottom edge narrow to a point before it,
+    so the frame never slices them into flat-ended stubs."""
+    m = _mode(look=look, res=(384, 216), cr_fold_idx=fold_idx)
+    try:
+        out = _run(m, [_low_arm()] * int(4 / DT))[-1]
+        grow = m.gl.fields()["grow"]
+    finally:
+        m.stop()
+    assert float(grow[235:255].max()) > 0.5, "spines did grow down toward the edge"
+    assert float(grow[-8:].max()) < 0.3, float(grow[-8:].max())
+    widths = _tip_widths(_lum(out) > 0.03, int(0.91 * out.shape[0]))
+    assert widths, "spines did reach the bottom band"
+    assert max(widths) <= 4, widths
 
 
 def _fast_dance(n):

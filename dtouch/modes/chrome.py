@@ -277,6 +277,10 @@ class ChromeMode:
         if reach > 0.0:
             self.drain = 1.0 / T["grow_drain_per_s"] + 0.2
             sd = C.signed_distance(self.arrived, 0.15)
+            if self.gl.growing:
+                keep = C.loose_keep(self.gl.grow_field(), sd)
+            else:
+                keep = np.ones((C.SD_H, C.SD_W), np.float32)
         else:
             # Grow turned to 0: the pass runs on, growing nothing, until the
             # spines have drawn back at their own rate, then stops
@@ -284,15 +288,16 @@ class ChromeMode:
             if self.drain <= 0.0:
                 return None
             sd = np.ones((C.SD_H, C.SD_W), np.float32)
+            keep = sd
             fall = T["grow_drain_per_s"]
         gp = C.grow_params(mp["melt"])
-        return dict(sd=sd,
+        return dict(sd=sd, keep=keep,
                     height=T["grow_height"], sdMax=T["grow_sd_max"],
                     reach=reach, surge=T["grow_surge"], sweep=T["grow_sweep"],
                     curl=gp["curl"], droop=gp["droop"], width=gp["width"], rest=gp["rest"],
                     cell=T["grow_cell"],
                     breath=T["grow_breath"], phase=self.phase, crawl=self.crawl,
-                    root=root,
+                    root=root, ragged=T["grow_ragged"],
                     sprout=T["grow_sprout"],
                     rise=T["grow_rise_per_s"] * dt, fall=fall * dt)
 

@@ -5,6 +5,7 @@ the shared flow unit built inside it, and these targets:
 
     src     R16F     SIM_W x SIM_H  the body's height this frame, uploaded
     sd      R16F     SD_W x SD_H    the signed distance to the body (half size), uploaded
+    keep    R16F     SD_W x SD_H    0 on small pieces of growth floating free, uploaded
     state   RGBA16F  SIM_W x SIM_H  ping-pong: height, wave, wave velocity, crease
     grow    RGBA16F  SIM_W x SIM_H  ping-pong: the growth's height profile
     surf    RGBA16F  SIM_W x SIM_H  the folded surface and the metal's height
@@ -95,6 +96,7 @@ class ChromeGL:
             t = self._tex(sim, 4)
             self.state.append((t, self._fbo(t)))
         self.t_sd = self._tex((SD_W, SD_H), 1)
+        self.t_keep = self._tex((SD_W, SD_H), 1)
         self.grow = []
         for _ in range(2):
             t = self._tex(sim, 4)
@@ -157,9 +159,10 @@ class ChromeGL:
         slide, drag, c2, waveKeep, push, creaseR), `shade` the fold and
         shade uniforms. `grow` is None (no growth: the pass is skipped, its
         targets cleared, and the metal is left as it is) or the growth
-        pass's uniforms with its
-        signed distance under "sd" (SIM_H x SIM_W float32) and its height
-        under "height". Returns the chrome as RGB uint8 at the output size."""
+        pass's uniforms with its signed distance under "sd" (SD_H x SD_W
+        float32), where it may stay under "keep" (SD_H x SD_W float32, see
+        dtouch.chrome.loose_keep) and its height under "height". Returns
+        the chrome as RGB uint8 at the output size."""
         import moderngl
         ctx = self._live()
         with ctx:
@@ -212,17 +215,32 @@ class ChromeGL:
         """The growth pass, once a frame, after the sim steps (bound
         context, blending off, the sim viewport)."""
         self.t_sd.write(np.ascontiguousarray(grow["sd"], np.float16).tobytes())
+        self.t_keep.write(np.ascontiguousarray(grow["keep"], np.float16).tobytes())
         G = self.prog["grow"]
-        self._set(G, grow=0, sd=1, state=2, texel=(1.0 / SIM_W, 1.0 / SIM_H),
-                  **{k: v for k, v in grow.items() if k not in ("sd", "height")})
+        self._set(G, grow=0, sd=1, state=2, keep=6, texel=(1.0 / SIM_W, 1.0 / SIM_H),
+                  **{k: v for k, v in grow.items() if k not in ("sd", "keep", "height")})
         self.grow[1 - self._g][1].use()
         self.flow.bind(G, 3)
         self.grow[self._g][0].use(location=0)
         self.t_sd.use(location=1)
         self.state[self._i][0].use(location=2)
+        self.t_keep.use(location=6)
         self.vao["grow"].render(self.ctx.TRIANGLES, vertices=3)
         self._g = 1 - self._g
         self._growing = True
+
+    @property
+    def growing(self):
+        """Whether the growth pass ran last frame (its targets hold growth)."""
+        return self._growing
+
+    def grow_field(self):
+        """The growth's height profile (SIM_H x SIM_W float32), read back."""
+        with self._live():
+            gf = self.grow[self._g][1]
+            gf.use()
+            return np.frombuffer(gf.read(components=1, dtype="f2"),
+                                 np.float16).reshape(SIM_H, SIM_W).astype(np.float32)
 
     def fields(self):
         """The state (height, wave, velocity, crease), the surface and the

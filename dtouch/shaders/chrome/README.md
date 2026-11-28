@@ -31,6 +31,7 @@ every file and runs the passes.
 | source | R16F | 480x270 | the body's height this frame, uploaded by the host |
 | state | RGBA16F, ping-pong | 480x270 | height, wave, wave velocity, crease |
 | signed distance | R16F | 240x135 | the distance to the body's rim in sim texels over `grow_sd_max`, negative inside, uploaded by the host |
+| keep | R16F | 240x135 | 0 on small pieces of last frame's growth that float free of the body, 1 elsewhere, uploaded by the host |
 | growth | RGBA16F, ping-pong | 480x270 | r the growth's height profile, 0..1 |
 | surface | RGBA16F | 480x270 | r the lit surface, g the folded metal height |
 | output | RGBA8 | output size | the picture |
@@ -57,10 +58,18 @@ flow unit (float targets) needs too.
    growth's direction (out of the body, bent by a slow curl, a droop and
    the motion), stepping by the distance, until it lands on the rim. Spines
    root where the rim crosses the edges of a slowly drifting cell pattern;
-   the texel is metal when it lands within the spine's half width of an
-   edge, and the width narrows to a point at the spine's length. Each spine
+   the texel is metal when it lands within the spine's half width of that
+   crossing, measured along the rim and shifted unevenly by
+   `grow_ragged`, so an edge lying along a straight rim grows a few points,
+   not one wide flat-ended brick. The width narrows to a point at the
+   spine's length and before the picture's edge, and a spine thinner than
+   about 1.5 texels ends there instead of breaking into dashes. Each spine
    grows and draws back on its own slow cycle and breathes; recent motion
-   (the flow's energy) lengthens it and wakes resting ones. The result
+   (the flow's energy) lengthens it and wakes resting ones. The host reads
+   last frame's growth back and uploads `keep`
+   (`dtouch.chrome.loose_keep`): 0 on each piece over `grow_loose_level`
+   smaller than `grow_loose_area` sim texels that touches no body, so
+   rings and dashes fade out while the big outer shapes stay. The result
    changes at most `grow_rise_per_s` / `grow_fall_per_s` a second. With
    Grow at 0 the pass does not run and the metal is exactly as before.
 4. `fold.frag` softens the growth over about three texels, joins it to
@@ -78,10 +87,11 @@ flow unit (float targets) needs too.
 `u_deadband`, `u_creaseR`, and the flow include's `u_flow`, `u_energy`,
 `u_charge`.
 
-`grow.frag`: `u_grow`, `u_sd`, `u_state`, `u_texel`, `u_sdMax`, `u_reach`,
-`u_surge`, `u_sprout`, `u_sweep`, `u_curl`, `u_droop`, `u_width`, `u_rest`,
-`u_cell`, `u_breath`, `u_phase`, `u_crawl`, `u_rise`, `u_fall`, `u_root`,
-and the flow include's `u_flow`, `u_energy`, `u_charge`.
+`grow.frag`: `u_grow`, `u_sd`, `u_state`, `u_keep`, `u_texel`, `u_sdMax`,
+`u_reach`, `u_surge`, `u_sprout`, `u_sweep`, `u_curl`, `u_droop`, `u_width`,
+`u_rest`, `u_cell`, `u_breath`, `u_phase`, `u_crawl`, `u_rise`, `u_fall`,
+`u_root`, `u_ragged`, and the flow include's `u_flow`, `u_energy`,
+`u_charge` (this pass reads `flowAt` and `flowEnergy`).
 
 `fold.frag`: `u_state`, `u_grow`, `u_growH`, `u_texel`, `u_seam`, `u_foldW`, `u_crease`,
 `u_ripple`.
@@ -103,5 +113,6 @@ drift at a few hundredths of a cycle a second, and the exposure gain moves
 with a 1.6 s time constant. Interior metal facing the viewer is near black,
 so even a body filling the frame stays dark on average. The growth
 changes at a limited rate, so a spine fades in and draws back over a
-quarter of a second or more and a fast dance cannot blink it; it roots
-only in metal that shows, so an empty room stays black.
+quarter of a second or more and a fast dance cannot blink it. An empty
+room stays black because there is no body: the signed distance is all
+outside, so the growth has nowhere to root.
