@@ -374,3 +374,9 @@ def test_workflow_pins_every_action_and_tool():
     assert re.search(r'RUNTIME_SHA256="[0-9a-f]{64}"', linux)
     assert "type2-runtime/releases/download/continuous" not in linux
 
+
+def test_workflow_runs_for_changes_to_the_per_os_code():
+    wf = _text(".github", "workflows", "build.yml")
+    paths = wf[wf.index("pull_request:"):wf.index("permissions:")]
+    for p in ('"dtouch/**"', '"tests/**"', '"packaging/**"'):
+        assert p in paths, p

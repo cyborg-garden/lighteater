@@ -23,8 +23,12 @@ on:
     tags: ["v*"]
   workflow_dispatch: {}
   pull_request:
+    # the per-OS code lives in dtouch/ and its tests in tests/: a change
+    # there runs the Windows and Linux jobs too
     paths:
       - "packaging/**"
+      - "dtouch/**"
+      - "tests/**"
       - ".github/workflows/build.yml"
       - "pyproject.toml"
 
