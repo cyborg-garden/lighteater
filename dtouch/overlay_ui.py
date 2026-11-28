@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 from . import imgui
+from . import mosh as _mosh
 from .imgui import (PANEL, BTN, HOVER, INK, DIM, ACC, TRACK, HANDLE, RED, DARK,
                     in_rect as _in)
 from .panelspec import (Slider, Toggle, Cycle, Action, Param, Readout,
@@ -45,11 +46,13 @@ SIGNAL_BIAS_INVERT = {"auto": "auto", "light": False, "dark": True}
 
 
 # ----- SIGNAL visibility gates (panelspec.visible; the magic-over-control
-# ----- decision, 2026-08-24). The rack only runs while Glitch is ON
+# ----- decision, 2026-08-24). The glitch chain only runs while Glitch is ON
 # ----- (dtouch/shell.py gates CircuitBent on ui.glitch; the physarum GPU
 # ----- rack gates the same way), so every dependent row measured 0.000
 # ----- rendered difference with Glitch off — a panel of working-looking
 # ----- controls bending nothing. They now appear only where they act.
+# ----- MOSH is its own row and runs with Glitch on or off; its Melt and
+# ----- Hold appear only while it is on.
 
 def _sig_dither_name(s):
     return DITHERS[int(getattr(s, "dither_idx", 0)) % len(DITHERS)]
@@ -57,6 +60,10 @@ def _sig_dither_name(s):
 
 def _sig_on(s):
     return bool(getattr(s, "glitch", False))
+
+
+def _mosh_on(s):
+    return int(getattr(s, "mosh_idx", 0)) % len(_mosh.LADDER) != 0
 
 
 def _sig_dither_on(s):
@@ -224,6 +231,24 @@ def build_signal_section():
     state serializes under "signal" inside each mode's looks."""
     return Section("SIGNAL", key_hint="G", widgets=[
             Toggle("Glitch", "glitch"),
+            # MOSH (dtouch.mosh): its own row, before the glitch chain and
+            # independent of it. Like Glitch, a look without it leaves it
+            # as it is (apply="keep").
+            Cycle("mosh", "mosh_idx", list(_mosh.LADDER), save_key="mosh",
+                  apply="keep",
+                  tip="Moving tears the picture along your motion and keeps "
+                      "it torn; hold still and it rebuilds block by block. "
+                      "An empty room stays clean, and a flashing light "
+                      "pauses it. Shatter tears in finer blocks and drags "
+                      "half as far again."),
+            Slider("Melt", "mosh_melt", _mosh.MELT[0], _mosh.MELT[1], fmt=".1f",
+                   save_key="melt", apply="keep", show_when=_mosh_on,
+                   tip="How far your motion drags the picture: low pulls "
+                       "syrup trails, high shatters it."),
+            Slider("Hold", "mosh_hold", _mosh.HOLD[0], _mosh.HOLD[1], fmt=".1f",
+                   save_key="hold", apply="keep", show_when=_mosh_on,
+                   tip="Seconds of stillness before the torn blocks come "
+                       "back. Low heals fast, high keeps every smear."),
             # Everything below only bends the picture while Glitch is ON
             # (the shell runs CircuitBent behind ui.glitch), so the rows
             # gate their visibility on it (panelspec.visible): the section
@@ -333,6 +358,9 @@ class OverlayUI:
         # SIGNAL — circuit-bent post-processing on the rendered frame (dtouch.circuit_bent).
         # `dither_idx` indexes DITHERS; "off" is a real choice, not a disabled state.
         self.glitch = False
+        # MOSH (dtouch.mosh): off, tear or shatter; runs with Glitch on or off
+        self.mosh_idx = 0
+        self.mosh_melt, self.mosh_hold = _mosh.DEFAULT_MELT, _mosh.DEFAULT_HOLD
         self.chroma, self.drift, self.crush = 10.0, 8.0, 0.0
         self.dither_idx = 0
         # dither-quality controls (DESIGN.md §4.1): defaults match CircuitBent's

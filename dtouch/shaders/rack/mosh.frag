@@ -1,24 +1,25 @@
-// browser-shared: dtouch/shaders/bender
-// Circuit Bender's MOSH pass, at the working size: one ping-pong step. The
-// picture tears along the performer's motion and stays torn until they hold
-// still, then comes back block by block. Nothing moves where the flow is
-// zero. The desktop runs the same rule in numpy (dtouch/bender_post.py
-// mosh); the tables are dtouch/bender.py MOSH_*.
+#version 330 core
+// The SIGNAL rack's MOSH pass, at output size: one ping-pong step, before
+// the rest of the rack. The picture tears along the performer's motion and
+// stays torn until they hold still, then comes back block by block. Nothing
+// moves where the flow is zero. The numpy backend runs the same rule
+// (dtouch/mosh.py mosh); the tables are dtouch/mosh.py.
 //
-// Per block: the shared flow under the block's centre (dtouch/shaders/flow,
-// uv per second) times the frame time and Melt, rounded to whole pixels, is
+// Per block: the shared flow under the block's centre (dtouch/flow.py, uv
+// per second) times the frame time and Melt, rounded to whole pixels, is
 // its drag. Each block takes the longest drag within u_reach blocks (itself
 // first on a tie, then rows from the top, left to right) and drags the last
 // output along by it; it moves if any of those centres moves. The block's
 // alpha in u_prev counts the ticks it has held still; at its own threshold
-// it shows the live bend again.
-// Texel space throughout: row 0 is the image top, as uploaded.
-uniform sampler2D u_bent;    // this frame's bend (RGBA8)
+// it shows the live picture again.
+// Texel space throughout: row 0 is the image top, as uploaded. Kept inside
+// GLSL 3.30 and ES 3.00 (tests/test_mosh.py lints it).
+uniform sampler2D u_bent;    // this frame's picture (RGBA8)
 uniform sampler2D u_prev;    // last output: rgb, and a = the block's still ticks / 255
 uniform sampler2D u_flow;    // the shared flow (RG, uv per second, y down)
-uniform ivec2 u_size;        // working size
+uniform ivec2 u_size;        // output size
 uniform ivec2 u_flowSize;    // the flow grid
-uniform int u_block;         // block size in working pixels (8, 16, 32)
+uniform int u_block;         // block size in output pixels
 uniform int u_reach;         // blocks: a block takes the longest drag this near
 uniform float u_dt;          // this frame's time, seconds
 uniform float u_melt;        // how far motion drags, times the flow
@@ -28,7 +29,7 @@ uniform float u_spread;      // ...plus up to this much more, per block
 uniform float u_tickHz;      // timer ticks a second
 uniform int u_freeze;        // 1: timers do not count (a closed pinch)
 uniform vec3 u_wipe;         // uv centre and radius in frame heights; z <= 0 is off
-uniform int u_bleed;         // 0..256: the live bend a moving block takes
+uniform int u_bleed;         // 0..256: the live picture a moving block takes
 layout(location = 0) out vec4 o;
 
 float hash(vec3 p) {

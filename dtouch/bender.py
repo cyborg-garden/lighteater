@@ -58,54 +58,6 @@ LOOKS = {
 LOOK_NAMES = tuple(LOOKS)
 SAFE_LOOK = "bent"
 
-# MOSH: a post step that tears the picture along the performer's motion and
-# keeps it torn until they hold still (dtouch.bender_post.mosh, the twin of
-# dtouch/shaders/bender/mosh.frag). Per block, the shared flow (dtouch.flow)
-# at the block's centre, times Melt, in whole pixels, is that block's drag.
-# Each block then takes the longest drag within MOSH_REACH blocks of it and
-# drags the last output along by it, so the tear reaches past the moving
-# edge and pulls the room and the stale body across each other. A block that
-# has not moved for Hold seconds, plus its own share of MOSH_SPREAD_S, shows
-# the live bend again, so a still body comes back block by block. A moving
-# block also takes Bleed of the live bend each frame, so the performer shows
-# through their own smear. Nothing moves where the flow is zero: an empty
-# room stays the plain bend.
-MOSH_LADDER = ("off", "on")
-MOSH_BLOCKS = (8, 16, 32)             # working pixels; 16 is one 4:2:0 MCU
-MOSH_MELT = (0.2, 3.0)                # how far motion drags, times the flow
-MOSH_HOLD = (0.3, 6.0)                # seconds still before blocks return
-MOSH_BLEED = (0.0, 0.5)               # share of the live bend a moving block takes a frame
-MOSH_SPREAD_S = 1.2                   # each block waits up to this much longer
-MOSH_REACH = 1                        # blocks: a block takes the longest drag this near
-# A frame whose brightness jumps (the flow's fitted gain off 1 by more than
-# this share, or its lift off 0 by more than this luma) starts MOSH's flow
-# again, so a strobe or a pulsing light on clipped highlights is not motion.
-MOSH_JUMP = (0.08, 0.04)
-# A dim, flat room: MOSH stretches its own flow's input toward this spread
-# of luma (2nd to 98th percentile), by at most this gain, and never so far
-# that the camera's own noise (the blurred frame-to-frame change's robust
-# spread) passes MOSH_STRETCH_NOISE, which the flow still ignores. The
-# spread and the noise are eased over MOSH_STRETCH_TAU_S.
-MOSH_STRETCH = (0.4, 2.5)
-MOSH_STRETCH_NOISE = 0.0035
-MOSH_STRETCH_TAU_S = 1.0
-MOSH_TICK_HZ = 30                     # the stillness timer counts these
-MOSH_TIMER_MAX = 255                  # ticks: the timer saturates here (8.5 s)
-# The mosh looks, the default first. Each rides a whole sensor look, so the
-# torn picture still reads as a bent camera. Every effect look keeps MOSH off.
-MOSH_OFF = dict(mosh="off", melt=2.0, hold=1.5, blocks=32, bleed=0.05)
-MOSH_LOOKS = {
-    "mosh": dict(effect="bent", amount=0.65, split=0, sort="off", copy=0, long=0,
-                 mosh="on", melt=2.0, hold=1.5, blocks=32, bleed=0.05),
-    "mosh thermal": dict(effect="thermal", amount=0.55, split=0, sort="off",
-                         copy=0, long=0, mosh="on", melt=2.0, hold=2.5, blocks=32,
-                         bleed=0.05),
-    "mosh shatter": dict(effect="bent", amount=0.8, split=4, sort="off", copy=0,
-                         long=0, mosh="on", melt=3.0, hold=0.8, blocks=16,
-                         bleed=0.1),
-}
-MOSH_SAFE_LOOK = "mosh"
-
 # Ladders the keys and the panel step through.
 AMOUNT_LADDER = (0.25, 0.5, 0.75, 1)
 AMOUNT_NUDGE = 0.05

@@ -163,15 +163,15 @@ _ENGINE_MODES = {
 # attr -> the rig its gate-ON perceptibility is measured on
 ENGINE_GATED = {"ph_fractal": "physarum-gl"}
 
-# Rigs whose scene is the point: Circuit Bender's MOSH Hold acts only once
-# the performer holds still, and the sweep's scene never does (its blob
-# moves every frame across the whole picture). This rig's scene moves for
-# 3 frames, then holds.
+# Rigs whose scene is the point: the rack's MOSH Hold acts only once the
+# performer holds still, and the sweep's scene never does (its blob moves
+# every frame across the whole picture). This rig's scene moves for 3
+# frames, then holds.
 _SCENE_MODES = {
     "bender-stop": (lambda: _InlineBender(), {"stop_at": 3}),
 }
 # attr -> the scene rig its gate-ON perceptibility is measured on
-SCENE_GATED = {"bd_hold": "bender-stop"}
+SCENE_GATED = {"mosh_hold": "bender-stop"}
 
 _render_cache = {}
 
@@ -270,11 +270,9 @@ GATE_ON = {
     # engine-gated (ENGINE_GATED): the mode publishes whether its engine
     # draws the fractal veins; the ON render runs on the GPU rig
     "ph_fractal": {"ph_fractal_ok": True},
-    # Circuit Bender's MOSH rows act only while MOSH is on
-    "bd_melt": {"bd_mosh_idx": 1},
-    "bd_hold": {"bd_mosh_idx": 1},
-    "bd_bleed": {"bd_mosh_idx": 1},
-    "bd_blocks_idx": {"bd_mosh_idx": 1},
+    # the rack's MOSH rows act only while MOSH is on
+    "mosh_melt": {"mosh_idx": 1},
+    "mosh_hold": {"mosh_idx": 1},
 }
 
 # attr -> the state overrides under which a show_when-gated control is HIDDEN.
@@ -293,11 +291,6 @@ GATE_OFF = {
 # is mathematically an identity at every depth; amber's off-white ink moves.
 ON_EXTRA = {
     ("dithergirl", "crush"): {"dg_palette_idx": 1},
-    # MOSH Hold on 8 px blocks with no bleed: the rig's 96x64 picture has
-    # only 24 blocks of 16, too few for the spread of their return times to
-    # show in 0.8 s, and with no bleed a held block is the plainest smear
-    # (measured 1.72 here, 0.77 on 8 px blocks at the default bleed)
-    ("bender", "bd_hold"): {"bd_blocks_idx": 0, "bd_bleed": 0.0},
 }
 
 # Cycle candidates: default first three options; matte cycles skip the

@@ -12,7 +12,7 @@ code, never retyped.
   effects in E's order and their titles, the looks, the ladders, the settle
   and cut-clock constants, the working-size budget and its governor, the
   back-off, sound and autopilot sway, BENT CAM's mix, THERMAL's and LINE
-  STREAK's constants, STACK's weights, MOSH's table and looks, and
+  STREAK's constants, STACK's weights, and
   the bend loop's rate limits.
 - `bender_goldens.json` (imported only by the site's tests): the bends'
   outputs, as sha256 of the bytes or pixels, on the unit's three fixture
@@ -128,17 +128,6 @@ def looks_payload():
                    "dim": list(S.STREAK_DIM), "gap_s": S.STREAK_GAP_S,
                    "max_steps": S.STREAK_MAX_STEPS},
         "stack_weights": [[name, w] for name, w in STACK_WEIGHTS],
-        "mosh": {"ladder": list(B.MOSH_LADDER), "blocks": list(B.MOSH_BLOCKS),
-                 "melt": list(B.MOSH_MELT), "hold": list(B.MOSH_HOLD),
-                 "bleed": list(B.MOSH_BLEED), "spread_s": B.MOSH_SPREAD_S,
-                 "reach": B.MOSH_REACH, "jump": list(B.MOSH_JUMP),
-                 "stretch": list(B.MOSH_STRETCH),
-                 "stretch_noise": B.MOSH_STRETCH_NOISE,
-                 "stretch_tau_s": B.MOSH_STRETCH_TAU_S,
-                 "tick_hz": B.MOSH_TICK_HZ, "timer_max": B.MOSH_TIMER_MAX,
-                 "off": _look(B.MOSH_OFF),
-                 "looks": {k: _look(v) for k, v in B.MOSH_LOOKS.items()},
-                 "safe_look": B.MOSH_SAFE_LOOK},
         "loop": {"max_bend_hz": mode.MAX_BEND_HZ, "stall_s": mode.STALL_S,
                  "respawn_gap_s": mode.RESPAWN_GAP_S,
                  "respawn_max_s": mode.RESPAWN_MAX_S,
