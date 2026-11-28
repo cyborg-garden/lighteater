@@ -208,6 +208,35 @@ def test_the_bleed_picks_live_or_held_per_pixel_and_never_mixes_them():
     assert np.array_equal(full, live)
 
 
+def test_the_bleed_comes_in_short_streaks_along_each_row():
+    """With a dash of D pixels the bleed picks whole runs of D pixels along
+    a row (each row's runs shifted), so the live picture shows through in
+    streaks that the drag smears, not as single-pixel dust."""
+    rng = np.random.default_rng(13)
+    block, dash = 16, 6
+    prev = np.zeros((H, W, 3), np.uint8)
+    live = np.full((H, W, 3), 255, np.uint8)
+    bw, bh, _, _ = mosh_blocks(W, H, block)
+    timer = np.zeros((bh, bw), np.uint8)
+    flow = np.zeros((FLOW_H, FLOW_W, 2), np.float32)
+    flow[..., 0] = 1e-4
+    bleed = bleed_weight(0.25, DT)
+    out, _ = mosh(prev, timer, live, flow, DT, 1, 1.2, 1.5, block, bleed=bleed,
+                  salt=int(rng.integers(0, 1000)), dash=dash)
+    took = out[..., 0] == 255
+    assert abs(took.mean() - bleed / 256.0) < 0.03, took.mean()
+    ys, xs = np.mgrid[0:H, 0:W]
+    run = (xs + (ys * 37) % dash) // dash
+    for y in range(H):
+        for r in np.unique(run[y]):
+            seg = took[y][run[y] == r]
+            assert seg.all() or not seg.any(), (y, r)
+    # the plan's dash is a share of the picture's height, like the blocks
+    cam = DotScene(cam=CAM).frame(80, 58)
+    assert RackMosh().plan(cam, DT, "tear", 2.0, 1.5, 1280, 720).dash == 24
+    assert RackMosh().plan(cam, DT, "tear", 2.0, 1.5, 3840, 2160).dash == 72
+
+
 def test_held_still_blocks_keep_their_smear_and_take_no_bleed():
     """Only moving blocks bleed: a torn block that holds still (or is
     frozen by a closed pinch) stays exactly as torn until its threshold."""
@@ -688,7 +717,7 @@ def test_mosh_frag_stays_inside_glsl_es_300():
 
 
 def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
-              freeze=False, wipe=None, bleed=0, reach=1, salt=0):
+              freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1):
     from dtouch.rack_gl import load_rack_shader
     h, w = live.shape[:2]
     fh, fw = flow.shape[:2]
@@ -713,7 +742,8 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
                     ("u_ticks", int(ticks)), ("u_hold", float(hold)),
                     ("u_spread", float(MO.SPREAD_S)), ("u_tickHz", float(MO.TICK_HZ)),
                     ("u_freeze", int(bool(freeze))), ("u_wipe", tuple(map(float, wp))),
-                    ("u_bleed", int(bleed)), ("u_salt", int(salt) & 0xFFFF)):
+                    ("u_bleed", int(bleed)), ("u_salt", int(salt) & 0xFFFF),
+                    ("u_dash", int(dash))):
         assert name in prog, name
         prog[name].value = v
     tri = ctx.buffer(np.array([-1, -1, 3, -1, -1, 3], np.float32).tobytes())
@@ -730,15 +760,17 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
     return px[..., :3].copy(), per.copy()
 
 
-@pytest.mark.parametrize("block,melt,hold,ticks,freeze,wipe,bleed,reach,salt", [
-    (16, 1.2, 1.5, 1, False, None, 0, 1, 0),
-    (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30), 2, 7),
-    (32, 0.2, 6.0, 0, True, None, 200, 1, 65535),
-    (13, 3.0, 1.0, 1, False, None, 26, 2, 70001),
-    (16, 1.5, 1.5, 1, False, None, 256, 1, 9),
+@pytest.mark.parametrize("block,melt,hold,ticks,freeze,wipe,bleed,reach,salt,dash", [
+    (16, 1.2, 1.5, 1, False, None, 0, 1, 0, 1),
+    (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30), 2, 7, 1),
+    (32, 0.2, 6.0, 0, True, None, 200, 1, 65535, 5),
+    (13, 3.0, 1.0, 1, False, None, 26, 2, 70001, 3),
+    (16, 1.5, 1.5, 1, False, None, 256, 1, 9, 1),
+    (12, 1.8, 1.5, 1, False, None, 60, 1, 31, 7),
 ])
 def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, ticks,
-                                                    freeze, wipe, bleed, reach, salt):
+                                                    freeze, wipe, bleed, reach, salt,
+                                                    dash):
     dt = 1 / 30
     rng = np.random.default_rng(block)
     w, h = 150, 86
@@ -752,9 +784,9 @@ def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, t
     frac = drag - np.floor(drag)
     flow[np.any(np.abs(frac - 0.5) < 0.02, axis=-1)] *= np.float32(0.9)
     cpu, cpu_t = mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
-                      freeze, wipe, bleed, reach, salt & 0xFFFF)
+                      freeze, wipe, bleed, reach, salt & 0xFFFF, dash)
     gpu, gpu_t = _gpu_mosh(gl_ctx, prev, timer, live, flow, dt, ticks, melt, hold,
-                           block, freeze, wipe, bleed, reach, salt)
+                           block, freeze, wipe, bleed, reach, salt, dash)
     assert np.array_equal(gpu_t, cpu_t)
     assert np.array_equal(gpu, cpu)
     assert not np.array_equal(cpu, prev)

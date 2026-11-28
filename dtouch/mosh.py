@@ -19,8 +19,9 @@ reach and drags the last torn picture along by it, so the tear reaches past
 the moving edge and pulls the room and the picture of you from a moment ago
 across each other. A block still for Hold seconds, plus its own share of
 SPREAD_S, shows the live picture again. A moving block also shows the live
-picture on its style's bleed of its pixels each frame, a different scatter
-of them every frame, so you show through your own smear. Every pixel is
+picture on its style's bleed of its pixels each frame, in short streaks
+along each row (DASH_ROWS), a different scatter of them every frame, so you
+show through your own smear and the drag pulls the streaks out. Every pixel is
 either the live picture or the torn one, never a mix, so a two-tone mode
 (Dither) stays two-tone. Whole pixels, whole ticks and an integer hash keep
 the backends exact.
@@ -52,6 +53,7 @@ STYLES = {
     "shatter": dict(rows=40, reach=2, bleed=0.10, melt=1.5),
 }
 MIN_BLOCK = 4                 # output pixels: the finest a block gets
+DASH_ROWS = 30                # a bleed streak is the picture's height / this
 MELT = (0.2, 3.0)             # how far motion drags, times the flow
 HOLD = (0.3, 6.0)             # seconds still before blocks return
 DEFAULT_MELT = 2.0
@@ -114,13 +116,17 @@ def _hash(x, y, z):
     return (v - np.floor(v)).astype(np.float32)
 
 
-def pixel_hash(h, w):
+def pixel_hash(h, w, dash=1):
     """Each pixel's bleed rank, 0..255 (uint8, h x w): the top byte of an
-    integer hash of its (x, y), as mosh.frag computes it. uint32 arithmetic
+    integer hash of its streak, as mosh.frag computes it. A streak is a run
+    of `dash` pixels along a row, each row's runs shifted by (37 y) mod
+    dash, so the streaks do not line up into columns. uint32 arithmetic
     wraps the same way on both backends."""
-    g = _HASH_CACHE.get((h, w))
+    dash = max(1, int(dash))
+    g = _HASH_CACHE.get((h, w, dash))
     if g is None:
         ys, xs = np.mgrid[0:h, 0:w]
+        xs = (xs + (ys * 37) % dash) // dash
         v = ((xs.astype(np.uint32) * np.uint32(0x8DA6B343))
              ^ (ys.astype(np.uint32) * np.uint32(0xD8163841)))
         v ^= v >> np.uint32(16)
@@ -131,7 +137,7 @@ def pixel_hash(h, w):
         g = (v >> np.uint32(24)).astype(np.uint8)
         if len(_HASH_CACHE) >= 4:
             _HASH_CACHE.pop(next(iter(_HASH_CACHE)))
-        _HASH_CACHE[(h, w)] = g
+        _HASH_CACHE[(h, w, dash)] = g
     return g
 
 
@@ -239,13 +245,14 @@ def bleed_weight(bleed, dt):
 
 
 def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
-         freeze=False, wipe=None, bleed=0, reach=1, salt=0):
+         freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1):
     """One frame of MOSH. `prev` is the last torn picture and `live` this
     frame's picture (RGB uint8, h x w); `timer` (uint8, bh x bw) counts each
     block's still ticks; `flow` is the shared flow (uv per second, any grid
     size); `ticks` is how many TICK_HZ ticks this frame closed (an int);
     `bleed` is a whole 0..256 weight (bleed_weight); `salt` picks this
-    frame's scatter of bleeding pixels (bleed_offset).
+    frame's scatter of bleeding streaks (bleed_offset), each `dash` pixels
+    long (pixel_hash).
 
     Each block takes the longest drag within `reach` blocks (mosh_reach)
     and moves when any of those blocks' centres moves. A moving block starts
@@ -291,7 +298,7 @@ def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
         mask = px(bleeding.astype(np.uint8))[y0:y1]
         if bleed < 256:
             # uint8 wraps: (rank - offset) mod 256
-            turned = pixel_hash(h, w)[y0:y1] - np.uint8(bleed_offset(salt))
+            turned = pixel_hash(h, w, dash)[y0:y1] - np.uint8(bleed_offset(salt))
             mask = mask & (turned < bleed).astype(np.uint8)
         cv2.copyTo(live[y0:y1], mask, out[y0:y1])
     if healed.any():
@@ -350,6 +357,7 @@ class MoshPlan:
     bleed: int                     # 0..256 (bleed_weight)
     freeze: bool = False
     wipe: Optional[Tuple[float, float, float]] = None
+    dash: int = 1                  # output pixels: a bleed streak's length
 
 
 class RackMosh:
@@ -443,7 +451,7 @@ class RackMosh:
                         melt=float(np.clip(melt, *MELT)) * float(s["melt"]),
                         hold=float(np.clip(hold, *HOLD)), block=block, reach=reach,
                         bleed=bleed_weight(s["bleed"], dt), freeze=bool(freeze),
-                        wipe=wipe)
+                        wipe=wipe, dash=max(1, int(round(out_h / float(DASH_ROWS)))))
 
     def apply(self, live, plan):
         """The numpy backend: tear `live` (RGB uint8) by `plan`; returns the
@@ -456,7 +464,7 @@ class RackMosh:
         out, self.timer = mosh(self.prev, self.timer, live, plan.flow, plan.dt,
                                plan.ticks, plan.melt, plan.hold, plan.block,
                                plan.freeze, plan.wipe, plan.bleed, plan.reach,
-                               plan.seq)
+                               plan.seq, plan.dash)
         self.prev = out
         self.last_seq = plan.seq
         return out

@@ -13,7 +13,8 @@
 // alpha in u_prev counts the ticks it has held still; at its own threshold
 // it shows the live picture again. A moving block shows the live picture
 // on the pixels whose bleed rank, turned by this frame's offset, is under
-// u_bleed: each pixel is live or torn, never a blend.
+// u_bleed: each pixel is live or torn, never a blend. A rank belongs to a
+// streak of u_dash pixels along the row.
 // Texel space throughout: row 0 is the image top, as uploaded. Kept inside
 // GLSL 3.30 and ES 3.00 (tests/test_mosh.py lints it).
 uniform sampler2D u_bent;    // this frame's picture (RGBA8)
@@ -32,7 +33,8 @@ uniform float u_tickHz;      // timer ticks a second
 uniform int u_freeze;        // 1: timers do not count (a closed pinch)
 uniform vec3 u_wipe;         // uv centre and radius in frame heights; z <= 0 is off
 uniform int u_bleed;         // 0..256: the share of a moving block's pixels that show live
-uniform int u_salt;          // this frame's scatter of bleeding pixels (bleed_offset)
+uniform int u_salt;          // this frame's scatter of bleeding streaks (bleed_offset)
+uniform int u_dash;          // output pixels: a bleed streak's length
 layout(location = 0) out vec4 o;
 
 float hash(vec3 p) {
@@ -41,10 +43,13 @@ float hash(vec3 p) {
   return fract((p.x + p.y) * p.z);
 }
 
-// A pixel's bleed rank, 0..255: dtouch/mosh.py pixel_hash, in uint
-// arithmetic that wraps as numpy's uint32 does.
+// A pixel's bleed rank, 0..255: its streak's hash (dtouch/mosh.py
+// pixel_hash), in uint arithmetic that wraps as numpy's uint32 does.
 uint rank(ivec2 p) {
-  uint v = (uint(p.x) * 0x8DA6B343u) ^ (uint(p.y) * 0xD8163841u);
+  uint d = uint(u_dash);
+  uint s = uint(p.y) * 37u;            // the row's shift, s mod d, without %
+  uint x = (uint(p.x) + s - (s / d) * d) / d;
+  uint v = (x * 0x8DA6B343u) ^ (uint(p.y) * 0xD8163841u);
   v ^= v >> 16u;
   v *= 0x7FEB352Du;
   v ^= v >> 15u;
