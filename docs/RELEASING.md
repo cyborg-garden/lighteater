@@ -86,11 +86,18 @@ what a person sees the first time they open a download.
 
 ### macOS: Apple Developer ID, 99 USD a year
 
-Needed for a download that opens without a warning. The owner:
+Needed for a download that opens without a warning. Enrol as an
+organisation, never as an individual: an individual account puts the
+person's legal name in the certificate, and anyone can read it from the
+app. Organisation enrolment needs a legal entity (a trade name is not
+enough), a D-U-N-S number for it (free, about 1 to 2 weeks; list a
+registered-agent address, not a home), and a website and email on the
+entity's domain. Plume follows the same rule, and both apps ship unsigned
+until that entity exists. The owner:
 
-1. Enrols in the Apple Developer Program (developer.apple.com/programs,
-   99 USD a year; fee waivers exist for nonprofits and schools, not for
-   individuals).
+1. Enrols the entity in the Apple Developer Program
+   (developer.apple.com/programs, 99 USD a year; fee waivers exist for
+   nonprofits and schools).
 2. Creates a "Developer ID Application" certificate in Xcode or the
    developer site, and exports it with its key as a `.p12` file with a
    password.
@@ -102,7 +109,7 @@ Needed for a download that opens without a warning. The owner:
 |---|---|
 | `MACOS_CERT_P12` | the `.p12` file, base64 encoded (`base64 -i cert.p12`) |
 | `MACOS_CERT_PASSWORD` | the password set when exporting it |
-| `MACOS_IDENTITY` | the certificate's name, `Developer ID Application: NAME (TEAMID)` |
+| `MACOS_IDENTITY` | the certificate's name, `Developer ID Application: ENTITY NAME (TEAMID)` |
 | `APPLE_ID` | the Apple ID email |
 | `APPLE_TEAM_ID` | the ten-character team id |
 | `APPLE_APP_PASSWORD` | the app-specific password |
