@@ -253,8 +253,15 @@ GATE_OFF = {
 # (mode, attr) -> extra overrides for the gate-ON perceptibility check.
 # Dither mode's default mono palette is pure black/white, on which bit-crush
 # is mathematically an identity at every depth; amber's off-white ink moves.
+# Chrome's Grow roots spines only in metal that shows above the Void. The
+# rig's soft blob is a faint, blurred body whose rim never clears moth's
+# Void, so at the boot look nothing roots there (0.0 over 4 s); with the
+# Void a little lower the spines root and the knob moves the picture
+# (about 7.5). A body with a clear edge grows spines at that same Void 0.25
+# (thorn and tendril in tests/test_chrome).
 ON_EXTRA = {
     ("dithergirl", "crush"): {"dg_palette_idx": 1},
+    ("chrome", "cr_grow"): {"cr_void": 0.15},
 }
 
 # Cycle candidates: default first three options; matte cycles skip the
