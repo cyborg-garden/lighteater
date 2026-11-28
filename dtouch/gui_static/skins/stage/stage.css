@@ -563,6 +563,7 @@ body[data-link="connecting"] .away-card { opacity: 0; animation: arrive 1ms 900m
   .looks { padding: 6px; margin: 0; width: max-content; max-width: 100%; }
   .look { width: 152px; }
   .look-pic { box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); }
+  .look:focus-visible .look-pic { outline-color: #f4f0ea; }
   /* names float on the picture: light words with a shadow, in either theme */
   .look-cap, .look[aria-pressed="true"] .look-cap { color: #f4f0ea;
     text-shadow: 0 1px 3px rgb(0 0 0 / 0.9), 0 0 8px rgb(0 0 0 / 0.6); }
