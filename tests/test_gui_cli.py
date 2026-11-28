@@ -192,6 +192,30 @@ def test_run_gui_without_a_person_runs_and_opens_nothing(capsys, browser):
     assert browser == []
 
 
+def test_the_double_clicked_app_opens_the_page_with_no_terminal(
+        capsys, browser):
+    """The installed app's double click is the person's own launch."""
+    capsys.readouterr()
+    code = cli.run_instrument(list(RUN[1:]) + ["--frames", "120", "--gui"],
+                              desktop=True)
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert len(browser) == 1 and "/gui/enter?n=" in browser[0]
+    assert "--gui ignored" not in out.out
+    assert "/gui/enter" not in out.out + out.err      # never printed
+
+
+def test_as_person_zero_keeps_the_app_from_opening_the_page(
+        capsys, browser, monkeypatch):
+    monkeypatch.setenv("LIGHTEATER_AS_PERSON", "0")
+    capsys.readouterr()
+    code = cli.run_instrument(list(RUN[1:]) + ["--frames", "4", "--gui"],
+                              desktop=True)
+    assert code == 0
+    assert "--gui ignored" in capsys.readouterr().out
+    assert browser == []
+
+
 def test_run_gui_needs_the_control_server(capsys, browser, monkeypatch):
     monkeypatch.setenv("LIGHTEATER_AS_PERSON", "1")
     code, out, err = run(capsys, *RUN, "--frames", "4", "--gui",

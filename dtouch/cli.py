@@ -254,7 +254,9 @@ def run_instrument(argv=None, deps=None, control_default=True,
 
     `desktop` is the installed app opened with a double click
     (`dtouch.app`): there is no terminal to give consent from, so the
-    window opens with the camera off and asks for it there.
+    window opens with the camera off and asks for it there. The double
+    click is the person's own launch, so ``--gui`` opens the control page
+    without a terminal.
     """
     from . import oscompat, paths
     from .consent import NotAllowed, mic_allowed
@@ -387,7 +389,7 @@ def run_instrument(argv=None, deps=None, control_default=True,
                       flush=True)
     if args.gui:
         _open_gui_at_launch(server, core if server is not None else None,
-                            args.skin)
+                            args.skin, desktop=desktop)
     try:
         host.run()
     except NotAllowed as e:
@@ -405,19 +407,24 @@ def run_instrument(argv=None, deps=None, control_default=True,
     return 0
 
 
-def _open_gui_at_launch(server, core, skin):
+def _open_gui_at_launch(server, core, skin, desktop=False):
     """`run --gui`: open the control page once the loop is answering.
 
     The page acts as the person, so the launch has to be a person's: a
-    terminal, or LIGHTEATER_AS_PERSON=1. The link is made in this process
-    and handed straight to the browser; it is never printed."""
+    terminal, LIGHTEATER_AS_PERSON=1, or the installed app opened with a
+    double click (`desktop`). LIGHTEATER_AS_PERSON=0 is a no for all
+    three. The link is made in this process and handed straight to the
+    browser; it is never printed."""
     import threading
-    from .consent import person_allowed
+    from .consent import PERSON_ENV, person_allowed
     if server is None:
         print("note: --gui ignored - the control page needs the control "
               "server (drop --no-control)")
         return
     ok, why = person_allowed()
+    if (not ok and desktop
+            and str(os.environ.get(PERSON_ENV, "")).strip() != "0"):
+        ok = True                       # the double click is the person's
     if not ok:
         print("note: --gui ignored - the control page acts as the person, "
               "and %s" % why)

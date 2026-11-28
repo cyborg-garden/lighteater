@@ -8,7 +8,10 @@ and differ in what a launch with no words means:
   file in the user data folder, the window is sized to fit the screen, the
   camera starts off until a person asks for it in the window
   (`dtouch.consent`), and anything that stops the launch is said in a
-  window in plain words (`dtouch.firstrun`), never as a traceback.
+  window in plain words (`dtouch.firstrun`), never as a traceback. The
+  control page (the Stage skin unless another is chosen) opens in the
+  browser once the instrument answers, so the window can stay a clean
+  picture.
 - Given words (``LightEater --smoke``, ``LightEater run --headless ...``,
   ``LightEater status``) it runs the same command as `lighteater`. On
   macOS and Linux its output reaches the terminal it was started from.
@@ -140,7 +143,7 @@ def desktop_launch(log=None, show_notice=None, run=None, probe=None,
             from .cli import run_instrument
             run = run_instrument
         size = oscompat.screen_size() if screen is None else screen
-        return run(["--res", pick_res(size)], desktop=True)
+        return run(["--res", pick_res(size), "--gui"], desktop=True)
     except KeyboardInterrupt:
         return 130
     except Exception:                                 # noqa: BLE001

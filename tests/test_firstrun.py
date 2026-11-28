@@ -362,7 +362,7 @@ def test_a_double_click_checks_graphics_then_opens_the_window():
         run=lambda argv, desktop: ran.append((argv, desktop)) or 0,
         probe=lambda: (True, "Apple M2"), screen=(1512, 944))
     assert code == 0
-    assert ran == [(["--res", "1280x720"], True)]
+    assert ran == [(["--res", "1280x720", "--gui"], True)]
 
 
 def test_no_graphics_shows_the_notice_and_does_not_start(capsys):

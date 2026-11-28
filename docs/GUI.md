@@ -11,12 +11,16 @@ so opening it needs a terminal or `LIGHTEATER_AS_PERSON=1`.
     lighteater gui --list             the skins (* marks the chosen one)
     lighteater gui --print-url        a one-time link, for a browser you pick
 
+The installed app opens the page by itself when it is opened with a double
+click: that launch is the person's own. The skin is Stage, the performance
+face, until another one is chosen with `--skin`.
+
 ## Addresses
 
 | Address | What it is |
 | --- | --- |
 | `/gui/enter?n=NONCE` | signs a browser in, once, then sends it to `/gui/` |
-| `/gui/` | sends the browser on to the chosen skin |
+| `/gui/` | sends the browser on to the chosen skin (Stage until another is chosen) |
 | `/gui/skins/<name>/` | a skin: `dtouch/gui_static/skins/<name>/index.html` |
 | `/gui/skins/` | the skin switcher |
 | `/gui/skins.json` | the skins, and which one is chosen |
