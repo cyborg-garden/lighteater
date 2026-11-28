@@ -1,0 +1,185 @@
+# Build LightEater for macOS, Windows and Linux, and check each build works.
+#
+# Every run tests the code, builds the app, and checks the built app
+# headless (packaging/check_app.py: smoke frames of every mode, then a
+# session driven through the installed `lighteater` command). Nothing opens a
+# camera, a microphone or a window.
+#
+# The installers are kept as run artifacts only for a version tag (v*) or a
+# run started by hand. Nothing here makes a GitHub release or publishes
+# anything: a person downloads the artifacts and decides (docs/RELEASING.md).
+#
+# Signing happens only when its secrets are set; without them every step that
+# needs one is skipped and the builds are unsigned.
+name: build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/build.yml"
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: macos-arm64 }
+          - { os: windows-2025, name: windows-x64 }
+          - { os: ubuntu-22.04, name: linux-x86_64 }
+    env:
+      PYTHONUNBUFFERED: "1"
+      LIGHTEATER_BUILD_DIR: ${{ github.workspace }}/build
+      LIGHTEATER_DIST_DIR: ${{ github.workspace }}/dist
+      # the camera and microphone stay off in every test and check
+      LIGHTEATER_ALLOW_CAMERA: "0"
+      LIGHTEATER_ALLOW_MIC: "0"
+      # secrets cannot be read in an `if:`; these say only whether one is set
+      HAS_MACOS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libportaudio2 libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri \
+            libglib2.0-0 libxcb-cursor0 libfuse2
+
+      - name: Software OpenGL (Windows)
+        # the hosted Windows machines have no GPU, and the built-in driver
+        # stops at OpenGL 1.1; Mesa's llvmpipe gives the 3.3 the app needs
+        if: runner.os == 'Windows'
+        uses: ssciwr/setup-mesa-dist-win@v2
+
+      - name: Install the locked dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --require-hashes --no-deps -r packaging/requirements-lock.txt
+
+      - name: Tests (headless)
+        env:
+          LIGHTEATER_HOME: ${{ runner.temp }}/lighteater-home
+          LIGHTEATER_RUNTIME: ${{ runner.temp }}/lighteater-run
+        run: python -m pytest -q -p no:cacheprovider
+
+      - name: Signing keychain (macOS)
+        if: runner.os == 'macOS' && env.HAS_MACOS_CERT == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_IDENTITY: ${{ secrets.MACOS_IDENTITY }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: \
+            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" \
+            $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "LIGHTEATER_CODESIGN_IDENTITY=$MACOS_IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        env:
+          # used only with a signing identity, and only when all three are set
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: PYTHON=python bash packaging/build_macos.sh
+
+      - name: Signing certificate (Windows)
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'
+        env:
+          WINDOWS_CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+        run: |
+          echo "$WINDOWS_CERT_PFX_B64" | base64 --decode > "$RUNNER_TEMP/cert.pfx"
+          echo "WINDOWS_CERT_PFX=$RUNNER_TEMP/cert.pfx" >> "$GITHUB_ENV"
+
+      - name: Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $env:PYTHON = "python"
+          ./packaging/build_windows.ps1
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: PYTHON=python bash packaging/build_linux.sh
+
+      - name: Check the built app
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            python packaging/check_app.py dist/LightEater.app
+          else
+            python packaging/check_app.py dist/LightEater
+          fi
+
+      - name: Smoke the AppImage itself (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          APPIMAGE="$(ls dist/*.AppImage)"
+          LIGHTEATER_HOME="$RUNNER_TEMP/appimage-home" \
+            "$APPIMAGE" --appimage-extract-and-run --smoke
+
+      - name: Clean up the signing files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.pfx" "$RUNNER_TEMP/cert.p12"
+          if [ "$RUNNER_OS" = "macOS" ] && [ -f "$RUNNER_TEMP/signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          fi
+
+      - name: Keep the installers
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightEater-${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*-setup.exe
+            dist/*.tar.gz
+            dist/*.AppImage
