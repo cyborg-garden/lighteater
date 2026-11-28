@@ -7,6 +7,13 @@ little further back than green, and green than blue. Stillness brings each
 part back to now. With Hands on, an open palm is a window onto the past and
 a pinch closes it.
 
+Three layers draw over the picture, each its own toggle: Lines (contour
+and draped lines over the picture read as terrain, reaching out from what
+moves along vein-like paths), Web (small brackets on the moving parts with
+tiny ids, joined by thin lines that fade in and out) and Marks (the oldest
+parts turn into a grid of small ink marks). Each eases in and out, and
+none draws at Depth 0.
+
 How it differs from the two time effects that already exist: Circuit
 Bender's long exposure and the web page's Echo BLEND frames together (a
 smear). Lag shows each pixel one moment, so a late limb is a whole limb,
@@ -27,7 +34,7 @@ import numpy as np
 
 from .. import hands as _hands
 from ..hud import AMBER
-from ..lag import LAG, SHAPES, ema, step_prism
+from ..lag import LAG, LAYERS, SHAPES, ema, step_prism
 from ..overlay_ui import RES_OPTIONS
 from ..panelspec import Cycle, PresetList, Section, Slider, Toggle
 
@@ -48,6 +55,12 @@ SHAPE_HELP = ("smooth: the moving limb lags. tiles: a moving body breaks "
               "into blocks of different moments. rows: into strips (H).")
 FLIP_HELP = ("While you move, the room sinks into a dim, cool past and you "
              "stay live in full colour (F).")
+LINES_HELP = ("Contour lines and draped lines over the picture, as if it were "
+              "terrain. They reach out from what moves, then fade.")
+WEB_HELP = ("Small brackets on the moving parts, each with an id, joined by "
+            "thin lines that fade in and out.")
+MARKS_HELP = ("The oldest parts turn into small ink marks: dots, dashes, "
+              "crosses, rings. Brighter parts get denser marks.")
 
 
 def _depth_on(s):
@@ -68,17 +81,31 @@ class LagMode:
     # Built-in looks, most playable first. The first is where the mode lands
     # and the panic target: a normal picture where a moving body breaks into
     # blocks of different moments, the older ones dim and cool.
+    # The first four draw no layer; then one look per layer, and all three.
     BUILTIN = {
-        "time tiles": dict(depth=1.4, prism=0.2, shape="tiles", flip=False),
-        "late self": dict(depth=1.4, prism=0.15, shape="smooth", flip=False),
-        "only now": dict(depth=1.0, prism=0.15, shape="smooth", flip=True),
-        "slit rows": dict(depth=1.2, prism=0.5, shape="rows", flip=False),
+        "time tiles": dict(depth=1.4, prism=0.2, shape="tiles", flip=False,
+                           lines=False, web=False, marks=False),
+        "late self": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
+                          lines=False, web=False, marks=False),
+        "only now": dict(depth=1.0, prism=0.15, shape="smooth", flip=True,
+                         lines=False, web=False, marks=False),
+        "slit rows": dict(depth=1.2, prism=0.5, shape="rows", flip=False,
+                          lines=False, web=False, marks=False),
+        "contour lines": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
+                              lines=True, web=False, marks=False),
+        "tracking web": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
+                             lines=False, web=True, marks=False),
+        "ink marks": dict(depth=1.6, prism=0.1, shape="smooth", flip=False,
+                          lines=False, web=False, marks=True),
+        "all layers": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
+                           lines=True, web=True, marks=True),
     }
     DEFAULTS = dict(BUILTIN["time tiles"])
 
     _UI_DEFAULTS = dict(lg_depth=DEFAULTS["depth"], lg_prism=DEFAULTS["prism"],
                         lg_shape_idx=SHAPES.index(DEFAULTS["shape"]),
-                        lg_flip=DEFAULTS["flip"])
+                        lg_flip=DEFAULTS["flip"], lg_lines=DEFAULTS["lines"],
+                        lg_web=DEFAULTS["web"], lg_marks=DEFAULTS["marks"])
 
     def __init__(self):
         self.host = None
@@ -142,6 +169,9 @@ class LagMode:
     def flip(self):
         return bool(self._ui("lg_flip", False))
 
+    def layer(self, name):
+        return bool(self._ui("lg_" + name, False))
+
     # ----- panel -----
     def panel_spec(self):
         return [
@@ -161,6 +191,14 @@ class LagMode:
                       status=str, show_when=_depth_on, tip=SHAPE_HELP),
                 Toggle("Flip", "lg_flip", on_text="on", save_key="flip",
                        apply="reset", show_when=_depth_on, tip=FLIP_HELP),
+            ]),
+            Section("LAYERS", [
+                Toggle("Lines", "lg_lines", on_text="on", save_key="lines",
+                       apply="reset", show_when=_depth_on, tip=LINES_HELP),
+                Toggle("Web", "lg_web", on_text="on", save_key="web",
+                       apply="reset", show_when=_depth_on, tip=WEB_HELP),
+                Toggle("Marks", "lg_marks", on_text="on", save_key="marks",
+                       apply="reset", show_when=_depth_on, tip=MARKS_HELP),
             ]),
         ]
 
@@ -203,7 +241,8 @@ class LagMode:
         depth = min(self.depth() * (1.0 + LAG["bassGain"] * self.bass), LAG["depthMax"])
         return dict(res=tuple(self.host.res), depth=depth, prism=self.prism,
                     shape=self.shape(), flip=self.flip(),
-                    hands=_hands.of(self.host), seed=float(self.frames))
+                    hands=_hands.of(self.host), seed=float(self.frames),
+                    **{k: self.layer(k) for k in LAYERS})
 
     def step(self, frame_bgr, audio_levels, dt):
         p = self.params(audio_levels, dt)

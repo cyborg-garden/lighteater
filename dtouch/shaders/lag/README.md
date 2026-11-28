@@ -23,7 +23,10 @@ reads hands (`../hands/`) when the host has them.
 | `reduce.frag` | the most fresh motion per block: the cell grid (16 x 9) and the bands (1 x 18) |
 | `blur.frag` | one axis of a Gaussian blur; across then down gives the smooth shape's trail |
 | `delay.frag` | the delay map D one frame on (240 x 135, slices). Needs `../hands/hands.glsl` in front |
-| `out.frag` | the picture at the output size. Needs `../history/history.glsl` in front |
+| `out.frag` | the picture at the output size, the marks layer in it. Needs `../history/history.glsl` in front |
+| `reach.frag` | the lines layer's reach R one frame on, at the flow grid: it grows out from fresh motion along the veins |
+| `luma.frag` | the picture's luminance, small (`lumaW` x `lumaH`), for the lines' height field; `blur.frag` smooths it |
+| `ink.frag` | the lines layer over the picture: contour and draped lines on what lags, roots along the veins out to the reach |
 | `lag.json` | `dtouch.lag.LAG`, the shapes and the looks, by `python -m dtouch.lag_looks` |
 
 ## Per frame
@@ -43,6 +46,14 @@ reads hands (`../hands/`) when the host has them.
    mean sets `u_keep` (`dtouch.lag.keep_step`, the brightness budget).
 7. `out.frag` at the output size with `u_probe` 0, sampling D with its
    linear filter.
+8. With the lines layer up: `reach.frag` from last frame's R into this
+   frame's (ping-pong, LINEAR, flow grid); `luma.frag` from the picture
+   into the small luminance target, then `blur.frag` across and down;
+   `ink.frag` from the picture into a second output-size target, which is
+   read back instead.
+9. With the web layer up, the host draws the web on the read-back frame
+   (`dtouch/lag_web.py`: Python and OpenCV, not part of this unit; a page
+   would port it).
 
 ## The rules a host keeps
 
@@ -80,6 +91,20 @@ reads hands (`../hands/`) when the host has them.
   `gradeTint`, less for younger parts. It follows D alone, so it changes
   as slowly as D does; with Flip the still room turns dim and cool while
   the performer stays in full colour.
+- **The layers.** Lines, web and marks each have a strength that eases
+  toward its toggle over `layerTau`, and is 0 at Depth 0. A layer at 0
+  costs nothing and leaves the picture as it was.
+- **Marks are in the budget.** The probe draws the marks too (each probe
+  texel its own cell, its ink the strokes' average area, `markCover`), and
+  their strength is scaled by `u_keep`, so the brightness budget holds
+  them as it holds the past. They show only where the past differs from
+  now (`markApart`): on the late copies of a body.
+- **Lines come back clean.** R rises over `reachRise` and falls over
+  `reachFall` at most, and is exactly 0 under `reachCut`: a still room has
+  no reach and no roots, and no D, so no body lines.
+- **Two copies of the veins.** `reach.frag` and `ink.frag` each hold
+  `veinWall` (a warped Voronoi grid's walls): R grows along them and the
+  roots are drawn on them. The two copies must stay the same.
 - **Camera uv.** The flow fields, the history and hands are in the camera
   picture's uv (x right, y down the rows). D and the output are in output
   uv; `u_crop` maps one to the other, cover-fit (`dtouch.lag.cover_crop`).
@@ -96,5 +121,23 @@ reads hands (`../hands/`) when the host has them.
 `out.frag`: `u_cam`, `u_delay` (samplers), `u_crop`, `u_prism` (a),
 `u_liveBelow`, `u_grain`, `u_seed`, `u_phase` (the history's phase),
 `u_keep` (0..1), `u_probe` (0 or 1), `u_sliceEdge`, `u_same` (sameLo,
-sameHi), `u_grade` (gradeTint, grade), `u_gradeFull`, and the history include's `u_hist`,
-`u_histGrid`, `u_histTile`, `u_histHead`.
+sameHi), `u_grade` (gradeTint, grade), `u_gradeFull`, the marks' `u_marks`
+(the layer's strength), `u_res` (the output size), `u_markCells`,
+`u_markFrom`, `u_markGround`, `u_markStroke`, `u_markApart`, the inks'
+`u_pale`, `u_dark`, `u_switch` (inkSwitch), and the history include's
+`u_hist`, `u_histGrid`, `u_histTile`, `u_histHead`.
+
+`reach.frag`: `u_prev`, `u_fresh` (samplers), `u_floor`, `u_gain`
+(reachGain), `u_grow` (reachGrow), `u_vein` (reachVein), `u_veinScale`,
+`u_step` (dt / reachRise, dt / reachFall), `u_cut` (reachCut), `u_on`.
+
+`luma.frag`: `u_pic` (the picture, LINEAR), `u_quarter` (a quarter of the
+target's texel, in uv).
+
+`ink.frag`: `u_pic`, `u_luma`, `u_reach`, `u_delay` (samplers), `u_crop`,
+`u_depth` (slices at the full depth), `u_lift`, `u_contours`, `u_phase`
+(the contours' drift), `u_drape`, `u_drapeLift`, `u_ink` (contourInk,
+drapeInk, rootInk), `u_onLag`, `u_rootSpan` (reachCut, rootFull),
+`u_veinGrid` (the grid's aspect, 1, times reachVeinScale), `u_fine`
+(rootFine), `u_level` (the layer's strength), `u_pale`, `u_dark`,
+`u_switch`.

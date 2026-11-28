@@ -40,6 +40,18 @@ import numpy as np
 #   rows    the most motion in each horizontal band: whole bands lag
 SHAPES = ("smooth", "tiles", "rows")
 
+# The layers drawn over the picture, each its own toggle (off in the first
+# looks). They ride on the lag: at Depth 0 none of them draws.
+#   lines  contour lines and draped scan lines over the picture read as a
+#          height field (brightness, raised where it lags), reaching out from
+#          the parts that move along vein-like paths, then fading
+#   web    small brackets on the moving parts with tiny ids, joined by thin
+#          curved lines that fade in and out (dtouch.lag_web)
+#   marks  the oldest parts of the picture are drawn as an engraving: one
+#          short ink stroke a cell, along the picture's edges, longer and
+#          crossed where the picture is bright
+LAYERS = ("lines", "web", "marks")
+
 LAG = {
     # the delay map, in texels (output uv)
     "delayW": 240, "delayH": 135,
@@ -116,6 +128,70 @@ LAG = {
     "grade": 0.6,
     "gradeTint": (0.62, 0.68, 0.95),
     "gradeFull": 10.0,
+    # s: a layer's toggle eases its strength in or out over this, so a
+    # layer switched on or off never cuts
+    "layerTau": 0.4,
+    # --- lines ---
+    # On what lags, the picture read as terrain: contour and draped lines.
+    # Out from it, roots: thin lines along the veins (a fixed noise's 0.5
+    # isoline) as far as the reach R has grown.
+    # R (0..1, at the flow grid, camera uv): fresh motion above the floor
+    # times reachGain feeds it; each frame a texel may also take reachGrow
+    # times its brightest neighbour, so R spreads about a flow texel a frame
+    # and thins as it goes. Off a vein it grows up to reachVein less, so it
+    # runs out along the veins and nowhere else, like roots.
+    "reachGain": 6.0,
+    "reachGrow": 0.94,
+    "reachVein": 0.3,
+    "reachVeinScale": 6.0,     # vein cells across the frame's height
+    # s: R rises from 0 to 1 over reachRise at most, and falls over
+    # reachFall; under reachCut it is 0, so a still room comes back clean
+    "reachRise": 0.3,
+    "reachFall": 1.5,
+    "reachCut": 0.03,
+    # roots show from R = reachCut and are full width (about 2 px) by
+    # rootFull; at the tips they are thin and faint
+    "rootFull": 0.45,
+    # finer veins, this many times smaller, branch off nearer the mover
+    "rootFine": 2.6,
+    # the body lines show where D is onLag[0] of the depth, fully by [1]
+    "onLag": (0.15, 0.55),
+    # the height field: the picture's luminance at lumaW x lumaH, blurred
+    # by lumaSigma texels, plus lift times how much of the depth D shows
+    "lumaW": 320, "lumaH": 180,
+    "lumaSigma": 2.5,
+    "lift": 0.45,
+    # contour lines: this many per unit of height, drifting by crawl per s
+    "contours": 10.0,
+    "crawl": 0.15,
+    # draped lines: this many across the frame's height, raised by
+    # drapeLift line spacings at full height (a terrain seen from the side)
+    "drape": 64.0,
+    "drapeLift": 9.0,
+    # each family's ink at full strength (0..1); a line fades where it
+    # bunches tighter than about two pixels
+    "contourInk": 0.6,
+    "drapeInk": 0.22,
+    "rootInk": 0.55,
+    # the inks: pale on dark ground, dark on light (RGB 0..1)
+    "paleInk": (0.93, 0.89, 0.82),
+    "darkInk": (0.11, 0.08, 0.07),
+    "inkSwitch": 0.62,
+    # --- marks ---
+    # the picture in cells markCells high; a cell's stroke follows the
+    # picture's edges, its length and weight its brightness, drawn in the
+    # lines' inks (pale on dark ground, dark
+    # on light). A cell turns once its age passes its own share of the way
+    # from markFrom of gradeFull to gradeFull; under the marks the picture
+    # dims to markGround
+    "markCells": 80.0,
+    "markFrom": 0.3,
+    "markGround": 0.7,
+    "markStroke": 0.06,       # a stroke's half width, in cells
+    # marks show only where the past is this far from now in some channel
+    # (0..1), fully by the second: on the late copies of a body, not on the
+    # unchanged room inside the lag
+    "markApart": (0.05, 0.16),
 }
 
 PRISM_MAX = LAG["prismMax"]

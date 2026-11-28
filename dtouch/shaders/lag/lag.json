@@ -11,9 +11,20 @@
   "cellGain": 4.0,
   "cellsH": 9,
   "cellsW": 16,
+  "contourInk": 0.6,
+  "contours": 10.0,
+  "crawl": 0.15,
+  "darkInk": [
+   0.11,
+   0.08,
+   0.07
+  ],
   "delayH": 135,
   "delayW": 240,
   "depthMax": 2.0,
+  "drape": 64.0,
+  "drapeInk": 0.22,
+  "drapeLift": 9.0,
   "fall": 0.75,
   "floorPercentile": 30.0,
   "grade": 0.6,
@@ -26,13 +37,46 @@
   "grain": 0.012,
   "handRadius": 1.2,
   "historyTier": "sharp",
+  "inkSwitch": 0.62,
   "keepReturn": 0.5,
+  "layerTau": 0.4,
+  "lift": 0.45,
   "liveBelow": 1.0,
+  "lumaH": 180,
+  "lumaSigma": 2.5,
+  "lumaW": 320,
+  "markApart": [
+   0.05,
+   0.16
+  ],
+  "markCells": 80.0,
+  "markFrom": 0.3,
+  "markGround": 0.7,
+  "markStroke": 0.06,
+  "onLag": [
+   0.15,
+   0.55
+  ],
+  "paleInk": [
+   0.93,
+   0.89,
+   0.82
+  ],
   "prismMax": 0.5,
   "prismSlew": 0.006,
   "probeH": 72,
   "probeW": 128,
+  "reachCut": 0.03,
+  "reachFall": 1.5,
+  "reachGain": 6.0,
+  "reachGrow": 0.94,
+  "reachRise": 0.3,
+  "reachVein": 0.3,
+  "reachVeinScale": 6.0,
   "rise": 0.6,
+  "rootFine": 2.6,
+  "rootFull": 0.45,
+  "rootInk": 0.55,
   "rowGain": 4.0,
   "rows": 18,
   "sameHi": 0.09,
@@ -41,29 +85,77 @@
   "smoothGain": 8.0
  },
  "looks": {
+  "all layers": {
+   "depth": 1.4,
+   "flip": false,
+   "lines": true,
+   "marks": true,
+   "prism": 0.15,
+   "shape": "smooth",
+   "web": true
+  },
+  "contour lines": {
+   "depth": 1.4,
+   "flip": false,
+   "lines": true,
+   "marks": false,
+   "prism": 0.15,
+   "shape": "smooth",
+   "web": false
+  },
+  "ink marks": {
+   "depth": 1.6,
+   "flip": false,
+   "lines": false,
+   "marks": true,
+   "prism": 0.1,
+   "shape": "smooth",
+   "web": false
+  },
   "late self": {
    "depth": 1.4,
    "flip": false,
+   "lines": false,
+   "marks": false,
    "prism": 0.15,
-   "shape": "smooth"
+   "shape": "smooth",
+   "web": false
   },
   "only now": {
    "depth": 1.0,
    "flip": true,
+   "lines": false,
+   "marks": false,
    "prism": 0.15,
-   "shape": "smooth"
+   "shape": "smooth",
+   "web": false
   },
   "slit rows": {
    "depth": 1.2,
    "flip": false,
+   "lines": false,
+   "marks": false,
    "prism": 0.5,
-   "shape": "rows"
+   "shape": "rows",
+   "web": false
   },
   "time tiles": {
    "depth": 1.4,
    "flip": false,
+   "lines": false,
+   "marks": false,
    "prism": 0.2,
-   "shape": "tiles"
+   "shape": "tiles",
+   "web": false
+  },
+  "tracking web": {
+   "depth": 1.4,
+   "flip": false,
+   "lines": false,
+   "marks": false,
+   "prism": 0.15,
+   "shape": "smooth",
+   "web": true
   }
  },
  "safeLook": "time tiles",
