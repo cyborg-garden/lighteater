@@ -6,7 +6,7 @@ import { connect } from '/gui/shared/le.js';
 import { el, icon, sliderStrip, cycleStrip, switchRow, choiceRow, lookTile,
   namePlainStills, steadyTap } from './parts.js';
 import { MODES, AUTO_TILE, FAVOURITES, STAGE_HEROES, MOVES, REPEATS, GROUPS, LABELS,
-  SWITCHES, UNDER, UNSHOWN, SAY, nice, lookName, replyWords } from './words.js';
+  SWITCHES, UNDER, UNSHOWN, HAND_LOOKS, SAY, nice, lookName, replyWords } from './words.js';
 
 const $ = (id) => document.getElementById(id);
 const body = document.body;
@@ -267,6 +267,7 @@ function buildSheet(model) {
     'global.record': [SAY.record, SAY.recordHint, 'record'],
     'global.audio': [SAY.audio, SAY.audioHint, 'audio'],
     'global.mirror': [SAY.mirror, SAY.mirrorHint, 'mirror'],
+    'global.hands': [SAY.hands, SAY.handsHint, 'hands'],
     'global.autopilot': [SAY.autopilot, SAY.autopilotHint, 'autopilot'],
   };
   for (const id of SWITCHES) {
@@ -281,10 +282,13 @@ function buildSheet(model) {
       const c = model.byId[under];
       if (of === id && c && c.type === 'slider' && !c.locked) {
         rows.push(keep(c.id, sliderStrip(c, set, { compact: true })));
+      } else if (of === id && c && c.type === 'toggle' && !c.locked) {
+        rows.push(keep(c.id, switchRow(c.id, c.label, '', set)));
       }
     }
   }
   $('switches').replaceChildren(...rows);
+  handsNote(handsWhy);
 
   // the mode's moves; a command that repeats a control on the sheet is not one
   const repeats = (c) => model.byId[c.name]
@@ -342,6 +346,7 @@ let recordingSince = 0;
 let homeWasOpen = false;
 let lastMode = null;
 let micNote = '';
+let handsWhy = '';
 
 function status(s) {
   if (!s) return;
@@ -396,6 +401,8 @@ function status(s) {
 
   landed(s);
   glitchFlag();
+  const hw = handsWords(s.hands);
+  if (hw !== handsWhy) handsNote(hw);
 
   // the window's own home menu opened: this page shows its home too
   if (s.menu_open && !homeWasOpen && body.dataset.view !== 'home') openHome();
@@ -487,6 +494,23 @@ function say(text) {
   saidTimer = setTimeout(() => n.classList.remove('shown'), 4200);
 }
 
+// Hands: when it cannot start here, its row says why and what to do,
+// before anyone reaches for it. Nothing on this page fetches anything.
+function handsWords(h) {
+  if (!h || h.ready) return '';
+  if (h.missing === 'model' && h.fix) return SAY.handsNoModel(h.fix);
+  if (h.missing === 'mediapipe') return SAY.handsNoAddOn;
+  return SAY.handsNo(h.why || '');
+}
+function handsNote(text) {
+  handsWhy = text;
+  for (const row of pieces.get('global.hands') || []) {
+    if (!row.hint) continue;
+    row.hint.textContent = text || row.baseHint;
+    row.node.dataset.warn = String(!!text);
+  }
+}
+
 function mic(text) {
   micNote = text;
   for (const row of pieces.get('global.audio') || []) {
@@ -535,6 +559,7 @@ function pickLook(name) {
     setTimeout(() => t.removeAttribute('data-pending'), 4000);
   }
   le.look(name);
+  if (HAND_LOOKS.includes(name) && !le.values['global.hands']) say(SAY.handLook);
 }
 
 function pickMode(id) {
@@ -753,6 +778,12 @@ le.on('reply', ({ op, body: sent, reply }) => {
   if (op === 'set' && sent && sent.id === 'global.audio') {
     if (!reply.ok) { mic(SAY.audioNo); return; }
     mic('');
+  }
+  if (op === 'set' && sent && sent.id === 'global.hands' && !reply.ok) {
+    handsNote(handsWords({ ready: false, missing: reply.fix ? 'model' : '',
+      fix: reply.fix, why: reply.reason }));
+    for (const row of pieces.get('global.hands') || []) row.input.checked = false;
+    return;
   }
   if (op === 'set' && sent && sent.id === 'global.blackout' && !reply.ok) {
     $('blackout').setAttribute('aria-checked', String(!sent.value));

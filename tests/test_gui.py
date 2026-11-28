@@ -287,12 +287,12 @@ def test_the_page_address_redirects_to_the_chosen_skin(live):
     code, headers, _ = ask(live, "GET", "/gui", cookie=cookie)
     assert code == 303 and headers["Location"] == "/gui/"
     code, headers, _ = ask(live, "GET", "/gui/", cookie=cookie)
-    assert code == 303 and headers["Location"] == "/gui/skins/plain/"
+    assert code == 303 and headers["Location"] == "/gui/skins/stage/"
     code, headers, _ = ask(live, "GET", "/gui/skins/plain", cookie=cookie)
     assert code == 303 and headers["Location"] == "/gui/skins/plain/"
     code, _, raw = ask(live, "GET", "/gui/skins.json", cookie=cookie)
     body = json.loads(raw)
-    assert body["current"] == "plain"
+    assert body["current"] == "stage"
     assert {"name": "plain", "url": "/gui/skins/plain/"}.items() <= \
         [s for s in body["skins"] if s["name"] == "plain"][0].items()
 
@@ -341,7 +341,7 @@ def test_the_host_check_covers_the_pages_and_the_way_in(live):
 def test_the_link_trades_a_nonce_for_a_cookie_once(live):
     code, _, raw = ask(live, "POST", "/gui/nonce", {}, token="person")
     reply = json.loads(raw)
-    assert code == 200 and reply["ok"] and reply["skin"] == "plain"
+    assert code == 200 and reply["ok"] and reply["skin"] == "stage"
     assert reply["url"] == "http://127.0.0.1:%d%s" % (live.server.port,
                                                       reply["path"])
     assert reply["path"].startswith("/gui/enter?n=")

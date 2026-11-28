@@ -44,7 +44,7 @@ from . import paths
 
 STATIC_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "gui_static")
-DEFAULT_SKIN = "plain"
+DEFAULT_SKIN = "stage"         # the performance face; --skin picks another
 SKIN_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 # one path segment: a plain file or folder name. No dot files, no
 # separators, nothing a file system reads as a way up or out.

@@ -71,6 +71,9 @@ export const LABELS = {
   'signal.glitch': 'Glitch', 'signal.dither': 'Dots', 'signal.chroma': 'Colour bleed',
   'signal.drift': 'Scan slip', 'signal.crush': 'Bit crush', 'signal.pixel': 'Dot size',
   'signal.bits': 'Dot shades', 'signal.bias': 'Dots lean', 'signal.gamma': 'Even tones',
+  'global.hand_knobs': 'Pinch knobs',
+  'physarum.pen': 'Air pen', 'physarum.pen_weight': 'Pen weight',
+  'physarum.pen_dry': 'Line lasts', 'physarum.pen_feed': 'Growth eats the line',
 };
 
 // Group titles on the More sheet.
@@ -84,11 +87,15 @@ export const LOOK_NAMES = {
 };
 
 // Controls drawn under one of the sheet's switches instead of in a group.
-export const UNDER = { 'global.sens': 'global.audio' };
+export const UNDER = { 'global.sens': 'global.audio', 'global.hand_knobs': 'global.hands' };
 
 // Controls that the sheet draws as its own switches, not in a group.
 export const SWITCHES = ['global.record', 'global.audio', 'global.mirror',
-  'global.autopilot'];
+  'global.hands', 'global.autopilot'];
+
+// Looks that write with your hands (physarum's air looks): picking one
+// with Hands off says where Hands is.
+export const HAND_LOOKS = ['molten sigil', 'air sigil', 'air trace'];
 
 // Controls the person never needs from this page: the window's own overlay.
 export const UNSHOWN = ['global.overlay', 'global.blackout'];
@@ -119,6 +126,12 @@ export const SAY = {
   audioNo: 'Sound react needs the microphone on the computer running LightEater. Allow it there: press A in its window, or start it with the microphone allowed.',
   mirror: 'Mirror',
   mirrorHint: 'Flip the camera like a mirror',
+  hands: 'Hands',
+  handsHint: 'Follow your hands with the camera. The air looks write with them',
+  handsNoModel: (fix) => 'Hands needs a hand-tracking file first (about 8 MB). LightEater never downloads it by itself. Run this once in Terminal on the computer running LightEater, then turn Hands on: ' + fix,
+  handsNoAddOn: 'Hands needs the person add-on (mediapipe), which this copy of LightEater does not have.',
+  handsNo: (why) => 'Hands cannot start here: ' + why,
+  handLook: 'This look writes with your hands. Turn on Hands under More.',
   autopilot: 'Let it play',
   autopilotHint: 'New looks on their own, until you touch something',
   moves: 'Moves',

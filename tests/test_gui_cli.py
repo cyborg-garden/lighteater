@@ -60,10 +60,10 @@ def follow_once(url):
 def test_list_names_the_skins_and_marks_the_chosen_one(capsys):
     code, out, _ = run(capsys, "gui", "--list")
     assert code == 0
-    assert any(line.startswith("* plain") for line in out.splitlines())
+    assert any(line.startswith("* stage") for line in out.splitlines())
     code, out, _ = run(capsys, "gui", "--list", "--json")
     body = json.loads(out)
-    assert body["current"] == "plain"
+    assert body["current"] == "stage"
     assert "plain" in [s["name"] for s in body["skins"]]
 
 
@@ -107,7 +107,7 @@ def test_gui_opens_the_browser_at_a_link_that_works_once(live, capsys,
     monkeypatch.setenv("LIGHTEATER_AS_PERSON", "1")
     code, out, err = run(capsys, "gui")
     assert code == 0 and "opened the control page" in out
-    assert "skin: plain" in out
+    assert "skin: stage" in out
     assert len(browser) == 1
     url = browser[0]
     assert url.startswith("http://127.0.0.1:%d/gui/enter?n=" % live.server.port)
@@ -130,7 +130,7 @@ def test_print_url_prints_the_link_and_opens_nothing(live, capsys, browser,
     assert follow_once(url)[0] == 303
     code, out, _ = run(capsys, "gui", "--print-url", "--json")
     body = json.loads(out)
-    assert body["ok"] and body["result"] == "minted" and body["skin"] == "plain"
+    assert body["ok"] and body["result"] == "minted" and body["skin"] == "stage"
     assert body["expires_in_s"] == gui.NONCE_TTL_S
 
 
