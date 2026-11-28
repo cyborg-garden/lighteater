@@ -356,3 +356,21 @@ def test_check_app_finds_a_carried_cpp_runtime(tmp_path):
     (lib / "libstdc++.so.6").write_bytes(b"\x7fELF")
     assert check_app.carried_host_libs(str(tmp_path)) == [
         os.path.join("_internal", "libstdc++.so.6")]
+
+
+# ----- CI: what runs from outside is fixed -----
+
+def test_workflow_pins_every_action_and_tool():
+    wf = _text(".github", "workflows", "build.yml")
+    uses = re.findall(r"(?m)^\s*(?:-\s*)?uses:\s*(\S+)", wf)
+    assert uses, "no actions found"
+    for u in uses:
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u), u
+    assert re.search(r"choco install innosetup --version \d+\.\d+\.\d+", wf)
+    for image in re.findall(r"\b(ubuntu:[\w.]+\S*)", wf):
+        assert "@sha256:" in image, image
+    linux = _text("packaging", "build_linux.sh")
+    assert '--runtime-file "$RUNTIME"' in linux
+    assert re.search(r'RUNTIME_SHA256="[0-9a-f]{64}"', linux)
+    assert "type2-runtime/releases/download/continuous" not in linux
+

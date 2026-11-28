@@ -20,6 +20,11 @@
 #   APPIMAGETOOL           path to appimagetool. Unset, release 1.9.1 is
 #                          downloaded into the build folder and checked
 #                          against its published sha256.
+#   APPIMAGE_RUNTIME       path to the type2 runtime, the program at the
+#                          front of every AppImage. Unset, release 20251108
+#                          is downloaded and checked against its sha256;
+#                          appimagetool is never left to fetch the moving
+#                          "continuous" one itself.
 #
 # An AppImage needs no signature.
 set -euo pipefail
@@ -36,6 +41,8 @@ TARBALL="$DIST/LightEater-$VERSION-linux-$ARCH.tar.gz"
 APPIMAGE="$DIST/LightEater-$VERSION-linux-$ARCH.AppImage"
 TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
 TOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
 
 echo "== LightEater $VERSION for Linux $ARCH =="
 "$PY" packaging/make_icon.py "$BUILD/icon" >/dev/null
@@ -78,10 +85,20 @@ if [ -z "$TOOL" ]; then
     mv "$TOOL.part" "$TOOL"
   fi
 fi
+RUNTIME="${APPIMAGE_RUNTIME:-}"
+if [ -z "$RUNTIME" ]; then
+  RUNTIME="$BUILD/type2-runtime-20251108-x86_64"
+  if [ ! -f "$RUNTIME" ]; then
+    curl -fsSL -o "$RUNTIME.part" "$RUNTIME_URL"
+    echo "$RUNTIME_SHA256  $RUNTIME.part" | sha256sum -c -
+    mv "$RUNTIME.part" "$RUNTIME"
+  fi
+fi
 rm -f "$APPIMAGE"
 # --appimage-extract-and-run: the tool itself is an AppImage, and FUSE is
 # not on every build machine
-ARCH="$ARCH" "$TOOL" --appimage-extract-and-run "$APPDIR" "$APPIMAGE"
+ARCH="$ARCH" "$TOOL" --appimage-extract-and-run --runtime-file "$RUNTIME" \
+  "$APPDIR" "$APPIMAGE"
 rm -rf "$APPDIR"
 
 echo "app: $FOLDER"
