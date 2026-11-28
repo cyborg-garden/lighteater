@@ -383,3 +383,10 @@ def test_mcp_over_stdio_drives_a_real_headless_instrument(tmp_path):
             inst.kill()
             inst.wait(10)
     assert server.returncode == 0
+
+
+def test_a_recipe_too_short_says_the_match_and_why(live, tools):
+    text = tools.call("play_recipe", {"name": "bend and heal",
+                                      "over": 5})[0][0]["text"]
+    assert text.startswith("refused: recipe bend-and-heal needs at least")
+    assert "matched bend and heal to bend-and-heal" in text

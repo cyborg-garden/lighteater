@@ -1079,14 +1079,15 @@ class Tools:
                          "to do: use one of those names; recipes lists them "
                          "all." % (asked, ", ".join(
                              assist.nearest(asked, list(found))))), False
+        matched = "" if name == asked else "matched %s to %s\n" % (asked, name)
         try:
             plan = _recipes.expand(found[name], args.get("over"))
         except _recipes.RecipeError as e:
-            return _text("refused: %s\nWhat to do: give `over` a length the "
-                         "recipe can be played at." % e), False
-        lead = "recipe %s: %s" % (name, found[name]["description"])
-        if name != asked:
-            lead = "matched %s to %s\n%s" % (asked, name, lead)
+            return _text("refused: %s\n%sWhat to do: give `over` a length "
+                         "the recipe can be played at (recipes lists each "
+                         "one's shortest)." % (e, matched)), False
+        lead = "%srecipe %s: %s" % (matched, name,
+                                    found[name]["description"])
         return self._cue("play", args, plan["cues"], plan["title"], lead)
 
 
