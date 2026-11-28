@@ -130,8 +130,19 @@ never scrolled up at all), and the mouse is meant to be a fallback that can reac
   auto, 1 is full detail, higher is chunkier), `Bits` (1–4, how many shades survive), `Gamma`
   (dither in linear light so mid-tones keep their brightness — on by default; off is the
   crushed retro look) and `Bias` (which way the ordered dithers round: auto / light / dark).
-  Everything under the Glitch switch is only drawn while Glitch is on, because the rack only
-  runs while Glitch is on — a row that bends nothing doesn't sit there looking like a control.
+  **Mosh**, its own row with Glitch on or off: moving tears the picture along your motion
+  and keeps it torn, and holding still rebuilds you block by block; an empty room stays
+  clean. While you move you show through your own smear in short streaks. *tear* tears in
+  big blocks, *shatter* in finer ones that drag half as far again. Over Physarum's veins
+  the tear frays into them instead of sitting on them as blocks, and pressing `G` there
+  keeps the tear. Particles draws mostly black, so Mosh shows only on its bright parts.
+  `Melt` sets how far your motion drags the picture and `Hold` how long you stay still
+  before it heals. A closed pinch holds the tear and an open palm wipes a clean patch (with
+  Hands on). It reads a dim room by stretching its contrast, as far as the camera's noise
+  allows, and a strobe or a pulsing light pauses it on the frames it flashes. It runs before
+  the rest of the rack, so Glitch bends the torn picture.
+  Everything under the Glitch switch is only drawn while Glitch is on, because the glitch
+  chain only runs while Glitch is on — a row that bends nothing doesn't sit there looking like a control.
   (Same rule elsewhere: the boids gains appear with Flock, `Vid mix` with `Video bg`, `Sens`
   with sound reactivity, and `Bias` only under the ordered dithers that read it. Hidden values
   are still saved and recalled with your looks.) It's applied
@@ -152,7 +163,7 @@ generated from the commands themselves, so it can't go stale. The ones worth mem
 | `1`–`9` | recall the look in that bank slot, instantly (the built-ins start there) |
 | `[` / `]` | previous / next in your setlist |
 | `Space` | blackout — hard black out, with an amber corner tick so you know it's you |
-| `0` | panic: the mode's known-good look, blackout off, glitch off |
+| `0` | panic: the mode's known-good look, blackout off, glitch and mosh off |
 | `TAB` / `Esc` | show more overlay / step back toward none |
 | `p` / `d` / `m` | Particles / Dither / home menu |
 | `f` `g` `v` `a` `r` | flock, glitch, video background, sound react, record |

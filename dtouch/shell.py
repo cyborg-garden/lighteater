@@ -27,6 +27,7 @@ import numpy as np
 from .audio import LiveMic
 from .camera import CameraBlocked, open_camera
 from .circuit_bent import CircuitBent
+from . import mosh as _mosh
 from .commands import Command, CommandRegistry
 from .consent import NotAllowed, camera_forbidden, mic_allowed, mic_forbidden
 from .flashguard import FlashLimiter
@@ -255,6 +256,7 @@ def _wire_perform_keys(reg, ui, hud, ps, recall, mode_commands=None,
         if not _held():
             ps.blackout = False
         ui.glitch = False
+        ui.mosh_idx = 0                # MOSH is part of the rack: off too
         name = safe_look() if safe_look is not None else ui.preset_name
         if isinstance(name, str):
             ui.land_pending = True     # the mode's landing() runs after the look
@@ -646,6 +648,8 @@ class Host:
         self._mode_preset = {}            # id -> last selected look (re-entry)
         self.help_rows = []
         self.cb = None                    # SIGNAL rack post-FX, built on first use
+        self.mosh = _mosh.RackMosh()      # the rack's MOSH: flow, ticks, numpy tear
+        self.mosh_plan = None             # this frame's MoshPlan, or None (off)
         self.mic = None
         self.writer = None
         self.rec_path = None
@@ -706,6 +710,8 @@ class Host:
             self.mode = prev
             return False
         self.mode = mode
+        # a new mode's picture starts clean: no tear of the last one held
+        self.mosh.off()
         if self.ui is not None:
             # live switch (step 8): rebind the option lists + accent, recompose
             # the panel, seed the mode's own UI attrs, and reload the new
@@ -831,6 +837,26 @@ class Host:
             raise
         except Exception as e:                       # noqa: BLE001 — §6.4
             self._frame_error(e, internal=True)
+
+    def _plan_mosh(self, frame, dt):
+        """This frame's MOSH plan (dtouch.mosh) from the camera frame, or
+        None with MOSH off (it then forgets its tear and its flow, so it
+        starts clean)."""
+        ui = self.ui
+        idx = int(getattr(ui, "mosh_idx", 0)) % len(_mosh.LADDER)
+        if idx == 0:
+            if self.mosh.key is not None:
+                self.mosh.off()
+            return None
+        w, h = self.res
+        fh, fw = frame.shape[:2]
+        freeze, wipe = _mosh.hand_rules(getattr(self, "hands", None), fw, fh, w, h,
+                                        bool(getattr(ui, "hand_knobs", False)))
+        return self.mosh.plan(frame, dt, _mosh.LADDER[idx],
+                              float(getattr(ui, "mosh_melt", _mosh.DEFAULT_MELT)),
+                              float(getattr(ui, "mosh_hold", _mosh.DEFAULT_HOLD)),
+                              w, h, freeze, wipe,
+                              bool(getattr(self.mode, "MOSH_SOFT", False)))
 
     # ----- mode switching (DESIGN.md §3 / §8 step 8) -----
     def request_mode(self, mode_id):
@@ -2149,7 +2175,14 @@ class Host:
                               if self.mic is not None and self.mic.available
                               else None)
                     self.hand_rig.tick(frame)
+                    # MOSH reads the camera once, before the mode: a GL mode
+                    # that runs the rack itself (signal_done) tears with the
+                    # same plan inside its own passes
+                    self.mosh_plan = self._plan_mosh(frame, dt)
                     out = mode.step(frame, levels, dt)
+                    if (self.mosh_plan is not None
+                            and not getattr(mode, "signal_done", False)):
+                        out = self.mosh.apply(out, self.mosh_plan)
 
                     # SIGNAL rack post-FX (DESIGN.md §2.4). Applied here on
                     # purpose: after the mode's render + video composite (so it

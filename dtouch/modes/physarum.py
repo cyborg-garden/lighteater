@@ -333,6 +333,9 @@ class PhysarumMode:
     accent = ACCENT
     accepts_still = False
     blurb = "slime-mold veins\neat the light"
+    # the SIGNAL rack's MOSH tears this soft picture with frayed edges and a
+    # stronger bleed (dtouch.mosh), so a torn patch melts into the veins
+    MOSH_SOFT = True
     # the commands as data, name -> (key, help); see ParticlesMode.COMMAND_HELP
     COMMAND_HELP = {
         "physarum.swap": ("x", "Swap body/field points"),
@@ -1727,7 +1730,10 @@ class PhysarumMode:
                     return None
                 # the ink drew: a rack failure from here must not draw it again
                 self._ink_none = True
-                glout.rack.run(cb, cb.plan(rh, rw), glout.tex_src)
+                # the rack's MOSH tears with the shell's plan for this frame
+                glout.rack.run(cb, cb.plan(rh, rw), glout.tex_src,
+                               mosh=getattr(host, "mosh_plan", None),
+                               carry=getattr(host, "mosh", None))
                 out = glout.rack.read()
             self.signal_done = True
             self.ink_frames += 1
@@ -1814,7 +1820,9 @@ class PhysarumMode:
                 pf.luminance_into_tex()
                 lut = None if pal == "video" else _palette_lut(pal)
                 src = glout.compose(pf.lum_tex, lut, video_small, cam, mix)
-                glout.rack.run(cb, cb.plan(rh, rw), src)
+                glout.rack.run(cb, cb.plan(rh, rw), src,
+                               mosh=getattr(host, "mosh_plan", None),
+                               carry=getattr(host, "mosh", None))
                 return glout.rack.read()
         except (KeyboardInterrupt, SystemExit):
             raise

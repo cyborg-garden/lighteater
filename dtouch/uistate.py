@@ -40,6 +40,15 @@ SIGNAL_BIAS_INVERT = {"auto": "auto", "light": False, "dark": True}
 # ----- rack gates the same way), so every dependent row measured 0.000
 # ----- rendered difference with Glitch off — a panel of working-looking
 # ----- controls bending nothing. They now appear only where they act.
+# ----- MOSH is its own row and runs with Glitch on or off; its Melt and
+# ----- Hold appear only while it is on.
+
+def _mosh():
+    """dtouch.mosh, imported on first use: it pulls in cv2, which this
+    module does not import (tests/test_uistate.py)."""
+    from . import mosh
+    return mosh
+
 
 def _sig_dither_name(s):
     return DITHERS[int(getattr(s, "dither_idx", 0)) % len(DITHERS)]
@@ -47,6 +56,10 @@ def _sig_dither_name(s):
 
 def _sig_on(s):
     return bool(getattr(s, "glitch", False))
+
+
+def _mosh_on(s):
+    return int(getattr(s, "mosh_idx", 0)) % len(_mosh().LADDER) != 0
 
 
 def _sig_dither_on(s):
@@ -212,8 +225,27 @@ def build_signal_section():
     (dtouch.circuit_bent) applied to every mode's output after render + video
     composite, before recorder and panel (so the panel stays readable). Its
     state serializes under "signal" inside each mode's looks."""
+    _m = _mosh()
     return Section("SIGNAL", key_hint="G", widgets=[
             Toggle("Glitch", "glitch"),
+            # MOSH (dtouch.mosh): its own row, before the glitch chain and
+            # independent of it. Like Glitch, a look without it leaves it
+            # as it is (apply="keep").
+            Cycle("mosh", "mosh_idx", list(_m.LADDER), save_key="mosh",
+                  apply="keep",
+                  tip="Moving tears the picture along your motion and keeps "
+                      "it torn; hold still and it rebuilds block by block. "
+                      "An empty room stays clean, and a flashing light "
+                      "pauses it. Shatter tears in finer blocks and drags "
+                      "half as far again."),
+            Slider("Melt", "mosh_melt", _m.MELT[0], _m.MELT[1], fmt=".1f",
+                   save_key="melt", apply="keep", show_when=_mosh_on,
+                   tip="How far your motion drags the picture: low pulls "
+                       "syrup trails, high shatters it."),
+            Slider("Hold", "mosh_hold", _m.HOLD[0], _m.HOLD[1], fmt=".1f",
+                   save_key="hold", apply="keep", show_when=_mosh_on,
+                   tip="Seconds of stillness before the torn blocks come "
+                       "back. Low heals fast, high keeps every smear."),
             # Everything below only bends the picture while Glitch is ON
             # (the shell runs CircuitBent behind ui.glitch), so the rows
             # gate their visibility on it (panelspec.visible): the section
@@ -332,6 +364,9 @@ class UIState:
         # SIGNAL — circuit-bent post-processing on the rendered frame (dtouch.circuit_bent).
         # `dither_idx` indexes DITHERS; "off" is a real choice, not a disabled state.
         self.glitch = False
+        # MOSH (dtouch.mosh): off, tear or shatter; runs with Glitch on or off
+        self.mosh_idx = 0
+        self.mosh_melt, self.mosh_hold = _mosh().DEFAULT_MELT, _mosh().DEFAULT_HOLD
         self.chroma, self.drift, self.crush = 10.0, 8.0, 0.0
         self.dither_idx = 0
         # dither-quality controls (DESIGN.md §4.1): defaults match CircuitBent's

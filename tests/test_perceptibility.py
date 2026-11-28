@@ -31,6 +31,7 @@ whose OFF state is not the boot state: Dither boots on `menu`, an ordered
 dither, so the row is drawn and live there — see GATE_OFF.
 """
 import itertools
+import math
 import os
 import time as _time
 from types import SimpleNamespace
@@ -40,6 +41,8 @@ import numpy as np
 import pytest
 
 import dtouch.shell as shell_mod
+from dtouch.bender_worker import InlineWorker
+from dtouch.modes.bender import BenderMode
 from dtouch.modes.chrome import ChromeMode
 from dtouch.modes.dithergirl import DitherGirlMode
 from dtouch.modes.lag import LagMode
@@ -92,20 +95,22 @@ class _DetSource:
     frame-indexed noise. Same frames every run, motion for the mattes."""
     name = "det"
 
-    def __init__(self, on_read=None, w=96, h=54):
+    def __init__(self, on_read=None, w=96, h=54, stop_at=None):
         self.w, self.h = w, h
         self.i = 0
         self.on_read = on_read
+        self.stop_at = stop_at        # from this frame on the scene holds still
 
     def read(self):
         self.i += 1
         _clock["t"] += 1.0 / 30.0
         if self.on_read:
             self.on_read(self.i)
-        rng = np.random.default_rng(self.i)
+        k = self.i if self.stop_at is None else min(self.i, self.stop_at)
+        rng = np.random.default_rng(k)
         yy, xx = np.mgrid[0:self.h, 0:self.w].astype(np.float32)
-        cx = self.w * (0.45 + 0.20 * np.sin(self.i / 9.0))
-        cy = self.h * (0.5 + 0.10 * np.cos(self.i / 13.0))
+        cx = self.w * (0.45 + 0.20 * np.sin(k / 9.0))
+        cy = self.h * (0.5 + 0.10 * np.cos(k / 13.0))
         g = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2)
                    / (2 * (self.h * 0.28) ** 2))
         img = np.clip(g * 215.0 + rng.integers(0, 40, (self.h, self.w)),
@@ -127,7 +132,24 @@ class _Writer:
         pass
 
 
+class _InlineBender(BenderMode):
+    """Circuit Bender with every frame bent in the caller, at once: no
+    worker process and no wall-clock bend rate, so a render is the same
+    every run (the shell's clock is faked; the bend deadline reads the real
+    one, so it is opened for every frame)."""
+
+    def start(self, host):
+        self.host = host
+        self._reset()
+        self._worker = InlineWorker()
+
+    def _kick(self, frame, now):
+        self.next_due = -math.inf
+        BenderMode._kick(self, frame, now)
+
+
 _MODES = {
+    "bender": lambda: _InlineBender(),
     "particles": lambda: ParticlesMode(n=12000, grid=(96, 54), seed=1),
     "physarum": lambda: PhysarumMode(engine="cpu", grid=RES, n=16000,
                                      seed=7, matte="luma"),
@@ -201,6 +223,16 @@ ENGINE_GATED = {"ph_fractal": "physarum-gl", "ph_pen_idx": "physarum-gl-pen",
                 "ph_pen_weight": "physarum-gl-pen", "ph_pen_dry": "physarum-gl-pen",
                 "ph_pen_feed": "physarum-gl-pen"}
 
+# Rigs whose scene is the point: the rack's MOSH Hold acts only once the
+# performer holds still, and the sweep's scene never does (its blob moves
+# every frame across the whole picture). This rig's scene moves for 3
+# frames, then holds.
+_SCENE_MODES = {
+    "bender-stop": (lambda: _InlineBender(), {"stop_at": 3}),
+}
+# attr -> the scene rig its gate-ON perceptibility is measured on
+SCENE_GATED = {"mosh_hold": "bender-stop"}
+
 _render_cache = {}
 
 
@@ -227,8 +259,12 @@ def _render(mode_id, overrides, tmp_path):
     real_start = Host._start_recording
     Host._start_recording = fake_start
     try:
-        make = _MODES.get(mode_id) or _ENGINE_MODES[mode_id]
-        host = Host(make(), source=_DetSource(on_read=on_read),
+        scene = {}
+        if mode_id in _SCENE_MODES:
+            make, scene = _SCENE_MODES[mode_id]
+        else:
+            make = _MODES.get(mode_id) or _ENGINE_MODES[mode_id]
+        host = Host(make(), source=_DetSource(on_read=on_read, **scene),
                     res=RES, show=False, max_frames=FRAMES, preset=None,
                     presets_path=str(tmp_path / f"{len(_render_cache)}p.json"),
                     state_path=str(tmp_path / f"{len(_render_cache)}s.json"))
@@ -308,6 +344,9 @@ GATE_ON = {
     "lg_shape_idx": {"lg_depth": 1.0},
     "lg_flip": {"lg_depth": 1.0},
     "lg_layer_idx": {"lg_depth": 1.0},
+    # the rack's MOSH rows act only while MOSH is on
+    "mosh_melt": {"mosh_idx": 1},
+    "mosh_hold": {"mosh_idx": 1},
 }
 
 # attr -> the state overrides under which a show_when-gated control is HIDDEN.
@@ -456,7 +495,7 @@ def test_every_visible_control_is_perceptible(mode_id, tmp_path):
     for w, gated in _controls(mode_id):
         state = dict(GATE_ON[w.attr]) if gated else {}
         state.update(ON_EXTRA.get((mode_id, w.attr), {}))
-        rig = mode_id
+        rig = SCENE_GATED.get(w.attr, mode_id)
         if w.attr in ENGINE_GATED:
             rig = ENGINE_GATED[w.attr]
             if not _engine_available(rig):

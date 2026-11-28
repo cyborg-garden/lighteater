@@ -52,7 +52,7 @@ from ..bender_jpeg import EFFECTS as JPEG_EFFECTS
 from ..bender_jpeg import JpegError, bend, rng32
 from ..bender_post import fold, post, show, sort_runs
 from ..bender_sensor import SENSOR_EFFECTS, STREAK_MEMORY, sensor_bend
-from ..bender_worker import ProcessWorker, ThreadWorker
+from ..bender_worker import InlineWorker, ProcessWorker, ThreadWorker
 from ..hud import AMBER
 from ..imgui import DIM
 from ..overlay_ui import RES_OPTIONS
@@ -70,8 +70,9 @@ RESPAWN_MAX_S = 16.0      # ...backing off by doubling to this...
 MAX_LOSSES = 6            # ...and given up after this many in a row
 STEP_TAU_S = 1.0          # smoothing for the step's own main-thread cost
 # Where bends run: "process" (the default, off the display's GIL;
-# dtouch.bender_worker) or "thread" (tests that monkeypatch bend_frame,
-# which a spawned process cannot see).
+# dtouch.bender_worker), "thread" (tests that monkeypatch bend_frame,
+# which a spawned process cannot see) or "inline" (headless renders that
+# need every frame bent in order; never a live show).
 POOL = "process"
 
 # The mode's perform keys, and the AUTO rule that goes with them: each one
@@ -173,6 +174,8 @@ def make_worker():
     shares this process's STREAK_MEMORY, so that is cleared here (on start
     and on every respawn alike)."""
     STREAK_MEMORY.clear()
+    if POOL == "inline":
+        return InlineWorker()
     return ThreadWorker() if POOL == "thread" else ProcessWorker()
 
 

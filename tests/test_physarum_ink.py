@@ -417,3 +417,35 @@ def test_ink_and_rack_survive_a_foreign_context(tmp_path):
     finally:
         m.really_stop()
         ctx2.release()
+
+
+def test_mosh_tears_the_ink_on_the_gpu_rack(tmp_path):
+    """Glitch on over the ink (paper ink, mirror fold): the GPU rack runs
+    MOSH with the shell's plan for every ink frame, and it tears."""
+    from dtouch.mosh import RackMosh
+    from test_rack_gl import _blob_frames
+    host, _ = _booted(tmp_path, frames=6)
+    m = host.mode
+    if m.engine != "gl":
+        pytest.skip("no GL context available (CI)")
+    try:
+        host.ui.glitch = True
+        rw, rh = host.res
+        planner = RackMosh()
+        drawn, tore = m.ink_frames, 0
+        frames = _blob_frames(20, w=192, h=108)
+        for f in frames:
+            host.mosh_plan = planner.plan(f, 1 / 30, "tear", 3.0, 1.5, rw, rh)
+            out = m.step(f, None, 1 / 30)
+            assert m.signal_done and m._rack_gl_ok and out.shape == (108, 192, 3)
+            rack = m._glout.rack
+            assert rack._mosh_seq == host.mosh_plan.seq    # the plan ran here
+            with m.pf.ctx:
+                ink = np.frombuffer(m._glout.tex_src.read(), np.uint8)
+                torn = np.frombuffer(rack.tex_mosh[rack._mosh_cur].read(), np.uint8)
+            rgb = lambda a: a.reshape(rh, rw, 4)[..., :3]          # noqa: E731
+            tore += int(np.any(rgb(ink) != rgb(torn)))
+        assert m.ink_frames == drawn + len(frames)    # the ink path ran, each frame
+        assert tore >= 5, tore
+    finally:
+        m.really_stop()
