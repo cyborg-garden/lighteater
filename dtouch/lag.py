@@ -140,8 +140,8 @@ LAG = {
     # times its brightest neighbour, so R spreads about a flow texel a frame
     # and thins as it goes. Off a vein it grows up to reachVein less, so it
     # runs out along the veins and nowhere else, like roots.
-    "reachGain": 6.0,
-    "reachGrow": 0.93,
+    "reachGain": 4.0,
+    "reachGrow": 0.9,
     "reachVein": 0.3,
     "reachVeinScale": 6.0,     # vein cells across the frame's height
     # s: R rises from 0 to 1 over reachRise at most, and falls over
@@ -172,7 +172,7 @@ LAG = {
     # bunches tighter than about two pixels
     "contourInk": 0.45,
     "drapeInk": 0.16,
-    "rootInk": 0.5,
+    "rootInk": 0.45,
     # the inks: pale on dark ground, dark on light (RGB 0..1)
     "paleInk": (0.93, 0.89, 0.82),
     "darkInk": (0.11, 0.08, 0.07),
