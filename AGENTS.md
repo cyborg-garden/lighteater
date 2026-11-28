@@ -29,7 +29,7 @@ small, composable operator — the "node graph as code":
 | `render.py`        | `Renderer` — headless instanced-cube GPU renderer (lights + depth)  |
 | `shadow.py`        | `ShadowRenderer` — adds a depth-from-light shadow map               |
 | `glow.py`          | `GlowRenderer` — additive soft-particle renderer with trail feedback |
-| `audio.py`         | `analyze_block`, `SyntheticAudio`/`WavAudio`, `LiveMic` (CHOP)       |
+| `audio.py`         | `analyze_block`, `SyntheticAudio`/`WavAudio`, `LiveMic` (CHOP): levels plus the spectral centroid |
 | `fluid.py`         | `Fluid2D` — 2D stable-fluids solver                                 |
 | `camera.py`        | select the built-in laptop camera by device type (macOS-safe)       |
 | `flock.py`         | Reynolds boids steering on the particle cloud (MOTION section)      |
@@ -46,6 +46,7 @@ small, composable operator — the "node graph as code":
 | `hands_model.py`   | the one explicit fetch of the hand model (`lighteater hands-model`) |
 | `chrome.py`        | Chrome's tables (constants, metals, looks) and its CPU maths: body source, seam, fold fade, exposure |
 | `chrome_gl.py`     | `ChromeGL`: the chrome passes in `shaders/chrome/` on one moderngl context, with its own flow unit |
+| `sand.py`          | `SandField`: sand on a vibrating plate; a mass-conserving flux step, square and round Chladni plates, the body basin, the grain render |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
@@ -62,6 +63,7 @@ modes rack into it):
 | `lag_gl.py`        | `LagGL`: Lag's passes on its own context, with the history and flow units |
 | `lag_web.py`       | Lag's web layer: tracks moving parts (stable ids, fading boxes and lines) and draws them with OpenCV |
 | `lag_roots.py`     | Lag's roots (lines layer): tapering trees that grow from the tracked parts, then draw back |
+| `modes/sand.py`    | Sand mode (key `n`): still bodies gather sand, motion and sound ring the plate into figures; the music's pitch and the motion pick the figure |
 | `physarum.py`      | `PhysarumField` — Jones-model mold; matte-blended params, luma food |
 | `modes/chrome.py`  | Chrome mode (key `u`): the performer poured as liquid metal; GPU only, it refuses to start without one |
 | `physarum_gl.py`   | `PhysarumFieldGL` — the same mold on moderngl ping-pong (millions of agents); the mode falls back to `PhysarumField` without GL |

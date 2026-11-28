@@ -45,6 +45,7 @@ from dtouch.modes.dithergirl import DitherGirlMode
 from dtouch.modes.lag import LagMode
 from dtouch.modes.particles import ParticlesMode
 from dtouch.modes.physarum import PhysarumMode
+from dtouch.modes.sand import SandMode
 from dtouch.panelspec import Cycle, Slider, Toggle, visible, walk_spec
 from dtouch.shell import Host
 
@@ -135,6 +136,9 @@ _MODES = {
     "chrome": lambda: ChromeMode(matte="luma"),
     # GPU only: the rig skips where no GL context can be made (CI)
     "lag": lambda: LagMode(),
+    # the motion matte: deterministic (MOG2), and the drifting blob is
+    # what moves, so the plate rings and the body pulls
+    "sand": lambda: SandMode(matte="motion"),
 }
 # Rigs for controls whose gate is the ENGINE rather than a panel state: the
 # sweep's physarum runs on the CPU fallback (deterministic, no GPU in CI),
@@ -348,6 +352,7 @@ CYCLE_CANDS = {
     "cr_matte_idx": [0, 2, 3],       # auto / motion / luma (person needs a model)
     "lg_shape_idx": [0, 1, 2],       # smooth / tiles / rows
     "lg_layer_idx": [0, 1, 2, 3],    # none / chrome / web / lines
+    "sd_matte_idx": [1, 2, 3],       # motion / auto / luma (not person)
 }
 
 

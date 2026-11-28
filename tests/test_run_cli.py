@@ -281,3 +281,18 @@ def test_docstring_does_not_advertise_retired_keys():
     assert "m mirror" not in doc                    # `m` is the menu
     assert "?" in doc and "BLACKOUT" in doc
     assert "recorded" in doc                        # the dangerous part, named
+
+
+# ---------- Sand: --mode sand, and --matte reaches it ----------
+
+def test_mode_sand_boots_sand_on_the_person_matte(launch, monkeypatch):
+    monkeypatch.setattr(run, "SandMode", FakeMode)
+    host = launch("--mode", "sand")
+    assert isinstance(host.mode, FakeMode) and host.mode.kw == {}
+
+
+def test_matte_reaches_sand(launch, monkeypatch, capsys):
+    monkeypatch.setattr(run, "SandMode", FakeMode)
+    host = launch("--mode", "sand", "--matte", "motion")
+    assert host.mode.kw == {"matte": "motion"}
+    assert "ignored" not in capsys.readouterr().out

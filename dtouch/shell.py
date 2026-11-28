@@ -92,7 +92,7 @@ SCENE_HINT = "one change every half second - yours lands next"
 SCENE_HINT_DROP = "one change every half second"
 
 AUTO_RELEASE_KEYS = frozenset(
-    [ord(c) for c in "0123456789[],.-=_+xpdoju;"]
+    [ord(c) for c in "0123456789[],.-=_+xpdoju;n"]
 )
 
 REC_DIR = "out"        # where takes land when no rec_dir is given; created on first take

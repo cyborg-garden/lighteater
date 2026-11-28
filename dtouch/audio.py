@@ -1,8 +1,10 @@
 """Audio operators — the CHOP. Turn sound into per-frame control signals.
 
 `analyze_block` is the DSP core: an rFFT of a sample block -> RMS amplitude + bass/mid/treble
-band energy. It's pure and unit-tested. Sources build a per-frame *timeline* of these signals,
-normalized to [0, 1] so visual mappings are robust regardless of input loudness.
+band energy, plus the spectral centroid (where the power sits, on a log frequency scale). It's
+pure and unit-tested. Sources build a per-frame *timeline* of these signals; the levels are
+normalized to [0, 1] so visual mappings are robust regardless of input loudness, and the
+centroid, a position rather than a level, passes through as it is.
 
 - SyntheticAudio: a deterministic kick + tone + hi-hat signal. No file, no mic, no deps -> the
   headless-verifiable default (matches the repo's self-verifying loop).
@@ -19,12 +21,38 @@ import numpy as np
 
 BANDS = {"bass": (20, 250), "mid": (250, 4000), "treble": (4000, 20000)}
 
+# The centroid's scale (Hz): 0 at CENTROID_LO, 1 at CENTROID_HI, log
+# frequency between, so an octave is the same step anywhere (about 0.12).
+CENTROID_LO, CENTROID_HI = 40.0, 12000.0
+
+# Keys that are levels (auto-gained, normalized). "centroid" is a position.
+LEVELS = ("amp", "bass", "mid", "treble")
+
+
+def centroid_of(mag, freqs) -> Optional[float]:
+    """The spectral centroid of one block's FFT magnitudes, 0..1 on the log
+    scale above: log frequency weighted by power, read from the raw
+    magnitudes before any gain, so it follows pitch whatever the loudness.
+    Power (not magnitude) keeps it on the strongest partials, so a melody
+    moves it more than the hiss between them. None for a silent block."""
+    mag = np.asarray(mag, dtype=np.float64)
+    freqs = np.asarray(freqs, dtype=np.float64)
+    sel = (freqs >= CENTROID_LO) & (freqs < CENTROID_HI)
+    p = mag[sel] ** 2
+    tot = float(p.sum())
+    if tot <= 1e-12:
+        return None
+    pos = np.log(freqs[sel] / CENTROID_LO) / np.log(CENTROID_HI / CENTROID_LO)
+    return float(np.clip((pos * p).sum() / tot, 0.0, 1.0))
+
 
 def analyze_block(samples: np.ndarray, sr: int) -> Dict[str, float]:
-    """RMS amplitude + per-band magnitude for one block of mono samples."""
+    """RMS amplitude + per-band magnitude + spectral centroid (0.5 when
+    silent) for one block of mono samples."""
     x = np.asarray(samples, dtype=np.float64)
     if x.size == 0:
-        return {"amp": 0.0, "bass": 0.0, "mid": 0.0, "treble": 0.0}
+        return {"amp": 0.0, "bass": 0.0, "mid": 0.0, "treble": 0.0,
+                "centroid": 0.5}
     amp = float(np.sqrt(np.mean(x ** 2)))
     win = x * np.hanning(len(x))
     mag = np.abs(np.fft.rfft(win))
@@ -33,13 +61,15 @@ def analyze_block(samples: np.ndarray, sr: int) -> Dict[str, float]:
     for name, (lo, hi) in BANDS.items():
         sel = (freqs >= lo) & (freqs < hi)
         out[name] = float(mag[sel].mean()) if sel.any() else 0.0
+    c = centroid_of(mag, freqs)
+    out["centroid"] = 0.5 if c is None else c
     return out
 
 
 def _timeline(signal: np.ndarray, sr: int, fps: int, frames: int, win: int = 2048):
     """Per-frame normalized band/amp envelopes for a whole signal."""
     hop = max(int(sr / fps), 1)
-    raw = {k: np.zeros(frames, dtype=np.float64) for k in ("amp", "bass", "mid", "treble")}
+    raw = {k: np.zeros(frames, dtype=np.float64) for k in LEVELS + ("centroid",)}
     for i in range(frames):
         start = i * hop
         block = signal[start:start + win]
@@ -48,7 +78,7 @@ def _timeline(signal: np.ndarray, sr: int, fps: int, frames: int, win: int = 204
         a = analyze_block(block, sr)
         for k in raw:
             raw[k][i] = a[k]
-    norm = {}
+    norm = {"centroid": raw.pop("centroid").astype(np.float32)}
     for k, v in raw.items():
         ref = np.percentile(v, 95) if np.any(v) else 1.0
         norm[k] = np.clip(v / (ref + 1e-9), 0.0, 1.5).astype(np.float32)
@@ -113,7 +143,8 @@ class LiveMic:
 
     Opens a sounddevice input stream; a callback computes EMA-smoothed amplitude + bass/mid/
     treble with a slowly-decaying per-band auto-gain, so `levels()` returns ~[0,1] regardless of
-    input loudness. Degrades gracefully: if the mic can't open (no permission / no device),
+    input loudness. It also reports the spectral centroid (centroid_of), EMA-smoothed but never
+    auto-gained; a silent block leaves it where it was. Degrades gracefully: if the mic can't open (no permission / no device),
     `start()` returns False and `levels()` stays at zero — visuals just don't react.
 
     On macOS the app that launched this (the terminal, or LightEater itself when
@@ -126,6 +157,7 @@ class LiveMic:
         self.sr, self.block, self.alpha, self.device = sr, block, smoothing, device
         self._levels = {"amp": 0.0, "bass": 0.0, "mid": 0.0, "treble": 0.0}
         self._max = {"amp": 1e-6, "bass": 1e-6, "mid": 1e-6, "treble": 1e-6}
+        self._centroid = 0.5
         self._stream = None
         self.available = False
         self.error = None
@@ -138,10 +170,14 @@ class LiveMic:
         for name, (lo, hi) in BANDS.items():
             sel = (freqs >= lo) & (freqs < hi)
             out[name] = float(mag[sel].mean()) if sel.any() else 0.0
+        out["centroid"] = centroid_of(mag, freqs)
         return out
 
     def _callback(self, indata, frames, time_info, status):
         vals = self._bands(indata[:, 0])
+        c = vals.pop("centroid")
+        if c is not None:
+            self._centroid = (1 - self.alpha) * self._centroid + self.alpha * c
         for k, v in vals.items():
             self._levels[k] = (1 - self.alpha) * self._levels[k] + self.alpha * v
             self._max[k] = max(self._max[k] * 0.999, self._levels[k])
@@ -159,8 +195,11 @@ class LiveMic:
         return self.available
 
     def levels(self) -> dict:
-        """Normalized levels in ~[0,1] (auto-gained per band)."""
-        return {k: min(self._levels[k] / (self._max[k] + 1e-9), 1.0) for k in self._levels}
+        """Normalized levels in ~[0,1] (auto-gained per band), plus the
+        centroid as it is."""
+        out = {k: min(self._levels[k] / (self._max[k] + 1e-9), 1.0) for k in self._levels}
+        out["centroid"] = float(self._centroid)
+        return out
 
     def stop(self):
         if self._stream is not None:

@@ -36,7 +36,8 @@ def test_amplitude_tracks_rms():
 
 def test_empty_block_is_silent():
     a = analyze_block(np.array([]), 44100)
-    assert a == {"amp": 0.0, "bass": 0.0, "mid": 0.0, "treble": 0.0}
+    assert a == {"amp": 0.0, "bass": 0.0, "mid": 0.0, "treble": 0.0,
+                 "centroid": 0.5}
 
 
 def test_synthetic_audio_timeline_is_normalized_and_reactive():
@@ -61,9 +62,48 @@ def test_live_mic_band_math_and_normalization():
     for _ in range(5):
         mic._callback(bass_block, 2048, None, None)
     lv = mic.levels()
-    assert set(lv) == {"amp", "bass", "mid", "treble"}
+    assert set(lv) == {"amp", "bass", "mid", "treble", "centroid"}
     assert all(0.0 <= v <= 1.0 for v in lv.values())
     assert lv["bass"] > lv["treble"]          # bass tone -> bass dominates
+
+
+def test_the_centroid_climbs_with_pitch_on_a_log_scale():
+    """The spectral centroid is where the sound's power sits, on a log
+    frequency scale (0 at CENTROID_LO, 1 at CENTROID_HI): a tone an octave
+    up moves it the same step anywhere on the scale."""
+    cs = [analyze_block(_tone(f), 44100)["centroid"]
+          for f in (110, 220, 440, 880, 1760, 3520)]
+    assert all(0.0 <= c <= 1.0 for c in cs)
+    steps = np.diff(cs)
+    assert steps.min() > 0.08, cs
+    assert steps.max() - steps.min() < 0.04, cs
+    # silence has no pitch: the middle of the scale
+    assert analyze_block(np.zeros(2048), 44100)["centroid"] == 0.5
+
+
+def test_the_centroid_is_never_auto_gained():
+    """The band levels are each scaled against their own recent peak; the
+    centroid is a position, not a level, so a mic passes it through as it
+    is, and a silent block leaves it where it was."""
+    mic = LiveMic(sr=44100, block=2048)
+    for _ in range(40):
+        mic._callback(_tone(220).reshape(-1, 1), 2048, None, None)
+    low = mic.levels()["centroid"]
+    assert abs(low - analyze_block(_tone(220), 44100)["centroid"]) < 0.01
+    for _ in range(40):
+        mic._callback(np.zeros((2048, 1)), 2048, None, None)
+    assert abs(mic.levels()["centroid"] - low) < 1e-9
+    for _ in range(40):
+        mic._callback(_tone(1760).reshape(-1, 1), 2048, None, None)
+    assert mic.levels()["centroid"] > low + 0.3
+
+
+def test_a_timeline_passes_the_centroid_through_unscaled():
+    src = SyntheticAudio(frames=30, fps=30)
+    vals = [src.read() for _ in range(30)]
+    cs = [v["centroid"] for v in vals]
+    assert all(0.0 <= c <= 1.0 for c in cs)
+    assert max(cs) < 0.95                     # not stretched to a peak
 
 
 def test_live_mic_start_is_graceful():

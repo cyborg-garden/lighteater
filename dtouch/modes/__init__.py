@@ -32,9 +32,10 @@ from .dithergirl import DitherGirlMode
 from .lag import LagMode
 from .particles import ParticlesMode
 from .physarum import PhysarumMode
+from .sand import SandMode
 
 REGISTRY = [ParticlesMode, DitherGirlMode, PhysarumMode, BenderMode, ChromeMode,
-            LagMode]
+            LagMode, SandMode]
 
 
 def mode_by_id(mode_id):
