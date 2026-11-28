@@ -7,7 +7,9 @@ empty room has no plate and nothing moves.
 
 The engine is dtouch.sand (numpy, no GL), fed by the shared flow unit
 (dtouch.flow: where the picture moves and where it holds still) and the
-mode's matte. Optional hands: a pinch carries a pile, an open palm sweeps a
+mode's matte. When the light is too dim for the person matte to see the
+performer while the picture still moves, Sand follows a motion matte
+until the person matte sees a body again, and says so once. Optional hands: a pinch carries a pile, an open palm sweeps a
 clearing.
 
 Knobs: Ring (the plate's pull against the body's), Grain (grain size),
@@ -28,7 +30,7 @@ from .. import hands as _hands
 from .. import sand as S
 from ..flow import FlowField
 from ..hud import AMBER
-from ..matte import MatteUnavailable, make_matte, select_matte
+from ..matte import MatteUnavailable, MotionMatte, make_matte, select_matte
 from ..overlay_ui import RES_OPTIONS
 from ..panelspec import Cycle, Param, PresetList, Section, Slider, Toggle
 
@@ -61,6 +63,16 @@ PAPER_INK = (24, 20, 22)
 PAPER_GROUND = (236, 230, 214)
 
 COMMAND_KEYS = {"sand.paper": "k", "sand.fold": "y"}
+
+# Too dark for the person matte: it has lost the performer (under DARK_AREA
+# of the frame) while the picture still moves (mean flow energy over
+# DARK_MOVE) for DARK_HOLD s, so Sand follows motion until the person matte
+# sees a body again (over LIT_AREA for DARK_HOLD s).
+DARK_AREA = 0.004
+LIT_AREA = 0.01
+DARK_MOVE = 0.005
+DARK_HOLD = 0.7
+DARK_HINT = "too dark for the person matte: following motion"
 
 
 class SandMode:
@@ -109,6 +121,11 @@ class SandMode:
         self.fold_state = (-1.0, -1.0, 0.0, None)
         self.fold_shown = 0
         self.level = 0.0              # how hard the performer moves, 0..1
+        self.dark = False             # following motion: too dark for person
+        self.dark_t = 0.0             # how long the switch's condition has held
+        self.dark_said = False        # the hint shows once a run
+        self.backup = None            # the motion matte behind the person one
+        self.matte_area = 0.0         # the share of the frame the matte used covers
 
     # ----- lifecycle -----
     def start(self, host):
@@ -167,7 +184,8 @@ class SandMode:
                 Cycle("matte", "sd_matte_idx", list(MATTES), save_key="matte",
                       status="matte {}",
                       tip="How the plate finds you: your whole body, only "
-                          "what moves, or the brightest parts."),
+                          "what moves, or the brightest parts. Too dark for "
+                          "person: Sand follows what moves."),
             ]),
             Section("SAND", [
                 Slider("Ring", "sd_ring", 0.0, 1.0, save_key="ring",
@@ -270,6 +288,30 @@ class SandMode:
                                               self.t, fold)
         return (self.fold_state[0], self.fold_state[1])
 
+    def _light_check(self, small, m, dt):
+        """The matte to use this frame. With the person matte, a motion
+        matte runs behind it; when the person matte has lost the performer
+        while the picture still moves (too dark), Sand follows motion and
+        says so once, and goes back when the person matte sees a body."""
+        if self.matte_kind != "person":
+            self.dark, self.dark_t, self.backup = False, 0.0, None
+            return m
+        if self.backup is None:
+            self.backup = MotionMatte()
+        motion = np.asarray(self.backup.compute(small), np.float32)
+        area = float(m.mean())
+        moving = (self.flow is not None
+                  and float(self.flow.energy.mean()) > DARK_MOVE)
+        flip = (area > LIT_AREA) if self.dark else (area < DARK_AREA and moving)
+        self.dark_t = self.dark_t + max(dt, 0.0) if flip else 0.0
+        if self.dark_t >= DARK_HOLD:
+            self.dark, self.dark_t = not self.dark, 0.0
+            if self.dark and not self.dark_said:
+                self.dark_said = True
+                if getattr(self.host, "hud", None) is not None:
+                    self.host.hud.toasts.flash(DARK_HINT, AMBER)
+        return motion if self.dark else m
+
     def step(self, frame_bgr, audio_levels, dt):
         ui = self.host.ui
         dt = float(dt)
@@ -288,6 +330,8 @@ class SandMode:
         m = np.asarray(self.mat.compute(small), np.float32)
         if m.ndim == 3:               # the person matte is (h, w, 1)
             m = m[..., 0]
+        m = self._light_check(small, m, dt)
+        self.matte_area = float(m.mean())
         f = self.flow
         f.step(small, m, dt)
 

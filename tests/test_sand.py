@@ -25,7 +25,7 @@ import pytest
 from dtouch import sand as S
 from dtouch.hands import Hand, Hands
 from dtouch.modes import REGISTRY, mode_by_id
-from dtouch.modes.sand import FOLDS, SandMode, tint_index
+from dtouch.modes.sand import FOLDS, MATTES, SandMode, tint_index
 from dtouch.shell import AUTO_RELEASE_KEYS
 
 FLOOR = 0.75          # tests/test_perceptibility.py: mean-abs-diff, uint8 scale
@@ -242,6 +242,36 @@ def test_an_empty_silent_room_with_sensor_noise_stays_calm(matte):
     steps = [_mad(a, b) for a, b in zip(tail, tail[1:])]
     assert np.mean(steps) < 0.25, np.mean(steps)
     assert max(steps) < FLOOR, max(steps)
+
+
+def _as_person(m):
+    """Run `m` as if on the person matte, with a stub in its place."""
+    m.matte_kind = "person"
+    m.host.ui.sd_matte_idx = MATTES.index("person")
+
+
+def test_too_dark_for_the_person_matte_falls_back_to_motion_and_returns():
+    """In very dim light the person matte loses the performer while they
+    still move: the plate rang with no sand body. Sand then follows motion,
+    says so once, and goes back to the person matte when it sees them."""
+    said = []
+    m = _mode()
+    m.host.hud.toasts.flash = lambda text, *a, **k: said.append(text)
+    _as_person(m)
+    m.mat = _FixedMatte(np.zeros((234, 416), np.float32))
+    _run(m, 75, lambda i: _dot_frame(i, True))
+    assert m.dark
+    assert m.matte_area > 0.002, m.matte_area
+    assert sum("dark" in t for t in said) == 1, said
+    m.mat = _FixedMatte(_figure_mask())
+    _run(m, 45, lambda i: _still_frame())
+    assert not m.dark
+    # a lit, empty room is not 'too dark': nothing moves, so no fallback
+    e = _mode()
+    _as_person(e)
+    e.mat = _FixedMatte(np.zeros((234, 416), np.float32))
+    _run(e, 60, lambda i: np.full((234, 416, 3), 90, np.uint8))
+    assert not e.dark
 
 
 def test_a_still_body_in_sensor_noise_settles_and_stays_calm():
