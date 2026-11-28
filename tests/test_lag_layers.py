@@ -1,4 +1,4 @@
-"""Lag's layers: lines, web and marks, drawn over the time-delay picture.
+"""Lag's layers: lines, web and chrome, drawn over the time-delay picture.
 
 Each layer is a toggle, off in the four first looks. The owner's checks:
   1. each layer answers motion: a moving body changes the picture above the
@@ -12,13 +12,16 @@ Each layer is a toggle, off in the four first looks. The owner's checks:
      every look, the layer looks included);
   5. the web's boxes keep one id per mover, move smoothly, and its lines
      fade in and out instead of popping;
-  6. lines branch outward: they reach past the part that moves, then fade.
+  6. lines branch outward: they reach past the part that moves, then fade;
+  7. the body layers (the lines' contours, the chrome) stay on the late
+     copies of a body, not on the unchanged room the lag also covers.
 GPU tests skip where no GL context can be made (CI).
 """
+import cv2
 import numpy as np
 import pytest
 
-from dtouch.lag import LAG, LAYERS
+from dtouch.lag import LAG, LAYERS, SHAPES
 from dtouch.lag_web import WEB, WebTracker
 from dtouch.modes.lag import LagMode
 
@@ -197,7 +200,7 @@ def test_the_first_looks_keep_their_picture_and_add_layer_looks():
 
 
 def test_a_still_room_with_every_layer_is_the_live_frame():
-    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(lines=True, web=True, marks=True))
+    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(lines=True, web=True, chrome=True))
     grain = LAG["grain"] * 255 / 2
     try:
         worst_mean = worst_max = 0.0
@@ -253,6 +256,37 @@ def _small_mover(i, stop=None):
     return _noisy(_disc(_backdrop(), x, HH * 0.5, HH * 0.08, (60, 230, 250)), i)
 
 
+@pytest.mark.parametrize("layer", ["chrome"])
+def test_a_body_layer_stays_on_the_late_body(layer, monkeypatch):
+    """Where the lag covers the room but the room has not changed (the
+    tiles shape lags whole cells around a mover), the layer draws nothing;
+    on the late copies of the mover it draws plainly."""
+    monkeypatch.setitem(LAG, "rootInk", 0.0)        # the roots reach out by design
+    depth = 1.4
+    base = dict(lg_depth=depth, lg_prism=0.0, lg_shape_idx=SHAPES.index("tiles"))
+    frames = [_small_mover(i) for i in range(60)]
+    outs = {}
+    for on in (False, True):
+        m, _ = _rig(**base, **_layers(**{layer: on}))
+        try:
+            for f in frames:
+                outs[on] = m.step(f, None, DT).astype(np.float32)
+            late = m.gl.delay() * m.gl.hist.slice_s       # seconds
+        finally:
+            m.stop()
+    lagging = cv2.resize(late, (W, HH), interpolation=cv2.INTER_NEAREST) > 0.5 * depth
+    now = frames[-1].astype(np.int16)
+    back = frames[-int(np.ceil(depth / DT)):]
+    changed = np.max([np.abs(f.astype(np.int16) - now).max(axis=2) for f in back], axis=0) > 8
+    near = cv2.dilate(changed.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+    room = lagging & ~near
+    body = lagging & (np.abs(outs[False] - _live(frames[-1])).max(axis=2) > 40)
+    diff = np.abs(outs[True] - outs[False]).max(axis=2)
+    assert room.sum() > 200 and body.sum() > 100, (room.sum(), body.sum())
+    assert diff[room].mean() < 1.0, diff[room].mean()
+    assert diff[body].mean() > 8.0, diff[body].mean()
+
+
 def test_lines_reach_past_the_mover_then_fade():
     """The roots grow out past the part that moves, where nothing lags,
     and are gone a few seconds after it stops."""
@@ -287,7 +321,7 @@ def test_the_layers_add_no_flash_to_a_body_arriving():
         return _still(i, 192, 108) if i < 20 else _big_mover(i)
 
     m, _ = _rig(res=(192, 108), lg_depth=2.0, lg_prism=1.0,
-                **_layers(lines=True, web=True, marks=True))
+                **_layers(lines=True, web=True, chrome=True))
     try:
         lums = [_lum(m.step(arrive(i), None, DT)) for i in range(120)]
     finally:
@@ -302,7 +336,7 @@ def test_the_layers_add_no_flash_to_a_strobing_subject():
         return _noisy(_disc(_backdrop(), x, HH * 0.5, HH * 0.35,
                             (250, 250, 250) if on else (5, 5, 5)), i)
 
-    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(lines=True, web=True, marks=True))
+    m, _ = _rig(lg_depth=2.0, lg_prism=1.0, **_layers(lines=True, web=True, chrome=True))
     try:
         outs = [(m.step(strobe(i), None, DT), strobe(i)) for i in range(120)]
     finally:

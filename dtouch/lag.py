@@ -47,10 +47,11 @@ SHAPES = ("smooth", "tiles", "rows")
 #          the parts that move along vein-like paths, then fading
 #   web    small brackets on the moving parts with tiny ids, joined by thin
 #          curved lines that fade in and out (dtouch.lag_web)
-#   marks  the oldest parts of the picture are drawn as an engraving: one
-#          short ink stroke a cell, along the picture's edges, longer and
-#          crossed where the picture is bright
-LAYERS = ("lines", "web", "marks")
+#   chrome the late copies of a body are poured as polished liquid metal:
+#          where the past differs from now, the picture turns to chrome
+#          that reflects a soft studio, its form from the late body's
+#          outline and shading
+LAYERS = ("lines", "web", "chrome")
 
 LAG = {
     # the delay map, in texels (output uv)
@@ -177,20 +178,33 @@ LAG = {
     "paleInk": (0.93, 0.89, 0.82),
     "darkInk": (0.11, 0.08, 0.07),
     "inkSwitch": 0.62,
-    # --- marks ---
-    # the picture in cells markCells high; a cell's stroke follows the
-    # picture's edges, its length and weight its brightness, drawn in the
-    # lines' inks (pale on dark ground, dark
-    # on light) over the picture. A cell turns once its age passes its own
-    # share of the way from markFrom of gradeFull to gradeFull
-    "markCells": 54.0,
-    "markMinPx": 5.0,          # a cell is at least this many pixels
-    "markFrom": 0.3,
-    "markStroke": 0.045,       # a stroke's half width, in cells
-    # marks show only where the past is this far from now in some channel
-    # (0..1), fully by the second: on the late copies of a body, not on the
-    # unchanged room inside the lag
-    "markApart": (0.05, 0.16),
+    # --- the late body (lines and chrome) ---
+    # out.frag marks where the past is this far from now in some channel
+    # (0..1), fully by the second: the late copies of a body, not the
+    # unchanged room inside the lag. Drawn small and blurred with the
+    # luminance (lumaW x lumaH, lumaSigma), a texel is on the late body
+    # from cover[0] of that mark, fully by cover[1]
+    "apart": (0.05, 0.16),
+    "cover": (0.2, 0.5),
+    # --- chrome ---
+    # the metal's height: chromeDome times the late body's cover (so it
+    # comes up round from its outline) plus chromeRelief times the
+    # picture's blurred luminance; chromeSlope turns its slope to a normal
+    "chromeDome": 0.6,
+    "chromeRelief": 0.35,
+    "chromeSlope": 9.0,
+    # the studio it reflects: the metal's colour, the thin film's two
+    # colours at its rim, and the light's slow drift (cycles a second)
+    "chromeTint": (0.86, 0.9, 0.97),
+    "chromeFilmA": (1.0, 0.66, 0.4),
+    "chromeFilmB": (0.4, 0.6, 1.0),
+    "chromeDrift": 0.035,
+    # the metal keeps the picture's light: its brightness is scaled this
+    # share of the way toward the late body's own (blurred) luminance over
+    # chromeMean, the metal's mean on its own, so pouring it in barely
+    # moves the frame's brightness
+    "chromeKeepLight": 0.75,
+    "chromeMean": 0.32,
 }
 
 PRISM_MAX = LAG["prismMax"]

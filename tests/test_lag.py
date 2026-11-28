@@ -218,7 +218,7 @@ def test_panel_has_four_knobs_and_says_how_it_differs():
     knobs = [w for _s, w in walk_spec(m.panel_spec())
              if getattr(w, "attr", "").startswith("lg_")]
     assert [w.label for w in knobs] == ["Depth", "Spread", "shape", "Flip",
-                                        "Lines", "Web", "Marks"]
+                                        "Lines", "Web", "Chrome"]
     assert [w.hand for w in knobs[:2]] == ["R", "L"]
     doc = sys.modules[LagMode.__module__].__doc__
     assert "long exposure" in doc and "Echo" in doc and "BLEND" in doc
@@ -231,7 +231,7 @@ def test_depth_zero_hides_what_it_makes_dead():
     gated = [w for _s, w in walk_spec(m.panel_spec())
              if getattr(w, "show_when", None) is not None]
     assert {w.attr for w in gated} == {"lg_prism", "lg_shape_idx", "lg_flip",
-                                       "lg_lines", "lg_web", "lg_marks"}
+                                       "lg_lines", "lg_web", "lg_chrome"}
     for w in gated:
         assert not w.show_when(SimpleNamespace(lg_depth=0.0))
         assert w.show_when(SimpleNamespace(lg_depth=0.3))
@@ -634,7 +634,7 @@ def test_a_strobing_room_gains_no_flash(look, flip, period, swing):
     cfg = LagMode.BUILTIN[look]
     m, _ = _rig(res=(640, 360), lg_depth=cfg["depth"], lg_prism=cfg["prism"],
                 lg_shape_idx=SHAPES.index(cfg["shape"]), lg_flip=flip,
-                lg_lines=cfg["lines"], lg_web=cfg["web"], lg_marks=cfg["marks"])
+                lg_lines=cfg["lines"], lg_web=cfg["web"], lg_chrome=cfg["chrome"])
     try:
         out, src = [], []
         for i in range(240):

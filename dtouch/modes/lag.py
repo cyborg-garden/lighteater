@@ -10,9 +10,9 @@ a pinch closes it.
 Three layers draw over the picture, each its own toggle: Lines (contour
 and draped lines over the picture read as terrain, reaching out from what
 moves along vein-like paths), Web (small brackets on the moving parts with
-tiny ids, joined by thin lines that fade in and out) and Marks (the oldest
-parts turn into a grid of small ink marks). Each eases in and out, and
-none draws at Depth 0.
+tiny ids, joined by thin lines that fade in and out) and Chrome (the late
+copies of a body are poured as liquid metal; hold still and you come back
+to flesh). Each eases in and out, and none draws at Depth 0.
 
 How it differs from the two time effects that already exist: Circuit
 Bender's long exposure and the web page's Echo BLEND frames together (a
@@ -59,8 +59,8 @@ LINES_HELP = ("Contour lines and draped lines over the picture, as if it were "
               "terrain. They reach out from what moves, then fade.")
 WEB_HELP = ("Small brackets on the moving parts, each with an id, joined by "
             "thin lines that fade in and out.")
-MARKS_HELP = ("The oldest parts turn into small ink marks: dots, dashes, "
-              "crosses, rings. Brighter parts get denser marks.")
+CHROME_HELP = ("Move and your late copies pour as liquid chrome. Hold "
+               "still and you come back to flesh.")
 
 
 def _depth_on(s):
@@ -84,28 +84,28 @@ class LagMode:
     # The first four draw no layer; then one look per layer, and all three.
     BUILTIN = {
         "time tiles": dict(depth=1.4, prism=0.2, shape="tiles", flip=False,
-                           lines=False, web=False, marks=False),
+                           lines=False, web=False, chrome=False),
         "late self": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
-                          lines=False, web=False, marks=False),
+                          lines=False, web=False, chrome=False),
         "only now": dict(depth=1.0, prism=0.15, shape="smooth", flip=True,
-                         lines=False, web=False, marks=False),
+                         lines=False, web=False, chrome=False),
         "slit rows": dict(depth=1.2, prism=0.5, shape="rows", flip=False,
-                          lines=False, web=False, marks=False),
+                          lines=False, web=False, chrome=False),
         "contour lines": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
-                              lines=True, web=False, marks=False),
+                              lines=True, web=False, chrome=False),
         "tracking web": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
-                             lines=False, web=True, marks=False),
-        "ink marks": dict(depth=1.6, prism=0.1, shape="smooth", flip=False,
-                          lines=False, web=False, marks=True),
+                             lines=False, web=True, chrome=False),
+        "liquid chrome": dict(depth=1.4, prism=0.0, shape="smooth", flip=False,
+                          lines=False, web=False, chrome=True),
         "all layers": dict(depth=1.4, prism=0.15, shape="smooth", flip=False,
-                           lines=True, web=True, marks=True),
+                           lines=True, web=True, chrome=True),
     }
     DEFAULTS = dict(BUILTIN["time tiles"])
 
     _UI_DEFAULTS = dict(lg_depth=DEFAULTS["depth"], lg_prism=DEFAULTS["prism"],
                         lg_shape_idx=SHAPES.index(DEFAULTS["shape"]),
                         lg_flip=DEFAULTS["flip"], lg_lines=DEFAULTS["lines"],
-                        lg_web=DEFAULTS["web"], lg_marks=DEFAULTS["marks"])
+                        lg_web=DEFAULTS["web"], lg_chrome=DEFAULTS["chrome"])
 
     def __init__(self):
         self.host = None
@@ -197,8 +197,8 @@ class LagMode:
                        apply="reset", show_when=_depth_on, tip=LINES_HELP),
                 Toggle("Web", "lg_web", on_text="on", save_key="web",
                        apply="reset", show_when=_depth_on, tip=WEB_HELP),
-                Toggle("Marks", "lg_marks", on_text="on", save_key="marks",
-                       apply="reset", show_when=_depth_on, tip=MARKS_HELP),
+                Toggle("Chrome", "lg_chrome", on_text="on", save_key="chrome",
+                       apply="reset", show_when=_depth_on, tip=CHROME_HELP),
             ]),
         ]
 

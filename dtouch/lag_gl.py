@@ -18,11 +18,12 @@ Per frame, `render(frame_bgr, params, dt)`:
   6. the picture is drawn small first as a probe (out.frag, u_probe 1): the
      mean luminance the past would add, which sets how much of the past
      may show (dtouch.lag.keep_step, the brightness budget);
-  7. the picture is drawn at the output size (out.frag), with the marks
-     layer in it when that layer is up;
-  8. with the lines layer up: the reach moves one frame on (reach.frag),
-     the picture's luminance is drawn small and blurred (luma.frag,
-     blur.frag), and the lines go over the picture (ink.frag);
+  7. the picture is drawn at the output size (out.frag), its alpha marking
+     the late body (where the past that shows differs from now);
+  8. with the lines or the chrome layer up: the picture is drawn small and
+     blurred (luma.frag, blur.frag: its luminance and the late body), and
+     the chrome and the lines go over it (ink.frag); with the lines up the
+     reach also moves one frame on (reach.frag) first;
   9. the picture is read back; with the web layer up, the web is drawn on
      it (dtouch.lag_web, from the fresh motion and the flow read back).
 
@@ -84,7 +85,7 @@ class LagGL:
     holds: res (w, h), depth (s), prism (0..1, already slewed by the caller
     through dtouch.lag.step_prism), shape (a SHAPES name), flip (bool),
     hands (a dtouch.hands.Hands), seed (any float that changes each frame),
-    and optionally lines, web, marks (bool: the layers' toggles).
+    and optionally lines, web, chrome (bool: the layers' toggles).
 
     delay() reads the delay map back (slices, float32) for tests;
     activity is the last frame's smoothed reading.
@@ -108,6 +109,7 @@ class LagGL:
         self.web = None
         self._r = 0
         self._phase = 0.0
+        self._drift = 0.0
         try:
             import moderngl
             self._gl = moderngl
@@ -131,8 +133,8 @@ class LagGL:
         self._built.append(t)
         return t
 
-    def _target(self, size, linear):
-        t = self._tex(size, 1, "f2", linear)
+    def _target(self, size, linear, comps=1):
+        t = self._tex(size, comps, "f2", linear)
         fbo = self.ctx.framebuffer(color_attachments=[t])
         self._built.append(fbo)
         return t, fbo
@@ -170,9 +172,9 @@ class LagGL:
         for _t, fbo in self.reach_maps:
             fbo.clear(0.0, 0.0, 0.0, 0.0)
         lsize = (LAG["lumaW"], LAG["lumaH"])
-        self.luma = self._target(lsize, True)
-        self.luma_tmp = self._target(lsize, False)
-        self.luma_blur = self._target(lsize, True)
+        self.luma = self._target(lsize, True, 2)
+        self.luma_tmp = self._target(lsize, False, 2)
+        self.luma_blur = self._target(lsize, True, 2)
 
     def _ensure_cam(self, w, h):
         if self._cam_size == (w, h):
@@ -194,7 +196,7 @@ class LagGL:
             if obj is not None:
                 obj.release()
         gl = self._gl
-        self.out_tex = self.ctx.texture((w, h), 3, dtype="f1")
+        self.out_tex = self.ctx.texture((w, h), 4, dtype="f1")   # a: the late body
         self.out_tex.filter = (gl.LINEAR, gl.LINEAR)
         self.out_tex.repeat_x = self.out_tex.repeat_y = False
         self.out_fbo = self.ctx.framebuffer(color_attachments=[self.out_tex])
@@ -307,16 +309,7 @@ class LagGL:
             self._set(prog, "u_same", (LAG["sameLo"], LAG["sameHi"]))
             self._set(prog, "u_grade", tuple(map(float, LAG["gradeTint"])) + (float(LAG["grade"]),))
             self._set(prog, "u_gradeFull", float(LAG["gradeFull"]))
-            self._set(prog, "u_marks", float(lv["marks"]))
-            self._set(prog, "u_res", (float(ow), float(oh)))   # the marks' cells
-            self._set(prog, "u_markCells", float(LAG["markCells"]))
-            self._set(prog, "u_markMinPx", float(LAG["markMinPx"]))
-            self._set(prog, "u_markFrom", float(LAG["markFrom"]))
-            self._set(prog, "u_markStroke", float(LAG["markStroke"]))
-            self._set(prog, "u_markApart", tuple(map(float, LAG["markApart"])))
-            self._set(prog, "u_pale", tuple(map(float, LAG["paleInk"])))
-            self._set(prog, "u_dark", tuple(map(float, LAG["darkInk"])))
-            self._set(prog, "u_switch", LAG["inkSwitch"])
+            self._set(prog, "u_apart", tuple(map(float, LAG["apart"])))
             self._set(prog, "u_probe", 1.0)
             ptex, pfbo = self.probe
             self._draw(self.p_out, pfbo, ptex.size)
@@ -327,12 +320,12 @@ class LagGL:
             self._set(prog, "u_keep", float(self.keep))
             self._draw(self.p_out, self.out_fbo, (ow, oh))
             final = self.out_fbo
-            if lv["lines"] > 0.0:
-                final = self._lines(crop, floor, depth_slices, dt)
-            elif self._r is not None:
+            if lv["lines"] <= 0.0 and self._r is not None:
                 for _t, fbo in self.reach_maps:       # start clean next time
                     fbo.clear(0.0, 0.0, 0.0, 0.0)
                 self._r = None
+            if lv["lines"] > 0.0 or lv["chrome"] > 0.0:
+                final = self._layers(crop, floor, depth_slices, dt)
             fresh = None
             if lv["web"] > 0.0:
                 fresh = np.frombuffer(self.fresh[1].read(components=1, dtype="f2", alignment=1),
@@ -366,13 +359,23 @@ class LagGL:
             cur = self.level[k]
             self.level[k] = min(want, cur + step) if want > cur else max(want, cur - step)
 
-    def _lines(self, crop, floor, depth_slices, dt):
-        """The lines layer: the reach one frame on, the height field, and
-        the lines over the finished picture. Returns the framebuffer that
-        holds the result."""
+    def _layers(self, crop, floor, depth_slices, dt):
+        """The chrome and lines layers: with the lines up, the reach one
+        frame on; the picture small and blurred; the chrome and the lines
+        over the finished picture. Returns the framebuffer that holds the
+        result."""
+        dt = max(float(dt), 0.0)
+        if self.level["lines"] > 0.0:
+            reach = self._reach(floor, dt)
+        else:
+            reach = self.reach_maps[0][0]                # cleared: no roots
+        self._drift = (self._drift + dt * LAG["chromeDrift"]) % 1.0
+        return self._ink(crop, depth_slices, dt, reach)
+
+    def _reach(self, floor, dt):
+        """The lines' reach one frame on; returns the texture that holds it."""
         if self._r is None:
             self._r = 0
-        dt = max(float(dt), 0.0)
         prev_t, _ = self.reach_maps[self._r]
         nxt_t, nxt_fbo = self.reach_maps[1 - self._r]
         prog = self.p_reach[0]
@@ -390,7 +393,12 @@ class LagGL:
         self._set(prog, "u_on", self.wanted.get("lines", 0.0))   # off: R falls away
         self._draw(self.p_reach, nxt_fbo, nxt_t.size)
         self._r = 1 - self._r
-        # the height field: the picture's luminance, small and blurred
+        return nxt_t
+
+    def _ink(self, crop, depth_slices, dt, reach):
+        """The picture small and blurred, then ink.frag over the picture."""
+        # the small picture: its luminance (the lines' height field, the
+        # metal's relief) and the late body
         prog = self.p_luma[0]
         self.out_tex.use(0)
         self._set(prog, "u_pic", 0)
@@ -410,7 +418,7 @@ class LagGL:
         prog = self.p_ink[0]
         for unit, (name, tex) in enumerate((("u_pic", self.out_tex),
                                             ("u_luma", self.luma_blur[0]),
-                                            ("u_reach", nxt_t),
+                                            ("u_reach", reach),
                                             ("u_delay", self.delay_maps[self._i][0]))):
             tex.use(unit)
             self._set(prog, name, unit)
@@ -425,10 +433,18 @@ class LagGL:
         self._set(prog, "u_onLag", tuple(map(float, LAG["onLag"])))
         self._set(prog, "u_rootSpan", (LAG["reachCut"], LAG["rootFull"]))
         self._set(prog, "u_fine", LAG["rootFine"])
-        rw, rh = nxt_t.size
+        rw, rh = reach.size
         self._set(prog, "u_veinGrid", (rw / float(rh) * LAG["reachVeinScale"],
                                        LAG["reachVeinScale"]))
         self._set(prog, "u_level", float(self.level["lines"]))
+        self._set(prog, "u_chrome", float(self.level["chrome"]))
+        self._set(prog, "u_cover", tuple(map(float, LAG["cover"])))
+        self._set(prog, "u_metal", (LAG["chromeDome"], LAG["chromeRelief"], LAG["chromeSlope"]))
+        self._set(prog, "u_tint", tuple(map(float, LAG["chromeTint"])))
+        self._set(prog, "u_filmA", tuple(map(float, LAG["chromeFilmA"])))
+        self._set(prog, "u_filmB", tuple(map(float, LAG["chromeFilmB"])))
+        self._set(prog, "u_drift", self._drift)
+        self._set(prog, "u_keepLight", (LAG["chromeKeepLight"], LAG["chromeMean"]))
         self._set(prog, "u_pale", tuple(map(float, LAG["paleInk"])))
         self._set(prog, "u_dark", tuple(map(float, LAG["darkInk"])))
         self._set(prog, "u_switch", LAG["inkSwitch"])

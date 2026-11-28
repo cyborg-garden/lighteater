@@ -243,7 +243,7 @@ GATE_ON = {
     "lg_flip": {"lg_depth": 1.0},
     "lg_lines": {"lg_depth": 1.0},
     "lg_web": {"lg_depth": 1.0},
-    "lg_marks": {"lg_depth": 1.0},
+    "lg_chrome": {"lg_depth": 1.0},
 }
 
 # attr -> the state overrides under which a show_when-gated control is HIDDEN.
@@ -260,7 +260,7 @@ GATE_OFF = {
     "lg_flip": {"lg_depth": 0.0},
     "lg_lines": {"lg_depth": 0.0},
     "lg_web": {"lg_depth": 0.0},
-    "lg_marks": {"lg_depth": 0.0},
+    "lg_chrome": {"lg_depth": 0.0},
 }
 
 # (mode, attr) -> extra overrides for the gate-ON perceptibility check.
@@ -268,10 +268,6 @@ GATE_OFF = {
 # is mathematically an identity at every depth; amber's off-white ink moves.
 ON_EXTRA = {
     ("dithergirl", "crush"): {"dg_palette_idx": 1},
-    # Lag's marks draw on parts at least 0.2 s late; in the sweep's 0.8 s a
-    # drifting blob barely gets there (0.02 at Depth 1). At full Depth with
-    # Flip the still room grows old while it moves, and the marks read.
-    ("lag", "lg_marks"): {"lg_depth": 2.0, "lg_flip": True},
 }
 
 # Cycle candidates: default first three options; matte cycles skip the

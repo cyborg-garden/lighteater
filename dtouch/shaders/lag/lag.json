@@ -3,6 +3,10 @@
   "activityHi": 0.25,
   "activityLo": 0.03,
   "activityTau": 0.25,
+  "apart": [
+   0.05,
+   0.16
+  ],
   "bassGain": 0.5,
   "bassTau": 0.25,
   "blockSpread": 0.7,
@@ -11,8 +15,33 @@
   "cellGain": 4.0,
   "cellsH": 9,
   "cellsW": 16,
+  "chromeDome": 0.6,
+  "chromeDrift": 0.035,
+  "chromeFilmA": [
+   1.0,
+   0.66,
+   0.4
+  ],
+  "chromeFilmB": [
+   0.4,
+   0.6,
+   1.0
+  ],
+  "chromeKeepLight": 0.75,
+  "chromeMean": 0.32,
+  "chromeRelief": 0.35,
+  "chromeSlope": 9.0,
+  "chromeTint": [
+   0.86,
+   0.9,
+   0.97
+  ],
   "contourInk": 0.45,
   "contours": 8.0,
+  "cover": [
+   0.2,
+   0.5
+  ],
   "crawl": 0.15,
   "darkInk": [
    0.11,
@@ -45,14 +74,6 @@
   "lumaH": 180,
   "lumaSigma": 2.5,
   "lumaW": 320,
-  "markApart": [
-   0.05,
-   0.16
-  ],
-  "markCells": 54.0,
-  "markFrom": 0.3,
-  "markMinPx": 5.0,
-  "markStroke": 0.045,
   "onLag": [
    0.15,
    0.55
@@ -86,73 +107,73 @@
  },
  "looks": {
   "all layers": {
+   "chrome": true,
    "depth": 1.4,
    "flip": false,
    "lines": true,
-   "marks": true,
    "prism": 0.15,
    "shape": "smooth",
    "web": true
   },
   "contour lines": {
+   "chrome": false,
    "depth": 1.4,
    "flip": false,
    "lines": true,
-   "marks": false,
    "prism": 0.15,
-   "shape": "smooth",
-   "web": false
-  },
-  "ink marks": {
-   "depth": 1.6,
-   "flip": false,
-   "lines": false,
-   "marks": true,
-   "prism": 0.1,
    "shape": "smooth",
    "web": false
   },
   "late self": {
+   "chrome": false,
    "depth": 1.4,
    "flip": false,
    "lines": false,
-   "marks": false,
    "prism": 0.15,
    "shape": "smooth",
    "web": false
   },
+  "liquid chrome": {
+   "chrome": true,
+   "depth": 1.4,
+   "flip": false,
+   "lines": false,
+   "prism": 0.0,
+   "shape": "smooth",
+   "web": false
+  },
   "only now": {
+   "chrome": false,
    "depth": 1.0,
    "flip": true,
    "lines": false,
-   "marks": false,
    "prism": 0.15,
    "shape": "smooth",
    "web": false
   },
   "slit rows": {
+   "chrome": false,
    "depth": 1.2,
    "flip": false,
    "lines": false,
-   "marks": false,
    "prism": 0.5,
    "shape": "rows",
    "web": false
   },
   "time tiles": {
+   "chrome": false,
    "depth": 1.4,
    "flip": false,
    "lines": false,
-   "marks": false,
    "prism": 0.2,
    "shape": "tiles",
    "web": false
   },
   "tracking web": {
+   "chrome": false,
    "depth": 1.4,
    "flip": false,
    "lines": false,
-   "marks": false,
    "prism": 0.15,
    "shape": "smooth",
    "web": true

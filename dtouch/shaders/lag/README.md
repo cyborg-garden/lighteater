@@ -21,12 +21,12 @@ reads hands (`../hands/`) when the host has them.
 | `quad.vert` | every pass's full-screen triangle, attribute-less; `v_uv` 0..1 on texel centres |
 | `fresh.frag` | fresh motion: energy times one minus charge, at the flow grid |
 | `reduce.frag` | the most fresh motion per block: the cell grid (16 x 9) and the bands (1 x 18) |
-| `blur.frag` | one axis of a Gaussian blur; across then down gives the smooth shape's trail |
+| `blur.frag` | one axis of a Gaussian blur on red and green; across then down gives the smooth shape's trail and the layers' small picture |
 | `delay.frag` | the delay map D one frame on (240 x 135, slices). Needs `../hands/hands.glsl` in front |
-| `out.frag` | the picture at the output size, the marks layer in it. Needs `../history/history.glsl` in front |
+| `out.frag` | the picture at the output size; its alpha marks the late body. Needs `../history/history.glsl` in front |
 | `reach.frag` | the lines layer's reach R one frame on, at the flow grid: it grows out from fresh motion along the veins |
-| `luma.frag` | the picture's luminance, small (`lumaW` x `lumaH`), for the lines' height field; `blur.frag` smooths it |
-| `ink.frag` | the lines layer over the picture: contour and draped lines on what lags, roots along the veins out to the reach |
+| `luma.frag` | the picture small (`lumaW` x `lumaH`): red its luminance, green the late body; `blur.frag` smooths both |
+| `ink.frag` | the chrome and lines layers over the picture: the late body as liquid metal; contour and draped lines on what lags, roots along the veins out to the reach |
 | `lag.json` | `dtouch.lag.LAG`, the shapes and the looks, by `python -m dtouch.lag_looks` |
 
 ## Per frame
@@ -45,12 +45,12 @@ reads hands (`../hands/`) when the host has them.
    luminance the past adds at full share, per texel. Read it back; its
    mean sets `u_keep` (`dtouch.lag.keep_step`, the brightness budget).
 7. `out.frag` at the output size with `u_probe` 0, sampling D with its
-   linear filter.
-8. With the lines layer up: `reach.frag` from last frame's R into this
-   frame's (ping-pong, LINEAR, flow grid); `luma.frag` from the picture
-   into the small luminance target, then `blur.frag` across and down;
-   `ink.frag` from the picture into a second output-size target, which is
-   read back instead.
+   linear filter, into an RGBA target: the alpha marks the late body.
+8. With the lines or the chrome layer up: with the lines up,
+   `reach.frag` from last frame's R into this frame's (ping-pong, LINEAR,
+   flow grid); `luma.frag` from the picture into the small two-channel
+   target, then `blur.frag` across and down; `ink.frag` from the picture
+   into a second output-size target, which is read back instead.
 9. With the web layer up, the host draws the web on the read-back frame
    (`dtouch/lag_web.py`: Python and OpenCV, not part of this unit; a page
    would port it).
@@ -91,14 +91,18 @@ reads hands (`../hands/`) when the host has them.
   `gradeTint`, less for younger parts. It follows D alone, so it changes
   as slowly as D does; with Flip the still room turns dim and cool while
   the performer stays in full colour.
-- **The layers.** Lines, web and marks each have a strength that eases
+- **The layers.** Lines, web and chrome each have a strength that eases
   toward its toggle over `layerTau`, and is 0 at Depth 0. A layer at 0
   costs nothing and leaves the picture as it was.
-- **Marks are in the budget.** The probe draws the marks too (each probe
-  texel its own cell, its ink the strokes' average area, `markCover`), and
-  their strength is scaled by `u_keep`, so the brightness budget holds
-  them as it holds the past. They show only where the past differs from
-  now (`markApart`): on the late copies of a body.
+- **The late body.** out.frag's alpha is how far the past that shows is
+  from now (`apart`), times the past's share and `u_keep`: 0 on the
+  unchanged room inside the lag, and 0 everywhere when the budget cuts
+  the past. Small and blurred, it is on from `cover[0]`, fully by
+  `cover[1]`. The chrome draws only there.
+- **Chrome keeps the light.** The metal's brightness is scaled
+  `chromeKeepLight` of the way toward the late body's own blurred
+  luminance over `chromeMean`, so pouring it in barely moves the frame's
+  mean, and it fades in and out with its layer over `layerTau`.
 - **Lines come back clean.** R rises over `reachRise` and falls over
   `reachFall` at most, and is exactly 0 under `reachCut`: a still room has
   no reach and no roots, and no D, so no body lines.
@@ -121,10 +125,8 @@ reads hands (`../hands/`) when the host has them.
 `out.frag`: `u_cam`, `u_delay` (samplers), `u_crop`, `u_prism` (a),
 `u_liveBelow`, `u_grain`, `u_seed`, `u_phase` (the history's phase),
 `u_keep` (0..1), `u_probe` (0 or 1), `u_sliceEdge`, `u_same` (sameLo,
-sameHi), `u_grade` (gradeTint, grade), `u_gradeFull`, the marks' `u_marks`
-(the layer's strength), `u_res` (the output size), `u_markCells`, `u_markMinPx`,
-`u_markFrom`, `u_markStroke`, `u_markApart`, the inks'
-`u_pale`, `u_dark`, `u_switch` (inkSwitch), and the history include's
+sameHi), `u_grade` (gradeTint, grade), `u_gradeFull`, `u_apart`, and the
+history include's
 `u_hist`, `u_histGrid`, `u_histTile`, `u_histHead`.
 
 `reach.frag`: `u_prev`, `u_fresh` (samplers), `u_floor`, `u_gain`
@@ -135,6 +137,10 @@ sameHi), `u_grade` (gradeTint, grade), `u_gradeFull`, the marks' `u_marks`
 target's texel, in uv).
 
 `ink.frag`: `u_pic`, `u_luma`, `u_reach`, `u_delay` (samplers), `u_crop`,
+`u_chrome` (the chrome layer's strength), `u_cover`, `u_metal`
+(chromeDome, chromeRelief, chromeSlope), `u_tint`, `u_filmA`, `u_filmB`,
+`u_drift` (the light's drift, cycles), `u_keepLight` (chromeKeepLight,
+chromeMean),
 `u_depth` (slices at the full depth), `u_lift`, `u_contours`, `u_phase`
 (the contours' drift), `u_drape`, `u_drapeLift`, `u_ink` (contourInk,
 drapeInk, rootInk), `u_onLag`, `u_rootSpan` (reachCut, rootFull),

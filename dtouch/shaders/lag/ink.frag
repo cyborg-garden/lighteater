@@ -1,5 +1,14 @@
 // browser-shared: dtouch/shaders/lag (README there).
-// The lines layer, over the finished picture. Two things are drawn:
+// The layers drawn over the finished picture: the chrome layer, then the
+// lines layer.
+// Chrome: on the late body (u_luma's green, out.frag's mark, small and
+// blurred), the picture turns to polished metal. Its height is a dome over
+// the late body's cover plus the picture's blurred luminance; its slope is
+// the normal, and the metal reflects a soft studio (a dark front, a sky
+// above, a sharp horizon, a key band, a dim floor) with a thin-film fringe
+// at its rim. The metal keeps most of the picture's light (u_keepLight),
+// so pouring it in barely moves the frame's brightness.
+// Lines, two things:
 //  - on what lags, the picture read as a height field (its luminance,
 //    smoothed, plus u_lift where it lags) carries thin contour lines (one
 //    per 1 / u_contours of height, drifting slowly) and fainter draped
@@ -14,7 +23,7 @@
 in vec2 v_uv;
 layout(location = 0) out vec4 o;
 uniform sampler2D u_pic;      // the picture, output size, RGB
-uniform sampler2D u_luma;     // its luminance, small and blurred
+uniform sampler2D u_luma;     // r its luminance, g the late body; small, blurred
 uniform sampler2D u_reach;    // R, flow grid, camera uv
 uniform sampler2D u_delay;    // D, slices, output uv
 uniform vec4 u_crop;          // camera uv = u_crop.xy + uv * u_crop.zw
@@ -29,7 +38,15 @@ uniform vec2 u_onLag;         // D / depth where body lines start, are full
 uniform vec2 u_rootSpan;      // R where roots start, are full width
 uniform vec2 u_veinGrid;      // the reach grid's (width / height, 1) * veinScale
 uniform float u_fine;         // finer veins: this many times the veins' scale
-uniform float u_level;        // the layer's strength, 0..1
+uniform float u_level;        // the lines layer's strength, 0..1
+uniform float u_chrome;       // the chrome layer's strength, 0..1
+uniform vec2 u_cover;         // u_luma.g where the late body starts, is full
+uniform vec3 u_metal;         // the metal's dome, relief, slope
+uniform vec3 u_tint;          // the metal's colour
+uniform vec3 u_filmA;         // the thin film's warm colour
+uniform vec3 u_filmB;         // and its cool one
+uniform float u_drift;        // the light's slow drift, cycles
+uniform vec2 u_keepLight;     // share toward the picture's light; the metal's own mean
 uniform vec3 u_pale;          // ink on dark ground
 uniform vec3 u_dark;          // ink on light ground
 uniform float u_switch;       // ground luminance where pale turns dark
@@ -74,6 +91,47 @@ float veinWall(vec2 p) {
   return f2 - f1;
 }
 
+const float TAU = 6.2831853;
+
+float metalHeight(vec2 uv) {
+  vec2 s = texture(u_luma, uv).rg;
+  return u_metal.x * smoothstep(0.0, 1.0, s.g) + u_metal.y * s.r;
+}
+
+float band(float y, float at, float width) {
+  float z = (y - at) / width;
+  return exp(-z * z);
+}
+
+// The chrome at uv, from the small picture: the slope one small texel each
+// way as the normal, the studio seen in it, the film at the rim.
+vec3 chromeAt(vec2 uv) {
+  vec2 t = 1.0 / vec2(textureSize(u_luma, 0));
+  vec2 g = vec2(metalHeight(uv + vec2(t.x, 0.0)) - metalHeight(uv - vec2(t.x, 0.0)),
+                metalHeight(uv + vec2(0.0, t.y)) - metalHeight(uv - vec2(0.0, t.y))) * 0.5;
+  vec3 n = normalize(vec3(-g * u_metal.z, 1.0));
+  vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
+  float y = r.y + 0.3 * r.x * r.x + 0.08 * sin(TAU * u_drift);
+  float slope = 1.0 - n.z;
+  float sloped = smoothstep(0.002, 0.02, slope);
+  float sky = 0.5 * (1.0 - smoothstep(-0.9, 0.1, y)) + 2.2 * band(y, -0.5, 0.12);
+  float horizon = mix(0.15, 3.0, sloped) * band(y, -0.05, mix(0.2, 0.03, sloped));
+  float floor0 = 0.45 * band(y, 0.45, 0.25);
+  float front = 0.25 * (0.3 + 1.4 * (1.0 - smoothstep(-0.7, 0.7, y)));
+  vec3 light = (front + horizon) * u_tint + sky * mix(u_tint, u_filmA, 0.15)
+             + floor0 * mix(u_tint, u_filmB, 0.25);
+  float ph = 0.15 + 3.0 * slope + 0.5 * u_drift;
+  vec3 film = mix(u_filmA, u_filmB, 0.5 + 0.5 * cos(TAU * ph));
+  float rim = pow(slope, 1.5);
+  float lum = dot(light, vec3(0.2126, 0.7152, 0.0722));
+  vec3 col = mix(light, (lum + 0.9 * rim) * 1.6 * film, clamp(0.75 * rim, 0.0, 1.0));
+  col = 1.0 - exp(-col);
+  // keep the picture's light
+  float own = texture(u_luma, uv).r;
+  float k = mix(1.0, (own + 0.04) / (u_keepLight.y + 0.04), u_keepLight.x);
+  return clamp(col * clamp(k, 0.25, 2.5), 0.0, 1.0);
+}
+
 // 1 on a line of s (at its integers), about a pixel wide;
 // fading where lines come closer than about two pixels
 float lineOf(float s) {
@@ -84,6 +142,10 @@ float lineOf(float s) {
 
 void main() {
   vec3 pic = texelFetch(u_pic, ivec2(gl_FragCoord.xy), 0).rgb;
+  if (u_chrome > 0.0) {
+    float on = u_chrome * smoothstep(u_cover.x, u_cover.y, texture(u_luma, v_uv).g);
+    pic = mix(pic, chromeAt(v_uv), on);
+  }
   vec2 c = u_crop.xy + v_uv * u_crop.zw;
   // every derivative first: a quad runs them together
   float d = texture(u_delay, v_uv).r;
