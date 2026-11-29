@@ -146,14 +146,14 @@ METAL_NAMES = tuple(METALS)
 
 # The built-in looks, most playable first. The first is where the mode lands.
 LOOKS = {
+    "thorn":   dict(melt=0.2, sheen=0.35, fold="2", void=0.25, metal="ember", grow=0.8),
     "moth":    dict(melt=0.4, sheen=0.35, fold="2", void=0.25, metal="ember", grow=0.0),
     "mercury": dict(melt=0.2, sheen=0.1, fold="off", void=0.2, metal="silver", grow=0.0),
     "slick":   dict(melt=0.65, sheen=0.8, fold="4", void=0.3, metal="slick", grow=0.0),
     "gilt":    dict(melt=0.5, sheen=0.3, fold="off", void=0.35, metal="gold", grow=0.0),
-    "thorn":   dict(melt=0.2, sheen=0.35, fold="2", void=0.25, metal="ember", grow=0.8),
     "tendril": dict(melt=0.65, sheen=0.8, fold="off", void=0.25, metal="ember", grow=0.85),
 }
-SAFE_LOOK = "moth"
+SAFE_LOOK = "thorn"
 
 
 def lerp(a, b, t):
