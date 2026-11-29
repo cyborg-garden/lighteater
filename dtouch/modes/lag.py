@@ -12,9 +12,10 @@ by a person model: anything that moves arrives late.
 
 One Layer cycle draws at most one layer over the picture: web (small
 brackets on the moving parts with tiny ids, joined by thin lines that fade
-in and out; the look the mode lands on), chrome (the leading edges of a
-body's late copies turn to liquid metal that drips behind a moving limb;
-hold still and you come back to flesh) or lines (contour lines wrap the
+in and out; the look the mode lands on), chrome (the rim of a body's late
+copies turns to liquid metal with glints inside, and metal drips from
+their lower edges, runs down and dries; hold still and you come back to
+flesh) or lines (contour lines wrap the
 late copies, and roots branch out from where the body moves, grow, then
 wither). A step of the cycle eases one layer out as the next eases in,
 and none draws at Depth 0.
