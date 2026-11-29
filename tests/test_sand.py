@@ -316,8 +316,11 @@ def test_a_still_body_holds_still_while_the_person_matte_flickers():
     steps = [_mad(a, b) for a, b in zip(tail, tail[1:])]
     assert np.mean(steps) < 0.25, np.mean(steps)
     # and it is still a sand body, not a matte eased away to nothing (the
-    # stub's edge is soft, so the bar is under the crisp matte's 0.5)
-    assert _corr(frames[-1], _figure_mask()) > 0.4
+    # stub's edge is soft, so the bar is under the crisp matte's 0.5). The
+    # fine 640x360 grid draws the body in thinner lines: 0.38 here, against
+    # 0.53 on the 320x180 grid; a matte eased to half or less scores
+    # under 0.05
+    assert _corr(frames[-1], _figure_mask()) > 0.33
 
 
 # ----- 4. with sound it never settles --------------------------------------
@@ -1013,7 +1016,8 @@ def test_a_slow_grain_drag_passes_few_canvas_sizes():
 def test_a_dense_pile_still_shows_its_grains():
     """Where the sand is so deep every pixel holds a grain, the pile is
     still sand, not a flat sheet: the grains differ in brightness, and
-    gravel shows darker gaps between its pebbles."""
+    deep gravel shows darker gaps between its front pebbles (the layer
+    behind, and the sand between)."""
     d = np.full((360, 640), 40.0, np.float32)
     ground = (6, 6, 8)
     fine = S.render(d, (1920, 1080), grain=1.0, ground=ground)
@@ -1021,8 +1025,8 @@ def test_a_dense_pile_still_shows_its_grains():
     assert lum.std() > 12.0, lum.std()
     gravel = S.render(d, (1920, 1080), grain=8.0, ground=ground)
     glum = cv2.cvtColor(gravel, cv2.COLOR_RGB2GRAY)[300:700, 600:1300]
-    gaps = (glum < 0.5 * float(glum.max())).mean()
-    assert gaps > 0.05, gaps
+    gaps = (glum < 0.75 * float(glum.max())).mean()
+    assert gaps > 0.1 and glum.std() > 20.0, (gaps, glum.std())
 
 
 def test_turning_the_grain_knob_never_flashes():
@@ -1072,3 +1076,142 @@ def test_a_frame_of_fine_sand_within_budget(perf_reference):
     # (11.7x measured at a load average of 15 on 14 cores)
     assert_within(best_ms(render), RENDER_RATIO, perf_reference,
                   "sand render 1080p, grain 1", margin=3.0)
+
+
+# ----- round 3, second pass: sparkle on the lit side, gravel, cost ----------
+
+def _ridge():
+    """A deep pile with sloped flanks: a ridge down the middle of the grid,
+    so its left flank faces the light (from the upper left) and its right
+    flank faces away."""
+    w, h = S.SAND["grid"]
+    xx = np.arange(w, dtype=np.float32)[None, :].repeat(h, axis=0)
+    return (40.0 + 40.0 * np.exp(-((xx - w / 2.0) / (w / 10.0)) ** 2)).astype(np.float32)
+
+
+def test_the_lit_flank_of_a_deep_pile_still_shows_its_grains():
+    """The side of a deep pile with the most ink (on black the side facing
+    the light, on paper the side facing away) is where the colour table
+    clips, and it still reads as grains: they differ in brightness and
+    under half sit at the clip (full white on black, black on paper)."""
+    d = _ridge()
+    res = (1920, 1080)
+    cx, off = res[0] // 2, res[0] // 10
+    for paper, x0, end in ((0.0, cx - off, 254.0), (1.0, cx + off, 1.0)):
+        pic = S.render(d, res, grain=1.0, paper=paper)
+        lum = cv2.cvtColor(pic, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        flank = lum[300:780, x0 - 60:x0 + 60]
+        at_end = float((np.abs(flank - end) <= 1.0).mean())
+        assert flank.std() > 12.0, (paper, flank.std())
+        assert at_end < 0.5, (paper, at_end)
+
+
+def _cell_rhythm(lum, cells, axis):
+    """How strongly the picture repeats once a canvas cell along `axis`
+    (0 down the columns, so across x; 1 along the rows, so down y): the
+    amplitude of that frequency in the mean profile, against the picture's
+    own spread."""
+    prof = lum.mean(axis=axis)
+    amp = np.abs(np.fft.rfft(prof - prof.mean())) * 2.0 / len(prof)
+    return float(amp[cells - 1:cells + 2].max()) / float(lum.std())
+
+
+def _lattice_peak(lum, cell):
+    """How sharply the picture repeats on any lattice, square or diagonal:
+    the strongest frequency past half a cell's in its 2D spectrum, against
+    the spectrum's 99.9th percentile there."""
+    sq = lum[:1024, :1024]
+    f = np.fft.fftshift(np.abs(np.fft.fft2(sq - sq.mean())))
+    yy, xx = np.mgrid[-512:512, -512:512]
+    v = f[np.hypot(yy, xx) > 0.5 * 1024 / cell]
+    return float(v.max() / np.percentile(v, 99.9))
+
+
+@pytest.mark.parametrize("grain", [4.5, 6.25, 8.0])
+def test_gravel_does_not_sit_on_a_grid(grain):
+    """A pebble is drawn in each canvas cell, but each row of cells slides
+    sideways by its own amount and each pebble lies loose in its cell, so
+    the gravel lines up in neither columns nor diagonals like a
+    dot-matrix. A square lattice with little jitter scores about 0.75 for
+    columns and 90 to 150 for its sharpest repeat."""
+    res = (1920, 1080)
+    cw, ch = S.canvas_size(res, grain)
+    for dval in (3.0, 40.0):
+        pic = S.render(np.full((360, 640), dval, np.float32), res, grain=grain)
+        lum = cv2.cvtColor(pic, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        assert _cell_rhythm(lum, cw, 0) < 0.2, (dval, _cell_rhythm(lum, cw, 0))
+        assert _cell_rhythm(lum, ch, 1) < 0.5, (dval, _cell_rhythm(lum, ch, 1))
+        peak = _lattice_peak(lum, res[1] / float(ch))
+        assert peak < 40.0, (dval, peak)
+
+
+def _gathered_field():
+    f = S.SandField()
+    mask = _figure_mask()
+    for _ in range(90):
+        f.step(DT, charge=mask * 0.6, matte=mask, energy=mask * 0.05,
+               drive=0.7, pair=S.PAIRS[3], ring=0.6)
+    return f.d
+
+
+def test_gravel_draws_as_much_light_as_fine_sand():
+    """The same sand drawn as gravel is about as bright as drawn as fine
+    sand, in every tint, so the dune look and a turn of Grain keep their
+    light."""
+    from dtouch.modes.sand import TINTS
+    d = _gathered_field()
+    res = (1920, 1080)
+    for name, t in TINTS.items():
+        fine = _lum(S.render(d, res, grain=1.0, **t))
+        for g in (SandMode.BUILTIN["dune"]["grain"], 6.0, S.GRAIN_MAX):
+            gravel = _lum(S.render(d, res, grain=g, **t))
+            assert 0.95 < gravel / fine < 1.2, (name, g, fine, gravel)
+
+
+def test_a_grain_drag_builds_each_pebble_plane_once(monkeypatch):
+    """Dragging Grain back and forth through the gravel sizes (by hand or
+    with the left hand) builds each canvas size's pebble shading once, not
+    again on every pass."""
+    built = []
+    real = S._build_pebbles
+
+    def counting(res, canvas, amount, paper, back=False):
+        built.append((tuple(canvas), paper, back))
+        return real(res, canvas, amount, paper, back)
+
+    monkeypatch.setattr(S, "_build_pebbles", counting)
+    S.pebble_cache_clear()
+    res = (1920, 1080)
+    d = np.full((360, 640), 2.0, np.float32)
+    sweep = list(np.linspace(1.5, S.GRAIN_MAX, 40))
+    grains = sweep + sweep[::-1] + sweep
+    sizes = {S.canvas_size(res, g) for g in grains
+             if S.pebble_amount(res, S.canvas_size(res, g)) > 0.0}
+    for g in grains:
+        S.render(d, res, grain=g)
+    assert len(built) == len(set(built)), len(built) - len(set(built))
+    assert {b[0] for b in built if not b[2]} == sizes
+
+
+# Gravel at 1080p with its pebble shading already built: 0.75 to 1.05 of
+# the fine render's time, measured side by side (no colour pass per
+# channel), so a little over the fine render's ratio. A rebuild every frame
+# (40 ms, two layers) is over 100x.
+GRAVEL_RENDER_RATIO = 7.0
+
+
+@pytest.mark.parametrize("grain", [6.0, S.GRAIN_MAX])
+def test_a_frame_of_gravel_within_budget(perf_reference, grain):
+    f = S.SandField()
+    mask = _figure_mask(208, 117)
+    for _ in range(3):
+        f.step(DT, energy=mask * 0.3, charge=mask * 0.5, drive=0.6,
+               pair=S.PAIRS[3], ring=0.6, matte=mask)
+
+    def render():
+        S.render(f.d, (1920, 1080), grain=grain, dance=f.shake, tick=3)
+
+    render()
+    # the same wider margin as the fine render, for the same reason
+    assert_within(best_ms(render), GRAVEL_RENDER_RATIO, perf_reference,
+                  "sand render 1080p, grain %g" % grain, margin=3.0)

@@ -45,8 +45,10 @@ never changes from frame to frame, so a grain only appears or goes where
 the sand really moved, except on a ringing plate, where the stray grains
 near the lines dance (a moving copy of the noise, the density unchanged).
 A raking light from the density's slope gives the piles relief, each grain
-has its own static brightness so a deep pile still shows its grains, and
-a grain a few pixels across is drawn as a round pebble.
+has its own static brightness under the brightest the colour can draw, so
+a deep pile still shows its grains on its lit side too, and a grain a few
+pixels across is drawn as an oval pebble, the rows of them staggered, with
+a second layer of pebbles in the gaps where the gravel lies deep.
 
 Clean-room from the physics (Chladni's nodal figures) and public
 descriptions of the TouchDesigner technique; no code or tables were copied.
@@ -55,6 +57,7 @@ from __future__ import annotations
 
 import math
 import os
+from collections import OrderedDict
 
 import cv2
 import numpy as np
@@ -172,18 +175,34 @@ SAND = {
     "landing_floor": 0.3,
     # grain share of a level field (density 1)
     "fill": 0.22,
-    # each grain's own brightness: a static spread of +/- `sparkle` about
-    # its shade, so a pile deep enough to fill every pixel still reads as
-    # grains, never as a flat sheet
-    "sparkle": 0.35,
+    # each grain's own brightness: a static spread from its shade down to
+    # `sparkle` under it, most grains near the top and a few darker ones
+    # among them. It only darkens, so it holds where the colour table clips
+    # the brightest sand (the lit side of a deep pile), and a pile deep
+    # enough to fill every pixel still reads as grains, never as a flat
+    # sheet
+    "sparkle": 0.3,
     # gravel: a grain from `pebble_from` output pixels across is drawn as a
     # pebble, lit on the light's side and dark at its rim, fully so from
     # `pebble_full` pixels
     "pebble_from": 1.5,
     "pebble_full": 4.0,
-    # deep gravel packs: where the sand is over one grain a cell the gaps
-    # between pebbles fill with ink, up to `pack_fill` of it at two
-    "pack_fill": 0.45,
+    # each pebble lies loose in its canvas cell: its centre up to
+    # `pebble_jitter` of the cell's half-width off the middle, its long
+    # radius `pebble_r` of the half-width (never past the cell's edge) and
+    # its short one `pebble_squash` of the long, at any angle. Each row of
+    # cells slides sideways by its own part of a cell (_layout), so the
+    # gravel packs like stones, not in a grid
+    "pebble_jitter": 0.3,
+    "pebble_r": (0.8, 1.0),
+    "pebble_squash": (0.75, 1.0),
+    # deep gravel packs: where the sand is over one grain a cell a second
+    # layer of pebbles shows in the gaps, with sand between them, up to
+    # `pack_fill` of the pile's ink from `pack_full` grains a cell; the
+    # sand between the back pebbles carries `pack_floor` of that
+    "pack_fill": 1.0,
+    "pack_full": 1.5,
+    "pack_floor": 0.65,
     # raking light: strength, direction (x right, y down), and how far the
     # density is softened before its slope lights it (cells at BASE_H)
     "rake": 2.4,
@@ -1019,14 +1038,16 @@ _TONES = {}
 
 
 def tone_plane(w, h, sparkle=SAND["sparkle"]):
-    """Each grain's own brightness on a w x h canvas, 1 - sparkle ..
-    1 + sparkle and 1 on average: static blue noise that lines up with
-    neither the grains' threshold nor the dance. Kept per canvas."""
+    """Each grain's own brightness on a w x h canvas, 1 - sparkle x n^3 for
+    static blue noise n (0..1) that lines up with neither the grains'
+    threshold nor the dance: 1 - sparkle .. 1, mean 1 - sparkle / 4, most
+    grains near 1 and a few darker. It only darkens, so a grain the colour
+    table would clip still differs from its neighbours. Kept per canvas."""
     key = (int(w), int(h), float(sparkle))
     plane = _TONES.get(key)
     if plane is None:
         n = noise_plane(w, h, rolled=True)
-        plane = (np.float32(1.0 - sparkle) + np.float32(2.0 * sparkle) * n)
+        plane = np.float32(1.0) - np.float32(sparkle) * n * n * n
         plane = np.ascontiguousarray(plane, np.float32)
         plane.setflags(write=False)
         if len(_TONES) > 4:
@@ -1035,19 +1056,95 @@ def tone_plane(w, h, sparkle=SAND["sparkle"]):
     return plane
 
 
-def _cell_offsets(n_out, n_in):
-    """Along one axis of an INTER_NEAREST resize from n_in to n_out pixels:
-    where each output pixel sits inside the canvas cell it is drawn from,
-    -1 at one edge of the cell to 1 at the other. float32 (n_out,)."""
-    src = cv2.resize(np.arange(n_in, dtype=np.float32)[None, :], (n_out, 1),
-                     interpolation=cv2.INTER_NEAREST)[0]
-    _, start, count = np.unique(src, return_index=True, return_counts=True)
-    first = np.repeat(start, count)
-    size = np.repeat(count, count).astype(np.float32)
-    return ((np.arange(n_out) - first + 0.5) / size * 2.0 - 1.0).astype(np.float32)
+def ink_top(ink, ground):
+    """The most ink a grain shows before the colour table clips: each
+    channel of ground + (ink - ground) x k stops at 255 (or 0, for an ink
+    darker than its ground) at its own k, never past SHADE_MAX, and this
+    is their mean weighted by how much each channel moves the luma. A white
+    ink's channels clip together; an ochre's red clips first and its green,
+    which carries most of the luma, goes on brightening toward gold."""
+    num = den = 0.0
+    for c, (i, g) in enumerate(zip(ink, ground)):
+        span = float(i) - float(g)
+        if abs(span) < 0.5:
+            continue
+        stop = (255.0 - float(g)) / span if span > 0 else float(g) / -span
+        wt = (0.2126, 0.7152, 0.0722)[c] * abs(span)
+        num += wt * min(stop, SHADE_MAX)
+        den += wt
+    return num / den if den > 0.0 else SHADE_MAX
 
 
-_PEBBLES = {}
+# A row of canvas cells slides sideways by one of SLIDES equal parts of a
+# cell, drawn per row (a static draw), so the pebbles line up in neither
+# columns nor diagonals.
+SLIDES = 8
+
+_LAYOUTS = {}
+
+
+def _layout(res, canvas, back=False):
+    """How an output `res` (w, h) falls on a `canvas` (cw, ch) whose rows
+    of cells each slide sideways by their own static part of a cell (two
+    neighbouring rows never by nearly the same, so the cells stagger like
+    packed stones): for each output row its canvas row `iy` and where it
+    sits in it `fy`; for each canvas row its slide; and for each slide, the
+    canvas column of each output column and where it sits in it. A place
+    in a cell runs -1 at one edge to 1 at the other; the cells wrap round
+    the frame's edges. `back` is the layer behind: its rows sit half a cell
+    lower and slide by their own draw, so its pebbles show in the gaps of
+    the front's. Kept per size: (iy, fy, rows, ix, fx), where rows[k] are
+    the canvas rows with slide k and ix[k], fx[k] its columns."""
+    w, h = int(res[0]), int(res[1])
+    cw, ch = int(canvas[0]), int(canvas[1])
+    key = (w, h, cw, ch, bool(back))
+    lay = _LAYOUTS.get(key)
+    if lay is None:
+        cy = (np.arange(h) + 0.5) * (ch / float(h)) - (0.5 if back else 0.0)
+        fl = np.floor(cy)
+        fy = ((cy - fl) * 2.0 - 1.0).astype(np.float32)
+        iy = fl.astype(np.intp) % ch
+        rng = np.random.default_rng(12 if back else 11)
+        slide = np.empty(ch, np.intp)
+        prev = 0
+        lo, hi = SLIDES // 4, SLIDES - SLIDES // 4
+        for r in range(ch):
+            # a step of at least a quarter cell from the row above
+            prev = (prev + int(rng.integers(lo, hi + 1))) % SLIDES
+            slide[r] = prev
+        rows = [np.flatnonzero(slide == k) for k in range(SLIDES)]
+        ix, fx = [], []
+        for k in range(SLIDES):
+            cx = (np.arange(w) + 0.5) * (cw / float(w)) - k / float(SLIDES)
+            fl = np.floor(cx)
+            fx.append(((cx - fl) * 2.0 - 1.0).astype(np.float32))
+            ix.append(fl.astype(np.intp) % cw)
+        lay = (iy, fy, rows, ix, fx)
+        if len(_LAYOUTS) > 64:
+            _LAYOUTS.clear()
+        _LAYOUTS[key] = lay
+    return lay
+
+
+def _spread(a, lay):
+    """A canvas array (ch, cw) drawn over the output in a layout (_layout):
+    every output pixel takes its cell's value."""
+    iy, _, rows, ix, _ = lay
+    out = np.empty((a.shape[0], len(ix[0])), a.dtype)
+    for k, sel in enumerate(rows):
+        out[sel] = a[sel][:, ix[k]]
+    return out[iy]
+
+
+def _spread_rows(vals, lay):
+    """One output-wide row per slide (such as the layout's fx) drawn over
+    the output: each pixel takes the row of its canvas row's slide."""
+    iy, _, rows, _, _ = lay
+    ch = sum(len(sel) for sel in rows)
+    out = np.empty((ch, len(vals[0])), np.float32)
+    for k, sel in enumerate(rows):
+        out[sel] = vals[k]
+    return out[iy]
 
 
 def pebble_amount(res, canvas):
@@ -1060,67 +1157,106 @@ def pebble_amount(res, canvas):
     return t * t * (3.0 - 2.0 * t)
 
 
-def pebble_plane(res, canvas, amount, paper=False):
-    """The pebble shading over the output, as the share of each pixel's
-    ink that shows over the ground (0..255 for 0..1): in each canvas cell one
-    round pebble, its centre and size a little different from cell to cell
-    (a static draw), full where it faces the light (SAND["light"]), less
-    toward its rim, and the ground in the gaps between pebbles; then
-    `amount` of the way from flat (1) to that. With `paper` the ink is
-    dark, so it is full where the pebble faces away from the light, and
-    the side toward it catches the paper's light. uint8 (h, w), kept per
-    size, amount and side."""
+def _build_pebbles(res, canvas, amount, paper, back=False):
+    """The pebble shading (pebble_plane) for one size, amount, side and
+    layer, and what it shows on average: (plane, cover, shade)."""
     w, h = int(res[0]), int(res[1])
     cw, ch = int(canvas[0]), int(canvas[1])
-    key = (w, h, cw, ch, round(float(amount), 3), bool(paper))
-    plane = _PEBBLES.get(key)
-    if plane is None:
-        rng = np.random.default_rng(7)
-        jx, jy = rng.uniform(-0.2, 0.2, (2, ch, cw)).astype(np.float32)
-        # never past the cell's edge, so no pebble is cut straight
-        rad = np.minimum(rng.uniform(0.7, 1.0, (ch, cw)),
-                         1.0 - np.maximum(np.abs(jx), np.abs(jy)))
-        rad = rad.astype(np.float32)
+    lay = _layout(res, canvas, back)
+    rng = np.random.default_rng(8 if back else 7)
+    j = SAND["pebble_jitter"]
+    jx, jy = rng.uniform(-j, j, (2, ch, cw)).astype(np.float32)
+    # never past the cell's edge, so no pebble is cut straight
+    rad = np.minimum(rng.uniform(*SAND["pebble_r"], size=(ch, cw)),
+                     1.0 - np.maximum(np.abs(jx), np.abs(jy)))
+    rad = rad.astype(np.float32)
+    squash = rng.uniform(*SAND["pebble_squash"], size=(ch, cw))
+    squash = squash.astype(np.float32)
+    turn = rng.uniform(0.0, np.pi, (ch, cw))
+    cs, sn = np.cos(turn).astype(np.float32), np.sin(turn).astype(np.float32)
 
-        def up(a):
-            return cv2.resize(a, (w, h), interpolation=cv2.INTER_NEAREST)
+    fy, fx = lay[1], lay[4]
+    ux = _spread_rows(fx, lay) - _spread(jx, lay)
+    uy = fy[:, None] - _spread(jy, lay)
+    c, s = _spread(cs, lay), _spread(sn, lay)
+    r = _spread(rad, lay)
+    q = _spread(squash, lay)
+    # the pebble's own axes: `along` its long radius, `across` its short
+    along = (ux * c + uy * s) / r
+    across = (uy * c - ux * s) / (r * q)
+    r2 = along * along + across * across
+    # its surface's slope, back on the picture's axes, against the light
+    nx, ny = along * c - across * s, along * s + across * c
+    lx, ly = SAND["light"]
+    if paper:
+        lx, ly = -lx, -ly
+    z = np.sqrt(np.clip(1.0 - r2, 0.0, 1.0))
+    dome = np.clip(0.5 + 0.5 * z + 0.45 * (nx * lx + ny * ly), 0.0, 1.0)
+    # a soft edge about one output pixel wide (across the short radius)
+    px = max(float(h) / ch, 1.0)
+    edge = np.clip((1.0 - np.sqrt(r2)) * (0.5 * px * r * q) + 0.5, 0.0, 1.0)
+    a = float(amount)
+    plane = 1.0 - a * (1.0 - dome * edge)
+    cover = 1.0 - a * (1.0 - float(edge.mean()))
+    plane = np.clip(plane * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+    plane.setflags(write=False)
+    return plane, cover, float(plane.mean()) / 255.0 / cover
 
-        r = up(rad)
-        dx = (_cell_offsets(w, cw)[None, :] - up(jx)) / r
-        dy = (_cell_offsets(h, ch)[:, None] - up(jy)) / r
-        r2 = dx * dx + dy * dy
-        lx, ly = SAND["light"]
-        if paper:
-            lx, ly = -lx, -ly
-        z = np.sqrt(np.clip(1.0 - r2, 0.0, 1.0))
-        dome = np.clip(0.5 + 0.5 * z + 0.45 * (dx * lx + dy * ly), 0.0, 1.0)
-        # a soft edge about one output pixel wide
-        px = max(float(h) / ch, 1.0)
-        edge = np.clip((1.0 - np.sqrt(r2)) * (0.5 * px * r) + 0.5, 0.0, 1.0)
-        a = float(amount)
-        plane = 1.0 - a * (1.0 - dome * edge)
-        cover = 1.0 - a * (1.0 - float(edge.mean()))
-        plane = np.clip(plane * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
-        plane.setflags(write=False)
-        if len(_PEBBLES) > 8:
-            _PEBBLES.clear()
-            _PEBBLE_MEANS.clear()
-        _PEBBLES[key] = plane
-        _PEBBLE_MEANS[key[:5]] = (cover, float(plane.mean()) / 255.0 / cover)
-    return plane
 
-
+# Pebble planes, least recently used first. Each is the output's size in
+# bytes (2 MB at 1080p) and takes about 20 ms to build, so the cache holds
+# up to _PEBBLE_BUDGET bytes: at 1080p every gravel size of Grain (about
+# 26, two layers each, about 100 MB) on one side, so a Grain sweep, by
+# hand or by the left hand, builds each size once. At 4K it holds about 8
+# sizes.
+_PEBBLES = OrderedDict()
+_PEBBLE_BUDGET = 128 << 20
 _PEBBLE_MEANS = {}
 
 
-def pebble_mean(res, canvas, amount):
+def pebble_cache_clear():
+    """Forget every pebble plane and its means."""
+    _PEBBLES.clear()
+    _PEBBLE_MEANS.clear()
+
+
+def pebble_plane(res, canvas, amount, paper=False, back=False):
+    """The pebble shading over the output, as the share of each pixel's
+    ink that shows over the ground (0..255 for 0..1): in each canvas cell one
+    oval pebble, its centre, size, shape and angle different from cell to
+    cell (a static draw), each row of cells slid by its own part of a cell
+    (_layout), full where it faces the light (SAND["light"]), less toward
+    its rim, and the ground in the gaps between pebbles; then `amount` of
+    the way from flat (1) to that. With `paper` the ink is dark, so it is
+    full where the pebble faces away from the light, and the side toward
+    it catches the paper's light. `back` is the layer behind (_layout),
+    whose pebbles show in the front's gaps where the sand lies deep. uint8
+    (h, w), kept per size, amount, side and layer."""
+    key = (int(res[0]), int(res[1]), int(canvas[0]), int(canvas[1]),
+           round(float(amount), 3), bool(paper), bool(back))
+    plane = _PEBBLES.get(key)
+    if plane is not None:
+        _PEBBLES.move_to_end(key)
+        return plane
+    plane, cover, shade = _build_pebbles(res, canvas, amount, paper, back)
+    _PEBBLES[key] = plane
+    used = sum(p.nbytes for p in _PEBBLES.values())
+    while used > _PEBBLE_BUDGET and len(_PEBBLES) > 1:
+        used -= _PEBBLES.popitem(last=False)[1].nbytes
+    if len(_PEBBLE_MEANS) > 1024:
+        _PEBBLE_MEANS.clear()
+    _PEBBLE_MEANS[key] = (cover, shade)
+    return plane
+
+
+def pebble_mean(res, canvas, amount, paper=False):
     """What a grain drawn as a pebble (pebble_plane) shows of its ink on
     average: (cover, shade), the share of its cell the pebble covers and
     the mean shading inside it, both 0..1."""
     key = (int(res[0]), int(res[1]), int(canvas[0]), int(canvas[1]),
-           round(float(amount), 3))
+           round(float(amount), 3), bool(paper), False)
     if key not in _PEBBLE_MEANS:
-        pebble_plane(res, canvas, amount)
+        pebble_plane(res, canvas, amount, paper)
     return _PEBBLE_MEANS[key]
 
 
@@ -1130,12 +1266,14 @@ def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
     """The sand as an RGB uint8 picture at `res` (w, h).
 
     A grain sits wherever the static blue noise is under the density times
-    `fill`, on a canvas of `grain` output pixels a grain (canvas_size). The raking light from the density's slope lights one
-    side of a pile and shades the other, and each grain has its own static
-    brightness (tone_plane), so a pile deep enough to fill every pixel
-    still shows its grains. A grain a few pixels across or more is drawn as
-    a pebble (pebble_plane). `paper` (0..1) fades from `ink` on `ground`
-    to `paper_ink` on `paper_ground`.
+    `fill`, on a canvas of `grain` output pixels a grain (canvas_size). The
+    raking light from the density's slope lights one side of a pile and
+    shades the other, and each grain has its own static brightness
+    (tone_plane) under the brightest the colour table draws (ink_top), so
+    a pile deep enough to fill every pixel still shows its grains, on its
+    lit side too. A grain a few pixels across or more is drawn as a pebble
+    (pebble_plane). `paper` (0..1) fades from `ink` on `ground` to
+    `paper_ink` on `paper_ground`.
 
     `dance` (the plate's shake, SandField.shake, or None) makes the stray
     grains on a shaking plate jump: where it is over SAND["dance_from"], a
@@ -1154,18 +1292,28 @@ def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
     lit = 1.0 - np.float32(rake) * (gx * np.float32(lx) + gy * np.float32(ly))
     np.clip(lit, 0.35, 1.5, out=lit)
     p = float(np.clip(paper, 0.0, 1.0))
+    ink_c = (1.0 - p) * np.asarray(ink, np.float64) \
+        + p * np.asarray(paper_ink, np.float64)
+    gnd_c = (1.0 - p) * np.asarray(ground, np.float64) \
+        + p * np.asarray(paper_ground, np.float64)
     # on black the light brightens a grain; on paper it darkens the ink
     # where the light falls away (so relief reads both ways), blended
     # through the paper's fade so nothing switches mid-fade
-    # (at the paper end, 2 - lit: 0.5..1.65; SHADE_MAX clips the top)
+    # (at the paper end, 2 - lit: 0.5..1.65)
     shade = lit * np.float32(1.0 - 2.0 * p) + np.float32(2.0 * p)
+    # each grain's own tone (tone_plane) only darkens it, so the shade is
+    # raised by the tone's mean (an unclipped grain keeps its brightness on
+    # average) and held under the brightest the colour table draws before
+    # the tone goes on: a grain there is still a grain. Done on the grid,
+    # before the resize, where it is cheap
+    shade *= np.float32(1.0 / (1.0 - 0.25 * SAND["sparkle"]))
+    np.minimum(shade, np.float32(ink_top(ink_c, gnd_c)), out=shade)
     # pebbles show less of their ink than a square grain (the gaps between
-    # them, and their shading), so more of the canvas holds one and their
-    # ink is brighter, and the brightness stays
+    # them, and their shading), so more of the canvas holds one
     a = pebble_amount((w, h), (cw, ch)) if (cw, ch) != (w, h) else 0.0
     if a > 0.0:
-        cover, inside = pebble_mean((w, h), (cw, ch), a)
-        fill = fill / max(cover, 0.2)
+        cover, inside = pebble_mean((w, h), (cw, ch), a, paper=p >= 1.0)
+        fill = fill / max(cover * inside, 0.2)
     # the work at the canvas's size: the grain test and each grain's ink
     # amount (0..SHADE_MAX) as one byte, then a colour table
     # a canvas coarser than the grid averages it, so a line thinner than a
@@ -1173,7 +1321,9 @@ def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
     interp = cv2.INTER_AREA if ch < d.shape[0] else cv2.INTER_LINEAR
     dd = cv2.resize(d * np.float32(fill), (cw, ch), interpolation=interp)
     shade = cv2.resize(shade, (cw, ch), interpolation=interp)
-    shade *= tone_plane(cw, ch)
+    # gravel keeps the untoned shade for the sand between its pebbles
+    toned = cv2.multiply(shade, tone_plane(cw, ch, SAND["sparkle"]),
+                         dst=None if a > 0.0 else shade)
     plane = noise_plane(cw, ch)
     if dance is not None:
         lo, hi = SAND["dance_from"], SAND["dance_full"]
@@ -1187,45 +1337,39 @@ def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
             plane = np.where(noise_plane(cw, ch, turned=True) < share,
                              moved, plane)
     grains = cv2.compare(plane, dd, cv2.CMP_LT)          # 255 where a grain sits
-    # a pebble's shading darkens it on average (`inside`), so its ink is
-    # raised to match (up to SHADE_MAX)
-    boost = 1.0 / max(inside, 0.3) if a > 0.0 else 1.0
-    q = cv2.bitwise_and(cv2.convertScaleAbs(shade, alpha=255.0 * boost / SHADE_MAX),
+    q = cv2.bitwise_and(cv2.convertScaleAbs(toned, alpha=255.0 / SHADE_MAX),
                         grains)
-    ink_c = (1.0 - p) * np.asarray(ink, np.float64) \
-        + p * np.asarray(paper_ink, np.float64)
-    gnd_c = (1.0 - p) * np.asarray(ground, np.float64) \
-        + p * np.asarray(paper_ground, np.float64)
-    if (cw, ch) != (w, h):
-        q = cv2.resize(q, (w, h), interpolation=cv2.INTER_NEAREST)
     k = np.arange(256, dtype=np.float64)[:, None] * (SHADE_MAX / 255.0)
     lut = np.clip(gnd_c[None, :] + (ink_c - gnd_c)[None, :] * k, 0.0, 255.0)
+    lut = lut.astype(np.uint8)[:, None, :]
     if a <= 0.0:
-        return cv2.LUT(cv2.merge([q, q, q]), lut.astype(np.uint8)[:, None, :])
-    wt = pebble_plane((w, h), (cw, ch), a, paper=p >= 1.0)
-    if 0.0 < p < 1.0:
-        # mid-fade, between the two sides' shading
-        wt = cv2.addWeighted(pebble_plane((w, h), (cw, ch), a), 1.0 - p,
-                             pebble_plane((w, h), (cw, ch), a, True), p, 0.0)
+        if (cw, ch) != (w, h):
+            q = cv2.resize(q, (w, h), interpolation=cv2.INTER_NEAREST)
+        return cv2.LUT(cv2.merge([q, q, q]), lut)
+    lay = _layout((w, h), (cw, ch))
+
+    def pebbles(back):
+        if 0.0 < p < 1.0:
+            # mid-fade, between the two sides' shading
+            return cv2.addWeighted(
+                pebble_plane((w, h), (cw, ch), a, False, back), 1.0 - p,
+                pebble_plane((w, h), (cw, ch), a, True, back), p, 0.0)
+        return pebble_plane((w, h), (cw, ch), a, p >= 1.0, back)
+
+    # each pebble shows its share of its grain's ink
+    q = cv2.multiply(_spread(q, lay), pebbles(False), scale=1.0 / 255.0)
     # where the sand is deeper than one layer (more than a grain a cell)
-    # the pebbles pack: the gaps between them fill with more pebbles' ink
-    over = np.clip(dd - np.float32(1.0), 0.0, 1.0)
-    packed = cv2.convertScaleAbs(over, alpha=255.0 * a * SAND["pack_fill"])
-    packed = cv2.resize(packed, (w, h), interpolation=cv2.INTER_NEAREST)
-    wt = cv2.max(wt, packed)
-    return _toward_ground(cv2.LUT(cv2.merge([q, q, q]),
-                                  lut.astype(np.uint8)[:, None, :]), gnd_c, wt)
-
-
-def _toward_ground(pic, ground, wt):
-    """`pic` (uint8 RGB) faded toward the flat colour `ground` by `wt`
-    (uint8, 255 keeps the pixel, 0 is the ground), channel by channel in
-    whole bytes: a pebble's rim and the gaps between pebbles, after the
-    colour table, so a lit pebble keeps its highlight."""
-    out = []
-    for c, g in zip(cv2.split(pic), ground):
-        g = int(round(float(g)))
-        up = cv2.multiply(cv2.subtract(c, g), wt, scale=1.0 / 255.0)
-        down = cv2.multiply(cv2.subtract(g, c), wt, scale=1.0 / 255.0)
-        out.append(cv2.subtract(cv2.add(up, g), down))
-    return cv2.merge(out)
+    # the pebbles pack: a layer behind shows in the gaps, carrying the
+    # pile's own ink (the shade without the grains' tones, drawn up
+    # smooth), up to SAND["pack_fill"] of it from SAND["pack_full"] grains
+    # a cell, and the sand between the back pebbles SAND["pack_floor"] of
+    # that
+    over = np.clip((dd - np.float32(1.0))
+                   * np.float32(1.0 / (SAND["pack_full"] - 1.0)), 0.0, 1.0)
+    if float(over.max()) > 0.0:
+        gap = cv2.convertScaleAbs(shade * over,
+                                  alpha=255.0 * SAND["pack_fill"] / SHADE_MAX)
+        gap = cv2.resize(gap, (w, h), interpolation=cv2.INTER_LINEAR)
+        back = cv2.max(pebbles(True), int(round(255.0 * SAND["pack_floor"])))
+        q = cv2.max(q, cv2.multiply(gap, back, scale=1.0 / 255.0))
+    return cv2.LUT(cv2.merge([q, q, q]), lut)
