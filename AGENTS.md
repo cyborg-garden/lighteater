@@ -58,11 +58,12 @@ modes rack into it):
 | `modes/particles.py` | Particles mode: engines, panel sections, `MATTES`, per-frame image |
 | `modes/dithergirl.py` | Dither mode: dithering as the primary image (§4.2)          |
 | `modes/physarum.py` | Physarum mode: video-driven slime mold, trail map as the image      |
-| `modes/lag.py`     | Lag mode (key `;`): each pixel shows the past by how much it moved; moving parts arrive late in colour ghosts |
-| `lag.py`           | Lag's table (`LAG`), shapes and the arithmetic its shaders keep (no GL) |
-| `lag_gl.py`        | `LagGL`: Lag's passes on its own context, with the history and flow units |
-| `lag_web.py`       | Lag's web layer: tracks moving parts (stable ids, fading boxes and lines) and draws them with OpenCV |
-| `lag_roots.py`     | Lag's roots (lines layer): tapering trees that grow from the tracked parts, then draw back |
+| `modes/lag.py`     | Afterself mode (key `;`, id `afterself`, once Lag): each pixel shows the past by how much it moved; moving parts arrive late in colour ghosts |
+| `lag.py`           | Afterself's table (`LAG`), shapes and the arithmetic its shaders keep (no GL) |
+| `lag_gl.py`        | `LagGL`: Afterself's passes on its own context, with the history and flow units |
+| `lag_web.py`       | Afterself's web layer (its default look): tracks moving parts (stable ids, fading boxes and lines) and draws them with OpenCV |
+| `lag_roots.py`     | Afterself's roots (lines layer): tapering trees that grow from the tracked parts, then draw back |
+| `renames.py`       | Old mode ids that still work after a rename (`lag` is `afterself`): mode lookups, `lag.*` ids, cues, recipes, saved looks |
 | `modes/sand.py`    | Sand mode (key `n`): still bodies gather sand, motion and sound ring the plate into figures; the music's pitch and the motion pick the figure |
 | `physarum.py`      | `PhysarumField` — Jones-model mold; matte-blended params, luma food |
 | `modes/chrome.py`  | Chrome mode (key `u`): the performer poured as liquid metal; GPU only, it refuses to start without one |

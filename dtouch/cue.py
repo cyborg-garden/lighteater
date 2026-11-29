@@ -41,6 +41,8 @@ import math
 from dataclasses import dataclass
 from typing import Any, List
 
+from . import renames
+
 KINDS = ("set", "ramp", "look", "mode", "do")
 _EXTRA = {"at", "over", "glide", "note"}
 MAX_CUES = 5000
@@ -100,6 +102,8 @@ def _parse_one(i, raw) -> Cue:
                            '{"physarum.gain": 1.8}' % (i, kind))
         if not all(isinstance(k, str) for k in value):
             raise CueError("cue %d: parameter ids are strings" % i)
+        # a renamed mode's old ids (lag.depth) read as the new ones
+        value = {renames.scoped(k): v for k, v in value.items()}
         if kind == "ramp":
             if "over" not in raw:
                 raise CueError("cue %d: ramp needs over (seconds)" % i)
@@ -110,6 +114,10 @@ def _parse_one(i, raw) -> Cue:
         if not isinstance(value, str) or not value.strip():
             raise CueError("cue %d: %s takes a name" % (i, kind))
         value = value.strip()
+        if kind == "mode":
+            value = renames.mode_id(value)
+        elif kind == "do":
+            value = renames.scoped(value)
     if kind != "ramp" and "over" in raw:
         raise CueError("cue %d: over belongs to ramp" % i)
     if kind != "set" and "glide" in raw:

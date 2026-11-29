@@ -34,14 +34,14 @@
    "riemersma still": "dithergirl/riemersma-still.jpg",
    "stream-safe": "dithergirl/stream-safe.jpg"
   },
-  "lag": {
-   "late self": "lag/late-self.jpg",
-   "liquid chrome": "lag/liquid-chrome.jpg",
-   "only now": "lag/only-now.jpg",
-   "roots": "lag/roots.jpg",
-   "slit rows": "lag/slit-rows.jpg",
-   "time tiles": "lag/time-tiles.jpg",
-   "tracking web": "lag/tracking-web.jpg"
+  "afterself": {
+   "late self": "afterself/late-self.jpg",
+   "liquid chrome": "afterself/liquid-chrome.jpg",
+   "only now": "afterself/only-now.jpg",
+   "roots": "afterself/roots.jpg",
+   "slit rows": "afterself/slit-rows.jpg",
+   "time tiles": "afterself/time-tiles.jpg",
+   "tracking web": "afterself/tracking-web.jpg"
   },
   "particles": {
    "abstract": "particles/abstract.jpg",

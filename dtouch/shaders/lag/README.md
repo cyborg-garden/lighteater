@@ -1,6 +1,6 @@
 # lag shaders: shared with the browser
 
-Lag: every pixel looks a different distance into the past. A still body is
+Afterself (the mode once called Lag; its files keep the lag name): every pixel looks a different distance into the past. A still body is
 live; whatever moves arrives late, dimmer and cooler the older it is.
 The single source of truth for the Python host (`dtouch/lag_gl.py`,
 moderngl, GL 3.3 core) and for a WebGL2 page, which would vendor this

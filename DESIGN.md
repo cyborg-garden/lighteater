@@ -569,8 +569,8 @@ lowercase; an uppercase-only table would silently demand Shift).
 | `y` | `chrome.fold` (Chrome): fold off / 2 / 4, cross-faded; takes the shared budget | toast |
 | `x` | `physarum.swap` (Physarum) — body/field points trade places | toast |
 | `b` / `w` | `physarum.burst` / `physarum.wave` (Physarum) — pour agents on the subject / radial ripple | toast |
-| `;` | `mode.lag` (every letter is taken; `t` hands back) | boot card + center flash |
-| `h` / `f` | `lag.shape` / `lag.flip` (Lag): smooth, tiles, rows / the still room lags instead; both take the flash budget | toast |
+| `;` | `mode.afterself` (every letter is taken; `t` hands back) | boot card + center flash |
+| `h` / `f` | `afterself.shape` / `afterself.flip` (Afterself): smooth, tiles, rows / the still room lags instead; both take the flash budget | toast |
 | `k` / `y` | `sand.paper` / `sand.fold` (Sand): black sand on paper, fading over 0.3 s and flipping at most once per 0.5 s / mirror fold off, 2, 4 | toast |
 | `g` | `layer.glitch` (rack) | toast |
 | `Space` | `output.blackout` toggle (recorded too; UI responsive) | toast + amber corner tick while armed |

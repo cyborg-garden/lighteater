@@ -276,19 +276,22 @@ def test_roots_are_few_and_need_a_shown_part():
 
 # ----- the mode (GPU) -------------------------------------------------------
 
-def test_the_first_looks_keep_their_picture_and_add_layer_looks():
-    """The four first looks are as they were, with no layer; then one look
-    a layer, and no look that stacks them."""
+def test_the_web_leads_then_the_plain_looks_then_the_other_layers():
+    """The mode lands on the tracking web; the four plain looks follow as
+    they were, with no layer; then chrome and roots. One look a layer, and
+    no look that stacks them."""
     b = LagMode.BUILTIN
+    assert list(b)[0] == "tracking web" and b["tracking web"]["layer"] == "web"
     old = {"time tiles": (1.4, 0.2, "tiles", False), "late self": (1.4, 0.15, "smooth", False),
            "only now": (1.0, 0.15, "smooth", True), "slit rows": (1.2, 0.5, "rows", False)}
     for name, (depth, prism, shape, flip) in old.items():
         cfg = b[name]
         assert (cfg["depth"], cfg["prism"], cfg["shape"], cfg["flip"]) == (depth, prism, shape, flip)
         assert cfg["layer"] == "none", name
-    assert list(b)[:4] == list(old)
+    assert list(b)[1:5] == list(old)
     assert LAYER_OPTIONS[0] == "none" and set(LAYER_OPTIONS[1:]) == set(LAYERS)
-    assert sorted(c["layer"] for c in list(b.values())[4:]) == sorted(LAYERS)
+    layered = [c["layer"] for c in b.values() if c["layer"] != "none"]
+    assert sorted(layered) == sorted(LAYERS)
     assert len(b) <= 7
 
 

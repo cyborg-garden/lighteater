@@ -46,6 +46,8 @@ import math
 import os
 import re
 
+from . import renames
+
 ENV_DIRS = "LIGHTEATER_RECIPES"
 # The lead-in before the timeline: the mode switch takes the flash budget
 # and lands on the next frame, and a look recalled after it needs the same.
@@ -114,6 +116,7 @@ def validate(name, data):
         if not isinstance(v, str) or not v.strip():
             raise RecipeError("recipe %s: %s is missing" % (name, key))
         out[key] = " ".join(v.split())
+    out["mode"] = renames.mode_id(out["mode"])       # a renamed mode's old id
     look = data.get("look")
     if look is not None and (not isinstance(look, str) or not look.strip()):
         raise RecipeError("recipe %s: look is a look's name" % name)

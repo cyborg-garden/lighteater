@@ -193,7 +193,7 @@ def test_cover_crop_keeps_the_middle():
 # ----- the mode recipe ------------------------------------------------------
 
 def test_registered_on_semicolon_with_keys_that_collide_with_nothing():
-    assert LagMode in REGISTRY and mode_by_id("lag") is LagMode
+    assert LagMode in REGISTRY and mode_by_id("afterself") is LagMode
     keys = [getattr(m, "key", m.id[:1]) for m in REGISTRY]
     assert LagMode.key == ";" and len(keys) == len(set(keys))
     assert ord(";") in AUTO_RELEASE_KEYS
@@ -206,9 +206,10 @@ def test_registered_on_semicolon_with_keys_that_collide_with_nothing():
 
 def test_looks_land_on_the_default_and_stay_in_range():
     names = list(LagMode.BUILTIN)
-    assert 2 <= len(names) <= 7          # four plain, then one per layer
-    assert LagMode().safe_look() == names[0] == "time tiles"
-    assert LagMode.DEFAULTS == LagMode.BUILTIN["time tiles"]
+    assert 2 <= len(names) <= 7          # the web, four plain, chrome, roots
+    assert LagMode().safe_look() == names[0] == "tracking web"
+    assert LagMode.DEFAULTS == LagMode.BUILTIN["tracking web"]
+    assert LagMode.DEFAULTS["layer"] == "web"
     assert {cfg["shape"] for cfg in LagMode.BUILTIN.values()} <= set(SHAPES)
 
 
@@ -220,10 +221,10 @@ def test_panel_has_five_knobs_and_says_how_it_differs():
              if getattr(w, "attr", "").startswith("lg_")]
     assert [w.label for w in knobs] == ["Depth", "Spread", "shape", "Flip", "layer"]
     assert [w.hand for w in knobs[:2]] == ["R", "L"]
-    # every knob sits inside a section, the five in LAG
+    # every knob sits inside a section, the five in AFTERSELF
     spec = m.panel_spec()
     assert all(isinstance(sec, Section) for sec in spec)
-    lag = next(sec for sec in spec if sec.title == "LAG")
+    lag = next(sec for sec in spec if sec.title == "AFTERSELF")
     assert [w.label for w in lag.widgets] == ["Depth", "Spread", "shape", "Flip", "layer"]
     doc = sys.modules[LagMode.__module__].__doc__
     assert "long exposure" in doc and "Echo" in doc and "BLEND" in doc
@@ -263,8 +264,8 @@ def test_the_launcher_boots_lag(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["run.py", "--mode", "lag"])
     run.main()
     assert isinstance(made["mode"], LagMode)
-    assert run.MODE_ARG["lag"] == "lag"
-    assert run.preset_owners("time tiles") == ["lag"]
+    assert run.MODE_ARG["afterself"] == "afterself"
+    assert run.preset_owners("time tiles") == ["afterself"]
 
 
 # ----- 1. still means live --------------------------------------------------
