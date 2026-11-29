@@ -270,7 +270,8 @@ Moving parts arrive late, in colour ghosts; still parts stay live.
 Sand on a ringing plate: a still body gathers sand, motion and sound ring
 the plate into figures.
 
-- How hard the plate rings: `sand.ring`. Grain size: `sand.grain`.
+- How hard the plate rings: `sand.ring`. Grain size in pixels:
+  `sand.grain`, 1 fine sand to 8 coarse gravel.
 - `sand.plate` is `square` or `round`; `sand.paper on` is black sand on
   paper; `sand.fold` mirrors it.
 - With `global.audio` on, the music's pitch picks the figure too.

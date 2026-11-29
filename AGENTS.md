@@ -46,7 +46,7 @@ small, composable operator — the "node graph as code":
 | `hands_model.py`   | the one explicit fetch of the hand model (`lighteater hands-model`) |
 | `chrome.py`        | Chrome's tables (constants, metals, looks) and its CPU maths: body source, seam, fold fade, exposure |
 | `chrome_gl.py`     | `ChromeGL`: the chrome passes in `shaders/chrome/` on one moderngl context, with its own flow unit |
-| `sand.py`          | `SandField`: sand on a vibrating plate; a mass-conserving flux step, square and round Chladni plates, the body basin, the grain render |
+| `sand.py`          | `SandField`: sand on a vibrating plate; a mass-conserving flux step on a 640x360 grid, square and round Chladni plates, the body basin, the grain render (a pixel a grain up to pebbles) |
 
 The instrument on top of those operators (DESIGN.md §2 — the shell owns the show,
 modes rack into it):
