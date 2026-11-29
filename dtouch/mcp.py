@@ -52,6 +52,7 @@ import time
 
 from . import assist
 from . import recipes as _recipes
+from . import renames
 from . import session as _session
 
 PROTOCOL_VERSION = "2026-07-28"
@@ -869,7 +870,8 @@ class Tools:
                 {"type": "text", "text": status_words(st)}], False
 
     def tool_describe(self, args, cancelled):
-        mode, find = args.get("mode"), args.get("find")
+        # an old mode id (dtouch.renames) reads as the mode it names now
+        mode, find = renames.mode_id(args.get("mode")), args.get("find")
         found, _ = _recipes.load_all()
         try:
             d = self.inst.call("GET", "/describe", pid=args.get("session"))
@@ -1051,7 +1053,7 @@ class Tools:
 
     def tool_recipes(self, args, cancelled):
         found, problems = _recipes.load_all()
-        want = args.get("mode")
+        want = renames.mode_id(args.get("mode"))
         rows = [r for r in found.values() if not want or r["mode"] == want]
         if not rows:
             modes = sorted({r["mode"] for r in found.values()})
