@@ -19,7 +19,9 @@
 // lands it in, while each block's alpha keeps its own timer. With
 // u_smooth = 1 each pixel is dragged by the block drags blended between the
 // four block centres around it, by whole-pixel weights, rounded half up by
-// integer division (dtouch/mosh.py smooth_drags).
+// integer division (dtouch/mosh.py smooth_drags). With u_blockBleed = 1
+// the bleed ranks whole blocks instead of streaks: a moving block shows the
+// live picture on all its pixels on the same frame, frayed like the rest.
 // Texel space throughout: row 0 is the image top, as uploaded. Kept inside
 // GLSL 3.30 and ES 3.00 (tests/test_mosh.py lints it).
 uniform sampler2D u_bent;    // this frame's picture (RGBA8)
@@ -43,6 +45,7 @@ uniform int u_dash;          // output pixels: a bleed streak's length
 uniform int u_ragged;        // output pixels the grid frays; 0 keeps it crisp
 uniform int u_cell;          // output pixels: one fray offset's cell
 uniform int u_smooth;        // 1: drags blend between block centres
+uniform int u_blockBleed;    // 1: the bleed ranks whole blocks, not streaks
 layout(location = 0) out vec4 o;
 
 float hash(vec3 p) {
@@ -52,9 +55,10 @@ float hash(vec3 p) {
 }
 
 // A pixel's bleed rank, 0..255: its streak's hash (dtouch/mosh.py
-// pixel_hash), in uint arithmetic that wraps as numpy's uint32 does.
-uint rank(ivec2 p) {
-  uint d = uint(u_dash);
+// pixel_hash), in uint arithmetic that wraps as numpy's uint32 does. A
+// block's rank is the same hash over the block grid with streaks of 1.
+uint rank(ivec2 p, int dash) {
+  uint d = uint(dash);
   uint s = uint(p.y) * 37u;            // the row's shift, s mod d, without %
   uint x = (uint(p.x) + s - (s / d) * d) / d;
   uint v = (x * 0x8DA6B343u) ^ (uint(p.y) * 0xD8163841u);
@@ -173,9 +177,11 @@ void main() {
   bool healed;
   block_state(b, v, moving, t, healed);
   int own = t;                         // this block's timer, kept in alpha
+  ivec2 drawn = b;                     // the block that draws this pixel
   if (u_ragged > 0) {
     ivec2 f = clamp(p + fray(p), ivec2(0), u_size - 1) / u_block;
     if (f != b) block_state(f, v, moving, t, healed);
+    drawn = f;
   }
 
   if (u_smooth != 0) v = smooth_drag(p);
@@ -187,7 +193,8 @@ void main() {
     rgb = texelFetch(u_prev, q, 0).rgb;
     if (moving && u_bleed > 0) {
       uint off = (uint(u_salt) * 157u) & 255u;
-      if (int((rank(p) - off) & 255u) < u_bleed) rgb = live.rgb;
+      uint r = u_blockBleed != 0 ? rank(drawn, 1) : rank(p, u_dash);
+      if (int((r - off) & 255u) < u_bleed) rgb = live.rgb;
     }
   }
   o = vec4(rgb, float(own) / 255.0);

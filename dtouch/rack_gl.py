@@ -269,6 +269,7 @@ class SignalRackGL:
         p["u_ragged"].value = int(mp.ragged)
         p["u_cell"].value = int(mp.cell)
         p["u_smooth"].value = int(bool(mp.smooth))
+        p["u_blockBleed"].value = int(bool(mp.block_bleed))
         src_tex.use(0)
         self.tex_flow.use(2)
         fresh = (mp.fresh or self._mosh_seq != mp.seq - 1

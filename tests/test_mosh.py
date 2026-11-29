@@ -678,9 +678,10 @@ def test_mosh_adds_no_flash(mode_id, tmp_path, monkeypatch):
 
 def test_physarum_asks_for_a_soft_tear_and_bender_a_crisp_one(tmp_path, monkeypatch):
     """A soft picture (Physarum's veins) tears with frayed edges, a
-    smooth drag and no bleed: a scatter of live pixels through thin veins
-    reads as grey speckle, so the veins bend along the motion instead.
-    Circuit Bender and Dither keep the crisp grid and its bleed."""
+    smooth drag and no per-pixel bleed: a scatter of live pixels through
+    thin veins reads as grey speckle, so the veins bend along the motion
+    instead, and a moving block bleeds whole (block_bleed). Circuit
+    Bender and Dither keep the crisp grid and its per-pixel bleed."""
     scene = DancerScene(cam=DANCER_CAM)
     frames = [scene.frame(i * DT) for i in range(4)]
     plans = {}
@@ -701,7 +702,36 @@ def test_physarum_asks_for_a_soft_tear_and_bender_a_crisp_one(tmp_path, monkeypa
     assert crisp.ragged == 0 and plans["dithergirl"].ragged == 0
     assert soft.ragged == soft.block and soft.cell == max(1, soft.block // 4)
     assert not crisp.smooth and not plans["dithergirl"].smooth
-    assert soft.smooth and soft.bleed == 0 and crisp.bleed > 0
+    assert soft.smooth and crisp.bleed > 0
+    assert soft.block_bleed and soft.bleed > 0
+    assert not crisp.block_bleed and not plans["dithergirl"].block_bleed
+
+
+def test_physarum_torn_patches_keep_refreshing_while_the_dancer_moves(tmp_path,
+                                                                     monkeypatch):
+    """Five seconds of a dancer who never stops over Physarum's soft tear:
+    no torn patch freezes. Every pixel MOSH tore shows the live mold again
+    within a bounded time, the moving ones by their whole-block bleed and
+    the still ones by Hold, so no flat dead patch stays while the dancer
+    keeps moving there. Before the block bleed, blocks under the dancer
+    stayed torn for the whole run."""
+    scene = DancerScene(cam=DANCER_CAM)
+    frames = [scene.frame(i * DT) for i in range(150)]
+    off = _host_run("physarum", frames, tmp_path, monkeypatch, ui={"mosh_idx": 0})
+    on = _host_run("physarum", frames, tmp_path, monkeypatch, ui={"mosh_idx": 1})
+    stale = np.zeros(off[0].shape[:2], np.int32)
+    worst = np.zeros_like(stale)
+    torn_any = 0.0
+    for a, b in zip(off, on):
+        torn = np.abs(a.astype(np.int16) - b.astype(np.int16)).sum(-1) > 30
+        torn_any = max(torn_any, float(torn.mean()))
+        stale = np.where(torn, stale + 1, 0)
+        worst = np.maximum(worst, stale)
+    assert torn_any > 0.05, torn_any                  # MOSH really tore the mold
+    # the slowest a still block heals (Hold + its spread), plus a margin
+    bound = int(MO.TICK_HZ * (MO.DEFAULT_HOLD + MO.SPREAD_S)) + 15
+    frozen = float((worst > bound).mean())
+    assert frozen < 0.002, (frozen, int(worst.max()), bound)
 
 
 def test_dither_stays_two_tone_with_mosh_on(tmp_path, monkeypatch):
@@ -914,7 +944,7 @@ def test_mosh_frag_stays_inside_glsl_es_300():
 
 def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
               freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1,
-              ragged=0, cell=1, smooth=False):
+              ragged=0, cell=1, smooth=False, block_bleed=False):
     from dtouch.rack_gl import load_rack_shader
     h, w = live.shape[:2]
     fh, fw = flow.shape[:2]
@@ -941,7 +971,8 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
                     ("u_freeze", int(bool(freeze))), ("u_wipe", tuple(map(float, wp))),
                     ("u_bleed", int(bleed)), ("u_salt", int(salt) & 0xFFFF),
                     ("u_dash", int(dash)), ("u_ragged", int(ragged)),
-                    ("u_cell", int(cell)), ("u_smooth", int(bool(smooth)))):
+                    ("u_cell", int(cell)), ("u_smooth", int(bool(smooth))),
+                    ("u_blockBleed", int(bool(block_bleed)))):
         assert name in prog, name
         prog[name].value = v
     tri = ctx.buffer(np.array([-1, -1, 3, -1, -1, 3], np.float32).tobytes())
@@ -959,25 +990,30 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
 
 
 @pytest.mark.parametrize("block,melt,hold,ticks,freeze,wipe,bleed,reach,salt,dash,"
-                         "ragged,cell,smooth", [
-    (16, 1.2, 1.5, 1, False, None, 0, 1, 0, 1, 0, 1, False),
+                         "ragged,cell,smooth,block_bleed", [
+    (16, 1.2, 1.5, 1, False, None, 0, 1, 0, 1, 0, 1, False, False),
     (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30), 2, 7, 1, 0, 1,
-     False),
-    (32, 0.2, 6.0, 0, True, None, 200, 1, 65535, 5, 0, 1, False),
-    (13, 3.0, 1.0, 1, False, None, 26, 2, 70001, 3, 0, 1, False),
-    (16, 1.5, 1.5, 1, False, None, 256, 1, 9, 1, 0, 1, False),
-    (12, 1.8, 1.5, 1, False, None, 60, 1, 31, 7, 0, 1, False),
-    (16, 2.2, 1.5, 1, False, (0.3, 0.4, 0.2), 60, 1, 5, 4, 16, 4, False),
-    (9, 2.9, 0.4, 2, False, None, 120, 2, 77, 3, 5, 2, False),
-    # the soft tear: frayed, smooth, no bleed; and smooth on its own
-    (16, 2.2, 1.5, 1, False, (0.3, 0.4, 0.2), 0, 1, 5, 4, 16, 4, True),
-    (9, 2.9, 0.4, 2, False, None, 0, 2, 77, 3, 9, 2, True),
-    (13, 1.4, 1.0, 1, False, None, 40, 1, 3, 2, 0, 1, True),
-    (32, 3.0, 6.0, 0, True, None, 0, 1, 11, 5, 32, 8, True),
+     False, False),
+    (32, 0.2, 6.0, 0, True, None, 200, 1, 65535, 5, 0, 1, False, False),
+    (13, 3.0, 1.0, 1, False, None, 26, 2, 70001, 3, 0, 1, False, False),
+    (16, 1.5, 1.5, 1, False, None, 256, 1, 9, 1, 0, 1, False, False),
+    (12, 1.8, 1.5, 1, False, None, 60, 1, 31, 7, 0, 1, False, False),
+    (16, 2.2, 1.5, 1, False, (0.3, 0.4, 0.2), 60, 1, 5, 4, 16, 4, False, False),
+    (9, 2.9, 0.4, 2, False, None, 120, 2, 77, 3, 5, 2, False, False),
+    # the soft tear: frayed, smooth, whole blocks bleeding; and smooth on
+    # its own
+    (16, 2.2, 1.5, 1, False, (0.3, 0.4, 0.2), 0, 1, 5, 4, 16, 4, True, False),
+    (9, 2.9, 0.4, 2, False, None, 0, 2, 77, 3, 9, 2, True, False),
+    (13, 1.4, 1.0, 1, False, None, 40, 1, 3, 2, 0, 1, True, False),
+    (32, 3.0, 6.0, 0, True, None, 0, 1, 11, 5, 32, 8, True, False),
+    (16, 2.2, 1.5, 1, False, (0.3, 0.4, 0.2), 10, 1, 5, 4, 16, 4, True, True),
+    (9, 2.9, 0.4, 2, False, None, 120, 2, 77, 3, 9, 2, True, True),
+    (13, 1.4, 1.0, 1, False, None, 90, 1, 3, 2, 0, 1, False, True),
 ])
 def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, ticks,
                                                     freeze, wipe, bleed, reach, salt,
-                                                    dash, ragged, cell, smooth):
+                                                    dash, ragged, cell, smooth,
+                                                    block_bleed):
     dt = 1 / 30
     rng = np.random.default_rng(block)
     w, h = 150, 86
@@ -992,10 +1028,10 @@ def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, t
     flow[np.any(np.abs(frac - 0.5) < 0.02, axis=-1)] *= np.float32(0.9)
     cpu, cpu_t = mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
                       freeze, wipe, bleed, reach, salt & 0xFFFF, dash, ragged, cell,
-                      smooth)
+                      smooth, block_bleed)
     gpu, gpu_t = _gpu_mosh(gl_ctx, prev, timer, live, flow, dt, ticks, melt, hold,
                            block, freeze, wipe, bleed, reach, salt, dash, ragged, cell,
-                           smooth)
+                           smooth, block_bleed)
     assert np.array_equal(gpu_t, cpu_t)
     assert np.array_equal(gpu, cpu)
     assert not np.array_equal(cpu, prev)

@@ -28,8 +28,12 @@ A mode with a soft picture (Physarum's veins) asks for a soft tear
 up to a block lands it in, so torn patches have frayed edges instead of
 box edges; each pixel is dragged by the block drags blended between the
 blocks' centres (smooth_drags), so a thin vein bends along the motion
-instead of breaking into a speck per fray cell; and it does not bleed,
-since live pixels scattered through thin veins read as grey speckle.
+instead of breaking into a speck per fray cell; and it bleeds whole
+blocks instead of pixels (SOFT_BLEED), since live pixels scattered
+through thin veins read as grey speckle: a moving block shows the live
+picture on a frame of its own, frayed like the rest, so a patch under a
+performer who never stops keeps rebuilding instead of dragging itself
+flat.
 Every pixel is either the live picture or the torn one, never a mix, so a
 two-tone mode (Dither) stays two-tone. Whole pixels, whole ticks, integer
 weights and an integer hash keep the backends exact.
@@ -62,6 +66,12 @@ STYLES = {
 }
 MIN_BLOCK = 4                 # output pixels: the finest a block gets
 DASH_ROWS = 30                # a bleed streak is the picture's height / this
+# A soft tear's bleed: the share of its moving blocks that show the live
+# picture whole in a 1/30 s frame. The frame's turn of the ranks
+# (bleed_offset) steps by a near-golden share of 256, so each block's turns
+# come round evenly: a moving block rebuilds about every 1 / this frames
+# and never waits much past twice that.
+SOFT_BLEED = 0.04
 SOFT_CELL = 4                 # a soft tear frays in cells of a block / this
 # smooth_drags adds this many blocks' worth of drag before its floor
 # division, so the division only ever sees a positive number; a drag is
@@ -327,7 +337,7 @@ def bleed_weight(bleed, dt):
 
 def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
          freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1,
-         ragged=0, cell=1, smooth=False):
+         ragged=0, cell=1, smooth=False, block_bleed=False):
     """One frame of MOSH. `prev` is the last torn picture and `live` this
     frame's picture (RGB uint8, h x w); `timer` (uint8, bh x bw) counts each
     block's still ticks; `flow` is the shared flow (uv per second, any grid
@@ -338,7 +348,9 @@ def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
     each pixel is drawn by the block its offset lands in, while each
     block's timer stays its own. `smooth` drags each pixel by the block
     drags blended between their centres (smooth_drags) instead of by its
-    block's own.
+    block's own. `block_bleed` ranks whole blocks (pixel_hash of the block
+    grid) instead of streaks, so a moving block bleeds all its pixels on
+    the same frame.
 
     Each block takes the longest drag within `reach` blocks (mosh_reach)
     and moves when any of those blocks' centres moves. A moving block starts
@@ -387,7 +399,13 @@ def mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
     else:
         out = prev.copy()
     bleeding = moving & ~healed
-    if bleed > 0 and bleeding.any():
+    if block_bleed and bleed > 0 and bleeding.any():
+        if bleed < 256:
+            turned = pixel_hash(bh, bw, 1) - np.uint8(bleed_offset(salt))
+            bleeding = bleeding & (turned < bleed)
+        if bleeding.any():
+            cv2.copyTo(live, px(bleeding.astype(np.uint8)), out)
+    elif bleed > 0 and bleeding.any():
         # only the rows of blocks that bleed
         rows = np.flatnonzero(bleeding.any(axis=1))
         y0 = max(0, rows[0] * block - ragged)
@@ -460,6 +478,7 @@ class MoshPlan:
     ragged: int = 0                # output pixels the grid frays (0: crisp)
     cell: int = 1                  # output pixels: one fray offset's cell
     smooth: bool = False           # drags blended between block centres
+    block_bleed: bool = False      # the bleed ranks whole blocks, not streaks
 
 
 class RackMosh:
@@ -531,7 +550,8 @@ class RackMosh:
              freeze=False, wipe=None, soft=False):
         """Read the camera once (cropped to the output's aspect) and return
         this frame's MoshPlan for an `out_w` x `out_h` picture. `soft` asks
-        for a soft tear: frayed edges, smooth drags and no bleed."""
+        for a soft tear: frayed edges, smooth drags and whole blocks
+        bleeding (SOFT_BLEED) instead of pixels."""
         dt = clamp_dt(dt)
         s = style_of(style)
         luma = flow_luma(cover_crop(camera_bgr, out_w / out_h))
@@ -555,12 +575,12 @@ class RackMosh:
                         dt=dt, ticks=ticks,
                         melt=float(np.clip(melt, *MELT)) * float(s["melt"]),
                         hold=float(np.clip(hold, *HOLD)), block=block, reach=reach,
-                        bleed=0 if soft else bleed_weight(s["bleed"], dt),
+                        bleed=bleed_weight(SOFT_BLEED if soft else s["bleed"], dt),
                         freeze=bool(freeze), wipe=wipe,
                         dash=max(1, int(round(out_h / float(DASH_ROWS)))),
                         ragged=block if soft else 0,
                         cell=max(1, block // SOFT_CELL) if soft else 1,
-                        smooth=bool(soft))
+                        smooth=bool(soft), block_bleed=bool(soft))
 
     def handoff(self, seq, block):
         """The numpy backend's torn picture and block timers, (rgb, timer),
@@ -606,7 +626,7 @@ class RackMosh:
                                plan.ticks, plan.melt, plan.hold, plan.block,
                                plan.freeze, plan.wipe, plan.bleed, plan.reach,
                                plan.seq, plan.dash, plan.ragged, plan.cell,
-                               plan.smooth)
+                               plan.smooth, plan.block_bleed)
         self.prev = out
         self.last_seq, self.block = plan.seq, plan.block
         return out

@@ -334,8 +334,9 @@ class PhysarumMode:
     accepts_still = False
     blurb = "slime-mold veins\neat the light"
     # the SIGNAL rack's MOSH tears this soft picture with frayed edges and
-    # smooth drags, without a bleed (dtouch.mosh), so the veins bend along
-    # the motion instead of breaking into speckle
+    # smooth drags, bleeding whole blocks instead of pixels (dtouch.mosh),
+    # so the veins bend along the motion instead of breaking into speckle
+    # and a patch under a moving performer keeps rebuilding
     MOSH_SOFT = True
     # the commands as data, name -> (key, help); see ParticlesMode.COMMAND_HELP
     COMMAND_HELP = {
