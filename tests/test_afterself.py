@@ -114,6 +114,21 @@ def test_a_state_file_that_last_ran_lag_resumes_afterself(tmp_path):
     assert ControlCore(host)._mode_class("Afterself") is LagMode
 
 
+@pytest.mark.parametrize("saved", ["lag", "afterself"])
+def test_a_state_file_that_last_ran_lag_keeps_its_look(tmp_path, saved):
+    """The boot runs the Host itself: the saved look comes back under the
+    old mode id as well as the new one."""
+    from test_dithergirl import SyntheticSource
+    state = tmp_path / "s.json"
+    state.write_text(json.dumps({"mode": saved, "preset": "roots"}))
+    host = Host(None, source=SyntheticSource(), res=(96, 54), show=False,
+                preset=None, max_frames=1,
+                presets_path=str(tmp_path / "p.json"), state_path=str(state))
+    host.run()
+    assert host.mode.id == "afterself"
+    assert host.ui.preset_name == "roots"
+
+
 def test_describe_names_afterself_and_its_ids(tmp_path):
     host = Host(None, show=False, presets_path=str(tmp_path / "p.json"),
                 state_path=str(tmp_path / "s.json"))

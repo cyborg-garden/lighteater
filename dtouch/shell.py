@@ -46,6 +46,7 @@ from .panelspec import (Cycle, Section, Slider, apply_look, capture_look,
                         display_fmt, look_writes, nudge_to, nudgeable,
                         visible)
 from . import presets as _presets
+from . import renames as _renames
 
 # Keys that release the autopilot. Anything that changes WHICH SCENE is on
 # screen: look recall and stepping, parameter selection and nudges, the
@@ -1959,7 +1960,8 @@ class Host:
             # crash-restart resume (DESIGN.md §6.4): state.json is the single
             # last-mode/last-preset authority (see dtouch.presets docstring)
             st = _presets.load_state(self.state_path)
-            if st.get("mode") in (None, mode.id):
+            # an old mode id (dtouch.renames) still owns the look it saved
+            if _renames.mode_id(st.get("mode")) in (None, mode.id):
                 preset = st.get("preset")
         if preset is None:
             preset = mode.safe_look()
