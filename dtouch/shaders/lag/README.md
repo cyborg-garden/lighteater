@@ -25,7 +25,8 @@ reads hands (`../hands/`) when the host has them.
 | `delay.frag` | the delay map D one frame on (240 x 135, slices). Needs `../hands/hands.glsl` in front |
 | `out.frag` | the picture at the output size; its alpha marks the late body. Needs `../history/history.glsl` in front |
 | `luma.frag` | the picture small (`lumaW` x `lumaH`): red its luminance, green the late body; `blur.frag` smooths both |
-| `ink.frag` | the chrome and lines layers over the picture: the late body as liquid metal; contour lines on the late body |
+| `drip.frag` | the chrome's drips one frame on, at the small picture's size (ping-pong, LINEAR): red the metal, green the metal times its age |
+| `ink.frag` | the chrome and lines layers over the picture: liquid metal on the late body's rim, glints inside, the drips; contour lines on the late body |
 | `lag.json` | `dtouch.lag.LAG`, the shapes and the looks, by `python -m dtouch.lag_looks` |
 
 ## Per frame
@@ -46,9 +47,10 @@ reads hands (`../hands/`) when the host has them.
 7. `out.frag` at the output size with `u_probe` 0, sampling D with its
    linear filter, into an RGBA target: the alpha marks the late body.
 8. With the lines or the chrome layer up: `luma.frag` from the picture
-   into the small two-channel target, then `blur.frag` across and down;
-   `ink.frag` from the picture into a second output-size target, which is
-   read back instead.
+   into the small two-channel target, then `blur.frag` across and down.
+   With the chrome up, `drip.frag` moves the drips one frame on (cleared
+   while the chrome is off). `ink.frag` from the picture into a second
+   output-size target, which is read back instead.
 9. With the web or the lines layer up, the host tracks the moving parts
    and draws on the read-back frame: the lines' roots
    (`dtouch/lag_roots.py`) and the web (`dtouch/lag_web.py`). Both are
@@ -98,7 +100,13 @@ reads hands (`../hands/`) when the host has them.
   from now (`apart`), times the past's share and `u_keep`: 0 on the
   unchanged room inside the lag, and 0 everywhere when the budget cuts
   the past. Small and blurred, it is on from `cover[0]`, fully by
-  `cover[1]`. The chrome draws only there.
+  `cover[1]`. The chrome draws only there and in its drips: fully on the
+  rim, where the mark still climbs by `chromeCore` a small texel, and only
+  its glints (`chromeInner`) inside, so the late body reads through.
+- **Drips dry.** Metal is laid down only on the late body's lower edges,
+  so a still room never drips. A drip falls, slows and spreads into a pool
+  by `dripAge[0]` and has dried by `dripAge[1]`; a trace under 0.004 is
+  dropped. Switching the chrome off clears them.
 - **Chrome keeps the light.** The metal's brightness is scaled
   `chromeKeepLight` of the way toward the late body's own blurred
   luminance over `chromeMean`, so pouring it in barely moves the frame's
@@ -129,8 +137,14 @@ history include's
 `luma.frag`: `u_pic` (the picture, LINEAR), `u_quarter` (a quarter of the
 target's texel, in uv).
 
-`ink.frag`: `u_pic`, `u_luma` (samplers), `u_chrome` (the chrome layer's
-strength), `u_cover`, `u_metal` (chromeDome, chromeRelief, chromeSlope),
+`drip.frag`: `u_prev`, `u_luma` (samplers), `u_cover`, `u_dt` (s, at most
+0.1), `u_fall` (dripFall), `u_age` (dripAge), `u_rate` (dripRate),
+`u_runners` (dripRunners), `u_level` (the chrome layer's strength).
+
+`ink.frag`: `u_pic`, `u_luma`, `u_drip` (samplers), `u_chrome` (the chrome
+layer's strength), `u_cover`, `u_metal` (chromeDome, chromeRelief,
+chromeSlope), `u_core` (chromeCore), `u_inner` (chromeInner), `u_dripLift`,
+`u_dripShow`, `u_contrast` (chromeContrast),
 `u_tint`, `u_filmA`, `u_filmB`, `u_drift` (the light's drift, cycles),
 `u_keepLight` (chromeKeepLight, chromeMean), `u_level` (the lines layer's
 strength), `u_lift`, `u_contours`, `u_phase` (the contours' drift),

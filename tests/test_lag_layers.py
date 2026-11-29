@@ -460,3 +460,50 @@ def test_switching_layers_crossfades_without_a_flash():
         m.stop()
     src = [_lum(_live(_big_mover(i))) for i in range(150)]
     assert _jumps(lums) <= _jumps(src), (_jumps(lums), _jumps(src))
+
+
+# ----- chrome drips ---------------------------------------------------------
+
+def test_chrome_drips_fall_below_a_moving_body_then_dry():
+    """Liquid metal leaves the late body's lower edge, runs down below it in
+    thin runners, and is gone within dripAge[1] seconds of the late body
+    catching up with a body that holds still. A still room never drips (the
+    still-room test above)."""
+    m, _ = _rig(lg_depth=1.4, lg_prism=0.0, lg_shape_idx=0, **_layers(chrome=True))
+    try:
+        for i in range(60):
+            m.step(_moving(i), None, DT)
+        wet = m.gl.drips()[..., 0]
+        held = _moving(59)
+        caught = None
+        for i in range(int(6.0 / DT)):
+            m.step(_noisy(held, 1000 + i), None, DT)
+            if caught is None and m.gl.delay().max() == 0.0:
+                caught = i
+            if caught is not None and (i - caught) * DT > LAG["dripAge"][1] + 0.1:
+                break
+        assert caught is not None, "the late body never caught up"
+        dry = m.gl.drips()[..., 0]
+    finally:
+        m.stop()
+    lh = wet.shape[0]
+    disc_bottom = int(lh * (0.55 + 1.0 / 6.0)) + 2      # _moving's disc, in drip rows
+    assert wet[disc_bottom:].max() > LAG["dripShow"][1], wet[disc_bottom:].max()
+    # thin runners, not a sheet: most columns below the disc stay dry
+    cols = (wet[disc_bottom:] > LAG["dripShow"][0]).any(axis=0)
+    assert 0 < cols.mean() < 0.6, cols.mean()
+    assert dry.max() == 0.0, dry.max()
+
+
+def test_switching_the_chrome_off_takes_its_drips_away():
+    m, host = _rig(lg_depth=1.4, lg_prism=0.0, lg_shape_idx=0, **_layers(chrome=True))
+    try:
+        for i in range(45):
+            m.step(_moving(i), None, DT)
+        assert m.gl.drips()[..., 0].max() > 0.0
+        host.ui.lg_layer_idx = LAYER_OPTIONS.index("none")
+        for i in range(45, 45 + int(LAG["layerTau"] / DT) + 2):
+            m.step(_moving(i), None, DT)
+        assert m.gl.drips()[..., 0].max() == 0.0
+    finally:
+        m.stop()

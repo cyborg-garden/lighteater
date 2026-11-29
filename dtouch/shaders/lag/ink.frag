@@ -2,12 +2,16 @@
 // The layers drawn over the finished picture: the chrome layer, then the
 // lines layer.
 // Chrome: on the late body (u_luma's green, out.frag's mark, small and
-// blurred), the picture turns to polished metal. Its height is a dome over
-// the late body's cover plus the picture's blurred luminance; its slope is
-// the normal, and the metal reflects a soft studio (a dark front, a sky
-// above, a sharp horizon, a key band, a dim floor) with a thin-film fringe
-// at its rim. The metal keeps most of the picture's light (u_keepLight),
-// so pouring it in barely moves the frame's brightness.
+// blurred), the picture turns to polished metal at the body's rim, where
+// the mark still climbs; its inside takes only the metal's glints, so the
+// late body reads through. The drips (drip.frag) are metal too. Its height
+// is a dome over the late body's cover plus the picture's blurred
+// luminance plus the drips; its slope is the normal, and the metal
+// reflects a soft studio (a dark front, a sky above, a sharp horizon, a
+// key band, a dim floor) with a thin-film fringe at its rim. The metal
+// keeps most of the picture's light (u_keepLight), so pouring it in barely
+// moves the frame's brightness, and u_contrast deepens its darks and
+// brightens its glints about that light.
 // Lines: the late body read as a surface (the picture's blurred
 // luminance, raised by u_lift inside the late body's outline) carries thin
 // contour lines, one per 1 / u_contours of height, drifting slowly. They
@@ -20,6 +24,7 @@ in vec2 v_uv;
 layout(location = 0) out vec4 o;
 uniform sampler2D u_pic;      // the picture, output size, RGB
 uniform sampler2D u_luma;     // r its luminance, g the late body; small, blurred
+uniform sampler2D u_drip;     // the chrome's drips (drip.frag): r amount, g age
 uniform float u_lift;         // height the late body adds
 uniform float u_contours;     // contour lines per unit of height
 uniform float u_phase;        // the contours' slow drift
@@ -28,6 +33,11 @@ uniform float u_level;        // the lines layer's strength, 0..1
 uniform float u_chrome;       // the chrome layer's strength, 0..1
 uniform vec2 u_cover;         // u_luma.g where the late body starts, is full
 uniform vec3 u_metal;         // the metal's dome, relief, slope
+uniform vec2 u_core;          // the mark's slope a small texel where the rim starts, is full
+uniform float u_inner;        // the metal's share on the late body's inside
+uniform float u_dripLift;     // the height a full drip adds
+uniform vec2 u_dripShow;      // drip amount where it starts to show, is full
+uniform float u_contrast;     // the metal's contrast about the picture's light
 uniform vec3 u_tint;          // the metal's colour
 uniform vec3 u_filmA;         // the thin film's warm colour
 uniform vec3 u_filmB;         // and its cool one
@@ -41,7 +51,8 @@ const float TAU = 6.2831853;
 
 float metalHeight(vec2 uv) {
   vec2 s = texture(u_luma, uv).rg;
-  return u_metal.x * smoothstep(0.0, 1.0, s.g) + u_metal.y * s.r;
+  return u_metal.x * smoothstep(0.0, 1.0, s.g) + u_metal.y * s.r
+       + u_dripLift * texture(u_drip, uv).r;
 }
 
 float band(float y, float at, float width) {
@@ -75,7 +86,9 @@ vec3 chromeAt(vec2 uv) {
   // keep the picture's light
   float own = texture(u_luma, uv).r;
   float k = mix(1.0, (own + 0.04) / (u_keepLight.y + 0.04), u_keepLight.x);
-  return clamp(col * clamp(k, 0.25, 2.5), 0.0, 1.0);
+  col *= clamp(k, 0.25, 2.5);
+  // deeper darks and brighter glints about the picture's own light
+  return clamp(vec3(own) + (col - vec3(own)) * u_contrast, 0.0, 1.0);
 }
 
 // 1 on a line of s (at its integers), about a pixel wide;
@@ -93,7 +106,22 @@ void main() {
   // the contours' derivatives first, in uniform control flow
   float contour = lineOf((shape.r + u_lift * body) * u_contours + u_phase);
   if (u_chrome > 0.0) {
-    pic = mix(pic, chromeAt(v_uv), u_chrome * body);
+    // the metal leads at the late body's edges; its inside keeps only a
+    // share, so the late body still reads through; a drip is metal too
+    vec3 metalCol = chromeAt(v_uv);
+    // the rim: where the late body's mark still climbs (its slope, per
+    // small texel), not its flat inside
+    vec2 lt = 1.0 / vec2(textureSize(u_luma, 0));
+    vec2 slope = vec2(texture(u_luma, v_uv + vec2(lt.x, 0.0)).g - texture(u_luma, v_uv - vec2(lt.x, 0.0)).g,
+                      texture(u_luma, v_uv + vec2(0.0, lt.y)).g - texture(u_luma, v_uv - vec2(0.0, lt.y)).g);
+    float rim = smoothstep(u_core.x, u_core.y, 0.5 * length(slope));
+    // inside, only the metal's glints: what it reflects brighter than the
+    // picture there, so the late body looks wet and still reads
+    float glint = smoothstep(0.15, 0.4, dot(metalCol - pic, vec3(0.2126, 0.7152, 0.0722)));
+    float metal = body * mix(u_inner * glint, 1.0, rim);
+    float drip = smoothstep(u_dripShow.x, u_dripShow.y, texture(u_drip, v_uv).r)
+               * (1.0 - 0.4 * body);
+    pic = mix(pic, metalCol, u_chrome * max(metal, drip));
   }
   float a = clamp(u_ink * contour * body, 0.0, 1.0) * u_level;
   float g = dot(pic, vec3(0.2126, 0.7152, 0.0722));

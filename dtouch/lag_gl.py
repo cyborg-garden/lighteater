@@ -21,8 +21,9 @@ Per frame, `render(frame_bgr, params, dt)`:
   7. the picture is drawn at the output size (out.frag), its alpha marking
      the late body (where the past that shows differs from now);
   8. with the lines or the chrome layer up: the picture is drawn small and
-     blurred (luma.frag, blur.frag: its luminance and the late body), and
-     the chrome and the lines' contours go over it (ink.frag);
+     blurred (luma.frag, blur.frag: its luminance and the late body), the
+     chrome's drips move one frame on (drip.frag), and the chrome and the
+     lines' contours go over it (ink.frag);
   9. the picture is read back; with the web or the lines layer up, the
      moving parts are tracked (dtouch.lag_web, from the fresh motion and
      the flow read back), the lines' roots grow from them
@@ -51,7 +52,7 @@ SHADERS_ROOT = os.path.join(os.path.dirname(__file__), "shaders")
 LAG_DIR = os.path.join(SHADERS_ROOT, "lag")
 GLSL_VERSION_LINE = "#version 330 core\n"
 FILES = ("quad.vert", "fresh.frag", "reduce.frag", "blur.frag", "delay.frag", "out.frag",
-         "luma.frag", "ink.frag")
+         "luma.frag", "drip.frag", "ink.frag")
 
 
 class LagGLUnavailable(RuntimeError):
@@ -174,6 +175,15 @@ class LagGL:
         self.luma = self._target(lsize, True, 2)
         self.luma_tmp = self._target(lsize, False, 2)
         self.luma_blur = self._target(lsize, True, 2)
+        self.p_drip = self._program(lag_source("drip.frag"))
+        self.drip_maps = [self._target(lsize, True, 2) for _ in range(2)]
+        self._clear_drips()
+        self._di = 0
+
+    def _clear_drips(self):
+        for _t, fbo in self.drip_maps:
+            fbo.clear(0.0, 0.0, 0.0, 0.0)
+        self._drips_on = False
 
     def _ensure_cam(self, w, h):
         if self._cam_size == (w, h):
@@ -319,6 +329,8 @@ class LagGL:
             self._set(prog, "u_keep", float(self.keep))
             self._draw(self.p_out, self.out_fbo, (ow, oh))
             final = self.out_fbo
+            if lv["chrome"] <= 0.0 and self._drips_on:
+                self._clear_drips()      # the chrome is off: its drips go with it
             if lv["lines"] > 0.0 or lv["chrome"] > 0.0:
                 final = self._ink(dt)
             fresh = None
@@ -387,11 +399,31 @@ class LagGL:
             self._set(prog, "u_src", 0)
             self._set(prog, "u_dir", d)
             self._draw(self.p_blur, fbo, tex.size)
+        # the chrome's drips, one frame on
+        if self.level["chrome"] > 0.0:
+            prev_t, _ = self.drip_maps[self._di]
+            nxt_t, nxt_fbo = self.drip_maps[1 - self._di]
+            prog = self.p_drip[0]
+            prev_t.use(0)
+            self.luma_blur[0].use(1)
+            self._set(prog, "u_prev", 0)
+            self._set(prog, "u_luma", 1)
+            self._set(prog, "u_cover", tuple(map(float, LAG["cover"])))
+            self._set(prog, "u_dt", min(dt, 0.1))
+            self._set(prog, "u_fall", LAG["dripFall"])
+            self._set(prog, "u_age", tuple(map(float, LAG["dripAge"])))
+            self._set(prog, "u_rate", LAG["dripRate"])
+            self._set(prog, "u_runners", LAG["dripRunners"])
+            self._set(prog, "u_level", float(self.level["chrome"]))
+            self._draw(self.p_drip, nxt_fbo, nxt_t.size)
+            self._di = 1 - self._di
+            self._drips_on = True
         # the chrome and the contours
         self._phase = (self._phase + dt * LAG["crawl"]) % 1.0
         prog = self.p_ink[0]
         for unit, (name, tex) in enumerate((("u_pic", self.out_tex),
-                                            ("u_luma", self.luma_blur[0]))):
+                                            ("u_luma", self.luma_blur[0]),
+                                            ("u_drip", self.drip_maps[self._di][0]))):
             tex.use(unit)
             self._set(prog, name, unit)
         self._set(prog, "u_lift", LAG["lift"])
@@ -402,6 +434,11 @@ class LagGL:
         self._set(prog, "u_chrome", float(self.level["chrome"]))
         self._set(prog, "u_cover", tuple(map(float, LAG["cover"])))
         self._set(prog, "u_metal", (LAG["chromeDome"], LAG["chromeRelief"], LAG["chromeSlope"]))
+        self._set(prog, "u_core", tuple(map(float, LAG["chromeCore"])))
+        self._set(prog, "u_inner", LAG["chromeInner"])
+        self._set(prog, "u_dripLift", LAG["dripLift"])
+        self._set(prog, "u_dripShow", tuple(map(float, LAG["dripShow"])))
+        self._set(prog, "u_contrast", LAG["chromeContrast"])
         self._set(prog, "u_tint", tuple(map(float, LAG["chromeTint"])))
         self._set(prog, "u_filmA", tuple(map(float, LAG["chromeFilmA"])))
         self._set(prog, "u_filmB", tuple(map(float, LAG["chromeFilmB"])))
@@ -421,13 +458,23 @@ class LagGL:
         return np.frombuffer(buf, np.float16).astype(np.float32).reshape(
             LAG["delayH"], LAG["delayW"])
 
+    def drips(self):
+        """The chrome's drips now: float32 (lumaH, lumaW, 2), metal and metal
+        times its age (s)."""
+        with self.ctx:
+            fbo = self.drip_maps[self._di][1]
+            buf = fbo.read(components=2, dtype="f2", alignment=1)
+        return np.frombuffer(buf, np.float16).astype(np.float32).reshape(
+            LAG["lumaH"], LAG["lumaW"], 2)
+
     def reset(self):
-        """Forget the past: history, flow and the delay map."""
+        """Forget the past: history, flow, the delay map and the drips."""
         with self.ctx:
             for _t, fbo in self.delay_maps:
                 fbo.clear(0.0, 0.0, 0.0, 0.0)
             self.hist.reset()
             self.flow.reset()
+            self._clear_drips()
         if self.web is not None:
             self.web.reset()
         if self.garden is not None:

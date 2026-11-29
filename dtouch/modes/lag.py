@@ -60,9 +60,10 @@ SHAPE_HELP = ("smooth: the moving limb lags. tiles: a moving body breaks "
               "into blocks of different moments. rows: into strips (H).")
 FLIP_HELP = ("While you move, the room sinks into a dim, cool past and you "
              "stay live in full colour (F).")
-LAYER_HELP = ("chrome: move and your late copies pour as liquid metal. "
-              "web: boxes on the moving parts, joined by fading lines. "
-              "lines: contours wrap your late copies, roots branch out.")
+LAYER_HELP = ("web: boxes on the moving parts, joined by fading lines. "
+              "chrome: the edges of your late copies turn to liquid metal "
+              "that drips. lines: contours wrap your late copies, roots "
+              "branch out.")
 
 # The Layer cycle, in the panel's order: none, then each of dtouch.lag.LAYERS.
 LAYER_OPTIONS = ("none", "chrome", "web", "lines")

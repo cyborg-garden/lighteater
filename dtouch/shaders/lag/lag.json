@@ -15,6 +15,11 @@
   "cellGain": 4.0,
   "cellsH": 9,
   "cellsW": 16,
+  "chromeContrast": 1.25,
+  "chromeCore": [
+   0.02,
+   0.06
+  ],
   "chromeDome": 0.6,
   "chromeDrift": 0.035,
   "chromeFilmA": [
@@ -27,6 +32,7 @@
    0.6,
    1.0
   ],
+  "chromeInner": 0.7,
   "chromeKeepLight": 0.75,
   "chromeMean": 0.32,
   "chromeRelief": 0.35,
@@ -51,6 +57,18 @@
   "delayH": 135,
   "delayW": 240,
   "depthMax": 2.0,
+  "dripAge": [
+   0.9,
+   1.6
+  ],
+  "dripFall": 0.35,
+  "dripLift": 0.25,
+  "dripRate": 6.0,
+  "dripRunners": 4.0,
+  "dripShow": [
+   0.05,
+   0.25
+  ],
   "fall": 0.75,
   "floorPercentile": 30.0,
   "grade": 0.6,
