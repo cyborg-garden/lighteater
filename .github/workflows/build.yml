@@ -22,15 +22,10 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch: {}
-  pull_request:
-    # the per-OS code lives in dtouch/ and its tests in tests/: a change
-    # there runs the Windows and Linux jobs too
-    paths:
-      - "packaging/**"
-      - "dtouch/**"
-      - "tests/**"
-      - ".github/workflows/build.yml"
-      - "pyproject.toml"
+  # every pull request starts a run; the `changes` job decides whether the
+  # builds go ahead. A `paths:` filter here would be checked against at most
+  # 300 changed files, and a larger pull request would then start no run.
+  pull_request: {}
 
 permissions:
   contents: read
@@ -40,7 +35,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # the per-OS code lives in dtouch/ and its tests in tests/: a change
+    # there runs the Windows and Linux jobs too
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.diff.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Does this change touch the app, its tests or packaging
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(git diff --name-only "$BASE...$HEAD")"
+          if grep -qE '^(packaging/|dtouch/|tests/|\.github/workflows/build\.yml$|pyproject\.toml$)' <<<"$files"; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75

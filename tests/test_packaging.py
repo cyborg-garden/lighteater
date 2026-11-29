@@ -389,6 +389,21 @@ def test_workflow_pins_every_action_and_tool():
 
 def test_workflow_runs_for_changes_to_the_per_os_code():
     wf = _text(".github", "workflows", "build.yml")
-    paths = wf[wf.index("pull_request:"):wf.index("permissions:")]
-    for p in ('"dtouch/**"', '"tests/**"', '"packaging/**"'):
-        assert p in paths, p
+    # GitHub checks an `on: pull_request: paths:` filter against at most 300
+    # changed files, and a larger pull request then starts no run at all, so
+    # the choice is made by a `changes` job from the full git diff instead
+    trigger = wf[wf.index("pull_request:"):wf.index("permissions:")]
+    assert "paths:" not in trigger and "paths-ignore:" not in trigger
+    changes = wf[wf.index("\n  changes:"):wf.index("\n  build:")]
+    match = re.search(r"grep -qE '([^']+)'", changes)
+    assert match, "the changes job has no path pattern"
+    pattern = re.compile(match.group(1))
+    for f in ("dtouch/session.py", "tests/test_cli.py", "packaging/check_app.py",
+              ".github/workflows/build.yml", "pyproject.toml"):
+        assert pattern.search(f), f
+    for f in ("docs/RELEASING.md", "README.md", "experiments/x.py"):
+        assert not pattern.search(f), f
+    assert 'git diff --name-only "$BASE...$HEAD"' in changes
+    build = wf[wf.index("\n  build:"):]
+    assert "needs: changes" in build
+    assert "if: needs.changes.outputs.build == 'true'" in build
