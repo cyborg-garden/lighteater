@@ -111,6 +111,28 @@ def test_the_page_is_not_offered_a_look_that_needs_mosh(looks):
     assert not set(torn) & set(looks["web_builtin"])
 
 
+# Dither's number-key slots as they shipped before the Mosh looks. A fresh
+# bank seeds the first BANK_SEED_MAX built-ins onto keys 1..N in order, so
+# a new look inserted mid-list moves every look after it off its key.
+DITHER_KEY_SLOTS = {"1": "menu", "2": "CCCCCC", "3": "classic",
+                    "4": "newsprint", "5": "phosphor", "6": "stream-safe",
+                    "7": "riemersma still"}
+DITHER_LOOK_ORDER = ["menu", "CCCCCC", "classic", "newsprint", "phosphor",
+                     "stream-safe", "riemersma still", "ascii", "ascii stream"]
+
+
+def test_dither_keeps_its_original_key_slots(looks):
+    """New Dither looks go after the old ones: every look keeps the key
+    and the list position it had, and the Mosh looks are still offered."""
+    from dtouch.shell import BANK_SEED_MAX
+    order = list(DitherGirlMode.BUILTIN)
+    seeded = {str(i + 1): n for i, n in enumerate(order[:BANK_SEED_MAX])}
+    assert seeded == DITHER_KEY_SLOTS
+    assert order[:len(DITHER_LOOK_ORDER)] == DITHER_LOOK_ORDER
+    assert {"mosh", "mosh phosphor"} <= set(order)
+    assert list(looks["builtin"]) == order
+
+
 def test_matrices_are_the_desktop_thresholds(looks):
     """The exported integers, divided back, dither exactly like the public
     bayer_dither / blue_noise_dither."""

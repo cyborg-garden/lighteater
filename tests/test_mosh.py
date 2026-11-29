@@ -722,16 +722,18 @@ def test_dither_stays_two_tone_with_mosh_on(tmp_path, monkeypatch):
 MOSH_LOOKS = ("mosh", "mosh phosphor")
 
 
-def test_dither_ships_mosh_as_a_look_among_its_first():
-    """Mosh over Dither is a named look: `mosh` comes straight after the
-    look the mode opens on, so it seeds the second bank slot, and
-    `mosh phosphor` dithers in another pattern and colour. Both carry
-    Mosh on, with their own Melt and Hold."""
+def test_dither_ships_mosh_as_a_look_after_the_older_ones():
+    """Mosh over Dither is a named look: `mosh` and `mosh phosphor` come
+    after every older Dither look, so none of those leaves its number key
+    (test_dither_shared pins the slots); the Stage leads Dither with them
+    instead. `mosh phosphor` dithers in another pattern and colour. Both
+    carry Mosh on, with their own Melt and Hold."""
     from dtouch.modes.dithergirl import DitherGirlMode
     from dtouch.shell import BANK_SEED_MAX
     names = list(DitherGirlMode.BUILTIN)
-    assert names.index("mosh") == 1 and names[0] == DitherGirlMode().safe_look()
-    assert names.index("mosh") < BANK_SEED_MAX
+    assert names[-2:] == list(MOSH_LOOKS)
+    assert names[0] == DitherGirlMode().safe_look()
+    assert names.index("mosh") >= BANK_SEED_MAX
     a, b = (DitherGirlMode.BUILTIN[n] for n in MOSH_LOOKS)
     for look in (a, b):
         sig = look["signal"]

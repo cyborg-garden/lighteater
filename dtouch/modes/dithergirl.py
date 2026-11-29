@@ -405,21 +405,6 @@ class DitherGirlMode:
         "menu": dict(algorithm="Blue noise", bits=1.0, gamma=True,
                      bias="auto", contrast=1.0, scale=360.0,
                      palette="mono", matte="off"),
-        # The menu's fine dither with the SIGNAL rack's MOSH on: moving
-        # drags the dots along your motion in short torn streaks and holds
-        # the smear; hold still and it rebuilds. The owner named Mosh over
-        # Dither one of her favourite effects. It stays strictly two-tone
-        # (every torn pixel is the live picture or the held one). The fine
-        # 2 px cells keep the tear the same grain as the dots: MOSH drags
-        # by single pixels in 1 px tall streaks, which at coarse Scales cut
-        # the cells and read as grey fuzz. A
-        # little more Contrast, Melt and Hold than the defaults gives
-        # longer, denser smears. The web page has no rack, so it is not
-        # offered there (dtouch/dither_looks.py).
-        "mosh": dict(algorithm="Blue noise", bits=1.0, gamma=True,
-                     bias="auto", contrast=1.15, scale=360.0,
-                     palette="mono", matte="off",
-                     signal=dict(mosh="tear", melt=2.6, hold=3.0)),
         # The owner's own saved look, promoted from presets.json so it cannot
         # be lost to a rename and so it ships to everyone. Its colours are not
         # the palette's: magenta steered blue-violet gives four stops, and the
@@ -448,12 +433,6 @@ class DitherGirlMode:
         "stream-safe": dict(algorithm="Blue noise", bits=1.0, gamma=True,
                             bias="auto", contrast=1.6, scale=56.0,
                             palette="mono", matte="off"),
-        # `mosh` in Bayer's cross-hatch on green phosphor: the same tear,
-        # read as an old terminal's screen.
-        "mosh phosphor": dict(algorithm="Bayer", bits=1.0, gamma=True,
-                              bias="auto", contrast=1.15, scale=360.0,
-                              palette="green phosphor", matte="off",
-                              signal=dict(mosh="tear", melt=2.6, hold=3.0)),
         "riemersma still": dict(algorithm="Riemersma", bits=2.0, gamma=True,
                                 bias="auto", contrast=1.0, scale=240.0,
                                 palette="mono", matte="off"),
@@ -469,6 +448,33 @@ class DitherGirlMode:
         "ascii stream": dict(algorithm="ASCII", bits=3.0, gamma=True,
                              bias="light", contrast=1.4, scale=30.0,
                              palette="green phosphor", matte="off"),
+        # The Mosh looks sit after every older look on purpose: a mode that
+        # never stored a bank seeds its first BANK_SEED_MAX built-ins onto
+        # keys 1-7 (shell._seed_bank_setlist), so inserting them earlier
+        # would shift every older look off its key, the owner's CCCCCC
+        # included. The Stage skin leads Dither with them on its own
+        # (gui_static/skins/stage/words.js FAVOURITES).
+        # The menu's fine dither with the SIGNAL rack's MOSH on: moving
+        # drags the dots along your motion in short torn streaks and holds
+        # the smear; hold still and it rebuilds. The owner named Mosh over
+        # Dither one of her favourite effects. It stays strictly two-tone
+        # (every torn pixel is the live picture or the held one). The fine
+        # 2 px cells keep the tear the same grain as the dots: MOSH drags
+        # by single pixels in 1 px tall streaks, which at coarse Scales cut
+        # the cells and read as grey fuzz. A
+        # little more Contrast, Melt and Hold than the defaults gives
+        # longer, denser smears. The web page has no rack, so it is not
+        # offered there (dtouch/dither_looks.py).
+        "mosh": dict(algorithm="Blue noise", bits=1.0, gamma=True,
+                     bias="auto", contrast=1.15, scale=360.0,
+                     palette="mono", matte="off",
+                     signal=dict(mosh="tear", melt=2.6, hold=3.0)),
+        # `mosh` in Bayer's cross-hatch on green phosphor: the same tear,
+        # read as an old terminal's screen.
+        "mosh phosphor": dict(algorithm="Bayer", bits=1.0, gamma=True,
+                              bias="auto", contrast=1.15, scale=360.0,
+                              palette="green phosphor", matte="off",
+                              signal=dict(mosh="tear", melt=2.6, hold=3.0)),
     }
 
     # apply="reset" merges a look over these (store keys — DESIGN.md §7).
