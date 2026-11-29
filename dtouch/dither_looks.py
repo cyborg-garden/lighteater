@@ -147,8 +147,11 @@ def looks_payload():
     m = DitherGirlMode
     card = _cards()["dithergirl"]
     names = list(PALETTES)
+    # the page has no SIGNAL rack: a look that turns Mosh on would render
+    # there as a plain dither under a name that promises a tear
     web_builtin = [n for n, look in m.BUILTIN.items()
-                   if look["algorithm"] in WEB_ALGOS]
+                   if look["algorithm"] in WEB_ALGOS
+                   and look.get("signal", {}).get("mosh", "off") == "off"]
     return {
         "title": card["title"],
         "key": card["key"],

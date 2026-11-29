@@ -101,6 +101,16 @@ def test_web_builtin_names_exist_and_are_renderable(looks):
     assert set(looks["builtin"]) == set(DitherGirlMode.BUILTIN)
 
 
+def test_the_page_is_not_offered_a_look_that_needs_mosh(looks):
+    """The web page has no SIGNAL rack, so a built-in that turns Mosh on
+    would render there as a plain dither under a name that promises a
+    tear. It is left out of web_builtin."""
+    torn = [n for n, look in DitherGirlMode.BUILTIN.items()
+            if look.get("signal", {}).get("mosh", "off") != "off"]
+    assert torn, "no built-in look turns Mosh on"
+    assert not set(torn) & set(looks["web_builtin"])
+
+
 def test_matrices_are_the_desktop_thresholds(looks):
     """The exported integers, divided back, dither exactly like the public
     bayer_dither / blue_noise_dither."""

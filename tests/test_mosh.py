@@ -564,9 +564,10 @@ class _ListSource:
         pass
 
 
-def _host_run(mode_id, frames, tmp_path, monkeypatch, ui=None, spy=None):
+def _host_run(mode_id, frames, tmp_path, monkeypatch, ui=None, spy=None, look=None):
     """The real shell, headless, at 1/30 s a frame; every output frame.
-    `ui` is written onto the panel state before the first frame."""
+    `ui` is written onto the panel state before the first frame, after the
+    mode's built-in `look` when one is named."""
     _clock["t"] = 0.0
     holder, wr = {}, _Writer()
 
@@ -576,6 +577,9 @@ def _host_run(mode_id, frames, tmp_path, monkeypatch, ui=None, spy=None):
     def on_read(i):
         if i == 1:
             u = holder["host"].ui
+            if look is not None:
+                h = holder["host"]
+                assert h._apply_look(look, type(h.mode).BUILTIN[look])
             for k, v in (ui or {}).items():
                 setattr(u, k, v)
             u.record = True
@@ -713,6 +717,55 @@ def test_dither_stays_two_tone_with_mosh_on(tmp_path, monkeypatch):
         got = {tuple(c) for c in np.unique(o.reshape(-1, 3), axis=0)}
         assert got <= tones, (i, got)
     assert max(_changed(a, b) for a, b in zip(off, on)) > 0.03
+
+
+MOSH_LOOKS = ("mosh", "mosh phosphor")
+
+
+def test_dither_ships_mosh_as_a_look_among_its_first():
+    """Mosh over Dither is a named look: `mosh` comes straight after the
+    look the mode opens on, so it seeds the second bank slot, and
+    `mosh phosphor` dithers in another pattern and colour. Both carry
+    Mosh on, with their own Melt and Hold."""
+    from dtouch.modes.dithergirl import DitherGirlMode
+    from dtouch.shell import BANK_SEED_MAX
+    names = list(DitherGirlMode.BUILTIN)
+    assert names.index("mosh") == 1 and names[0] == DitherGirlMode().safe_look()
+    assert names.index("mosh") < BANK_SEED_MAX
+    a, b = (DitherGirlMode.BUILTIN[n] for n in MOSH_LOOKS)
+    for look in (a, b):
+        sig = look["signal"]
+        assert sig["mosh"] in MO.LADDER[1:]
+        assert MO.MELT[0] <= sig["melt"] <= MO.MELT[1]
+        assert MO.HOLD[0] <= sig["hold"] <= MO.HOLD[1]
+        assert look["bits"] == 1.0                 # the 1-bit look
+    assert (a["algorithm"], a["palette"]) != (b["algorithm"], b["palette"])
+
+
+@pytest.mark.parametrize("name", MOSH_LOOKS)
+def test_the_mosh_looks_tear_a_dancer_and_leave_a_still_room_alone(name, tmp_path,
+                                                                   monkeypatch):
+    """Picking a Mosh look turns Mosh on: a still room is the look's own
+    picture, a dancer tears it in the look's two tones only, and the tear
+    stays under the flash floor."""
+    still = [DancerScene(cam=DANCER_CAM, sway=0.0, swing=0.0).frame(0.0)] * 30
+    off = _host_run("dithergirl", still, tmp_path, monkeypatch, look=name,
+                    ui={"mosh_idx": 0})
+    on = _host_run("dithergirl", still, tmp_path, monkeypatch, look=name)
+    for a, b in zip(off, on):
+        assert np.array_equal(a, b), name
+    tones = {tuple(c) for o in off for c in np.unique(o.reshape(-1, 3), axis=0)}
+    assert len(tones) == 2, tones
+    scene = DancerScene(cam=DANCER_CAM)
+    frames = [scene.frame(i * DT) for i in range(60)]
+    off = _host_run("dithergirl", frames, tmp_path, monkeypatch, look=name,
+                    ui={"mosh_idx": 0})
+    on = _host_run("dithergirl", frames, tmp_path, monkeypatch, look=name)
+    for o in on:
+        assert {tuple(c) for c in np.unique(o.reshape(-1, 3), axis=0)} <= tones
+    assert np.median([_changed(a, b) for a, b in zip(off[15:], on[15:])]) \
+        >= ANSWER_FLOOR["dithergirl"]
+    assert _jumps([_lum(o) for o in on]) <= 3 * len(on) / 30.0
 
 
 def test_mosh_runs_with_glitch_off_and_on(tmp_path, monkeypatch):

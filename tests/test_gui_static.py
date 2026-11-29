@@ -93,6 +93,39 @@ def test_every_built_in_look_has_a_still():
     assert make_look_thumbs.problems() == []
 
 
+def _stage_words():
+    with open(os.path.join(gui.STATIC_ROOT, "skins", "stage", "words.js"),
+              encoding="utf-8") as f:
+        return f.read()
+
+
+def _js_block(src, name):
+    """The body of `export const NAME = { ... };` in words.js."""
+    start = src.index("export const %s = {" % name)
+    return src[start:src.index("\n};", start)]
+
+
+def test_the_stage_names_only_real_looks_and_leads_dither_with_mosh():
+    """Every still a mode tile shows and every favourite look on the Stage
+    is a built-in look of its mode. Dither's tile shows `mosh`, and its
+    look row starts with the two Mosh looks."""
+    import re
+    from dtouch.modes import mode_by_id
+    src = _stage_words()
+    stills = dict(re.findall(r"(\w+): \{ blurb: '[^']*', still: '([^']+)' \}",
+                             _js_block(src, "MODES")))
+    favs = {m: re.findall(r"'([^']+)'", body) for m, body in
+            re.findall(r"(\w+): \[([^\]]*)\]", _js_block(src, "FAVOURITES"))}
+    assert stills and favs
+    for mode_id, look in stills.items():
+        assert look in mode_by_id(mode_id).BUILTIN, (mode_id, look)
+    for mode_id, looks in favs.items():
+        for look in looks:
+            assert look in mode_by_id(mode_id).BUILTIN, (mode_id, look)
+    assert stills["dithergirl"] == "mosh"
+    assert favs["dithergirl"][:2] == ["mosh", "mosh phosphor"]
+
+
 def test_the_skin_guide_is_short():
     with open(os.path.join(ROOT, "docs", "GUI.md"), encoding="utf-8") as f:
         lines = f.read().splitlines()

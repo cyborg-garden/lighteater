@@ -12,7 +12,7 @@ export const MODES = {
   lag: { blurb: 'You arrive late wherever you move', still: 'liquid chrome' },
   particles: { blurb: 'A swarm of light that follows you', still: 'aurora' },
   sand: { blurb: 'Sand on a plate that rings with you', still: 'white sand' },
-  dithergirl: { blurb: 'Print and pixel textures, live', still: 'classic' },
+  dithergirl: { blurb: 'Print and pixel textures, live', still: 'mosh' },
 };
 
 export const AUTO_TILE = {
@@ -24,6 +24,7 @@ export const AUTO_TILE = {
 export const FAVOURITES = {
   bender: ['bent cam', 'thermal'],
   physarum: ['veinwork', 'inkblot'],
+  dithergirl: ['mosh', 'mosh phosphor'],
 };
 
 // The knobs on the stage: the first three of these the stage can draw (a
