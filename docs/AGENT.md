@@ -252,7 +252,7 @@ the matte finds them.
 - Spines and tendrils growing out of the body: raise `chrome.grow`. They
   reach further the longer the performer stays.
 - Mirror it: `chrome.fold` (`off`, `2`, `4`). Colour: `chrome.metal`.
-- Looks to start from: `moth`, `thorn`, `tendril`.
+- Looks to start from: `thorn` (where Chrome lands), `moth`, `tendril`.
 
 ### Lag (`lag`)
 
