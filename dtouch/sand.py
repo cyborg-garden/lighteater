@@ -1001,9 +1001,12 @@ def fold_density(d, fold, side):
 def canvas_size(res, grain):
     """The grain canvas for an output `res` (w, h) and Grain `grain` (a
     grain's size in output pixels, up to CANVAS_H rows): never taller than
-    the output or CANVAS_H, so a grain is never finer than a pixel."""
+    the output or CANVAS_H, so a grain is never finer than a pixel. Grain
+    goes in quarter pixels, so a drag of the knob passes few canvas sizes
+    (each builds its noise and pebble planes once)."""
     w, h = int(res[0]), int(res[1])
-    ch = int(round(min(h, CANVAS_H) / max(float(grain), 1.0)))
+    g = max(round(float(grain) * 4.0) / 4.0, 1.0)
+    ch = int(round(min(h, CANVAS_H) / g))
     ch = min(max(8, ch), h)
     cw = max(8, int(round(ch * w / float(h))))
     return cw, ch
@@ -1094,7 +1097,7 @@ def pebble_plane(res, canvas, amount, paper=False):
         plane = 1.0 - float(amount) * (1.0 - dome * edge)
         plane = np.clip(plane * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
         plane.setflags(write=False)
-        if len(_PEBBLES) > 6:
+        if len(_PEBBLES) > 8:
             _PEBBLES.clear()
             _PEBBLE_MEANS.clear()
         _PEBBLES[key] = plane

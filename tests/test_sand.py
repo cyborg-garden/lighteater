@@ -1002,6 +1002,14 @@ def test_the_grain_knob_runs_from_fine_sand_to_gravel():
     assert sizes[-1] > 25.0, sizes
 
 
+def test_a_slow_grain_drag_passes_few_canvas_sizes():
+    """Each new canvas size builds its planes once: a drag of the knob from
+    fine sand to gravel passes one size a quarter pixel, not one a frame."""
+    drag = np.linspace(1.0, 8.0, 600)
+    sizes = {S.canvas_size((1920, 1080), g) for g in drag}
+    assert len(sizes) <= 29, len(sizes)
+
+
 def test_a_dense_pile_still_shows_its_grains():
     """Where the sand is so deep every pixel holds a grain, the pile is
     still sand, not a flat sheet: the grains differ in brightness, and
