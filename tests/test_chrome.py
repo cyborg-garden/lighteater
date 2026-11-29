@@ -800,13 +800,22 @@ def test_the_landing_look_steps_in_well_under_the_flash_bar():
     """Thorn's spines surge out with the stir of a big entrance, so its
     rise is steeper than the bare metal's (about a quarter of the settled
     brightness in one frame), but no frame moves the mean by half the 10%
-    flash bar, and the picture only ever brightens on the way in."""
+    flash bar, and the picture only ever brightens on the way in. The rise
+    is also held against its own size: no frame adds 30% of the settled
+    brightness, and the climb from 10% to 90% of it takes at least five
+    frames (thorn measures 25% and six frames; a pour twice as fast
+    measures 33% and four), so a faster pour fails here as well as on moth."""
     lums = _big_entrance(C.SAFE_LOOK)
     settled = lums[10 + FPS]
     assert settled > 0.03
+    shown = [round(v, 3) for v in lums[9:30]]
     steps = [b - a for a, b in zip(lums, lums[1:])]
-    assert max(abs(d) for d in steps) < 0.05, [round(v, 3) for v in lums[9:30]]
-    assert min(steps[:20]) > -0.005, [round(v, 3) for v in lums[9:30]]
+    assert max(abs(d) for d in steps) < 0.05, shown
+    assert max(steps) < 0.3 * settled, shown
+    first = next(i for i, v in enumerate(lums) if v >= 0.1 * settled)
+    most = next(i for i, v in enumerate(lums) if v >= 0.9 * settled)
+    assert most - first >= 5, shown
+    assert min(steps[:20]) > -0.005, shown
 
 
 def test_a_flat_chest_held_through_a_drift_cycle_stays_smooth():
