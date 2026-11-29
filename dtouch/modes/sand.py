@@ -15,7 +15,8 @@ performer while the picture still moves, Sand follows a motion matte
 until the person matte sees a body again, and says so once. Optional hands: a pinch carries a pile, an open palm sweeps a
 clearing.
 
-Knobs: Ring (the plate's pull against the body's), Grain (grain size),
+Knobs: Ring (the plate's pull against the body's), Grain (grain size in
+pixels, 1 fine sand to 8 coarse gravel),
 Plate (a square plate's classic figures, or a round plate's rings and
 spokes), Paper (white sand on black, or black sand on paper) and Fold
 (off, 2 or 4, the source half on the performer's side). K flips the paper and Y steps the
@@ -113,18 +114,18 @@ class SandMode:
     # Built-in looks, most playable first. "white sand" is the landing and
     # the panic target.
     BUILTIN = {
-        "white sand": dict(ring=0.6, grain=1.5, paper=False, fold="off",
+        "white sand": dict(ring=0.6, grain=1.0, paper=False, fold="off",
                            tint=tint_index("white"), plate="square"),
-        "paper": dict(ring=0.5, grain=1.5, paper=True, fold="off",
+        "paper": dict(ring=0.5, grain=1.0, paper=True, fold="off",
                       tint=tint_index("white"), plate="square"),
-        "round plate": dict(ring=0.7, grain=1.5, paper=False, fold="off",
+        "round plate": dict(ring=0.7, grain=1.0, paper=False, fold="off",
                             tint=tint_index("white"), plate="round"),
-        "dune": dict(ring=0.4, grain=3.0, paper=False, fold="off",
+        "dune": dict(ring=0.4, grain=4.5, paper=False, fold="off",
                      tint=tint_index("ochre"), plate="square"),
     }
     DEFAULTS = dict(BUILTIN["white sand"])
 
-    _UI_DEFAULTS = dict(sd_ring=0.6, sd_grain=1.5, sd_paper=False,
+    _UI_DEFAULTS = dict(sd_ring=0.6, sd_grain=1.0, sd_paper=False,
                         sd_fold_idx=0, sd_tint=tint_index("white"),
                         sd_plate_idx=0)
 
@@ -235,9 +236,10 @@ class SandMode:
                        tip="The plate against the body. Low: sand runs to "
                            "you. High: your motion and the music draw a "
                            "figure around you."),
-                Slider("Grain", "sd_grain", 1.0, 4.0, save_key="grain",
+                Slider("Grain", "sd_grain", 1.0, S.GRAIN_MAX, save_key="grain",
                        hand="L",
-                       tip="Grain size: fine sand to coarse gravel."),
+                       tip="Grain size in pixels: 1 is fine sand, a grain "
+                           "a pixel; 8 is coarse gravel."),
                 Cycle("plate", "sd_plate_idx", list(PLATES), save_key="plate",
                       status="plate {}",
                       tip="The plate's shape: square rings the classic "

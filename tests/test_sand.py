@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 import pytest
+from conftest import assert_within, best_ms
 
 from dtouch import sand as S
 from dtouch.hands import Hand, Hands
@@ -912,3 +913,150 @@ def test_every_rung_has_a_form_and_a_round_figure_and_the_forms_alternate():
     assert len(S.ROUND) == len(S.PAIRS)
     forms = [S.FORMS[p] for p in S.PAIRS]
     assert all(a == -b for a, b in zip(forms, forms[1:])), forms
+
+
+# ----- round 3: fine sand ----------------------------------------------------
+#
+# The owner asked for sand of a higher fidelity: finer grains. The density
+# now runs on a finer grid with the same physics (the constants are tuned at
+# BASE_H rows; a finer grid takes more, smaller substeps), each grain is
+# one pixel at 1080p by default, a dense pile still shows its grains, and
+# the Grain knob runs from that fine sand to coarse gravel.
+
+def _sand_inside(f, mask):
+    m = cv2.resize(mask, (f.w, f.h), interpolation=cv2.INTER_AREA) > 0.5
+    return float(f.d[m].sum(dtype=np.float64) / f.d.sum(dtype=np.float64))
+
+
+def _coarse(d, size=(320, 180)):
+    return cv2.resize(d, size, interpolation=cv2.INTER_AREA)
+
+
+def test_the_sand_moves_the_same_on_a_finer_grid():
+    """The same still body, the same ringing plate, the same pinch: on a
+    grid twice as fine the sand gathers as fast and in the same places."""
+    mask = _figure_mask(208, 117)
+    got = {}
+    for grid in ((320, 180), (640, 360)):
+        body, plate, pinch = S.SandField(grid), S.SandField(grid), S.SandField(grid)
+        hv = S.hand_field(_hands_at(0.3, 0.5, 1.0), pinch.w, pinch.h)
+        for _ in range(60):
+            body.step(DT, charge=mask, matte=mask, energy=mask * 0.0)
+            plate.step(DT, drive=1.0, pair=S.PAIRS[3])
+            pinch.step(DT, hands_v=hv)
+        got[grid] = (body, plate, pinch)
+    (b1, p1, h1), (b2, p2, h2) = got[(320, 180)], got[(640, 360)]
+    inside1, inside2 = _sand_inside(b1, mask), _sand_inside(b2, mask)
+    assert abs(inside2 - inside1) < 0.15 * inside1, (inside1, inside2)
+    for a, b in ((b1, b2), (p1, p2), (h1, h2)):
+        c = float(np.corrcoef(cv2.GaussianBlur(a.d, (0, 0), 2.0).ravel(),
+                              cv2.GaussianBlur(_coarse(b.d), (0, 0), 2.0).ravel())[0, 1])
+        assert c > 0.9, c
+    fig = S.figure(S.PAIRS[3], 320, 180)
+    on1 = _share_on_lines(p1.d, fig)
+    on2 = _share_on_lines(_coarse(p2.d), fig)
+    assert on2 > 0.6 and on2 > on1 - 0.1, (on1, on2)
+    assert abs(b2.total() - 640 * 360) / (640 * 360) < 1e-3
+
+
+def test_fine_sand_is_the_default():
+    """The density runs at 640x360 or finer, and the landing look draws a
+    grain per pixel at 720p and at 1080p."""
+    assert S.SAND["grid"][1] >= 360
+    assert SandMode().grid == tuple(S.SAND["grid"])
+    assert SandMode.BUILTIN["white sand"]["grain"] == 1.0
+    for res in ((1280, 720), (1920, 1080)):
+        assert S.canvas_size(res, 1.0) == res
+    # Grain is in output pixels; past 1080 rows the canvas stops growing
+    assert S.canvas_size((1920, 1080), 4.0) == (480, 270)
+    assert S.canvas_size((1280, 720), 4.0) == (320, 180)
+    assert S.canvas_size((3840, 2160), 4.0) == (480, 270)
+
+
+def _grain_spec():
+    for s in SandMode().panel_spec():
+        for w in getattr(s, "widgets", getattr(s, "items", [])):
+            if getattr(w, "attr", None) == "sd_grain":
+                return w
+    raise AssertionError("no Grain slider")
+
+
+def _mean_grain_area(pic, ground):
+    lit = (np.abs(pic.astype(np.int16) - np.array(ground, np.int16)).max(axis=2)
+           > 40).astype(np.uint8)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(lit, connectivity=4)
+    return float(stats[1:, cv2.CC_STAT_AREA].mean())
+
+
+def test_the_grain_knob_runs_from_fine_sand_to_gravel():
+    """At 1080p the finest grain is a single pixel and the coarsest is a
+    pebble of about 8 pixels across; the size grows all the way."""
+    spec = _grain_spec()
+    assert spec.lo == 1.0 and spec.hi >= 8.0
+    d = np.full((360, 640), 1.0, np.float32)
+    ground = (6, 6, 8)
+    sizes = [_mean_grain_area(S.render(d, (1920, 1080), grain=g, ground=ground),
+                              ground) for g in (1.0, 2.0, 4.0, spec.hi)]
+    assert sizes[0] < 3.0, sizes
+    assert all(b > a for a, b in zip(sizes, sizes[1:])), sizes
+    assert sizes[-1] > 25.0, sizes
+
+
+def test_a_dense_pile_still_shows_its_grains():
+    """Where the sand is so deep every pixel holds a grain, the pile is
+    still sand, not a flat sheet: the grains differ in brightness, and
+    gravel shows dark gaps between its pebbles."""
+    d = np.full((360, 640), 40.0, np.float32)
+    ground = (6, 6, 8)
+    fine = S.render(d, (1920, 1080), grain=1.0, ground=ground)
+    lum = cv2.cvtColor(fine, cv2.COLOR_RGB2GRAY)[300:700, 600:1300].astype(np.float32)
+    assert lum.std() > 12.0, lum.std()
+    gravel = S.render(d, (1920, 1080), grain=8.0, ground=ground)
+    glum = cv2.cvtColor(gravel, cv2.COLOR_RGB2GRAY)[300:700, 600:1300]
+    assert (glum < 60).mean() > 0.05, (glum < 60).mean()
+
+
+def test_turning_the_grain_knob_never_flashes():
+    """Grain is a slider: a step of a quarter of its range never moves mean
+    luma by more than a few hundredths, on black or on paper."""
+    spec = _grain_spec()
+    rng = np.random.default_rng(5)
+    d = cv2.GaussianBlur(rng.random((360, 640)).astype(np.float32) * 3.0, (0, 0), 6.0)
+    for paper in (0.0, 1.0):
+        lums = [_lum(S.render(d, (1920, 1080), grain=g, paper=paper))
+                for g in np.linspace(spec.lo, spec.hi, 29)]
+        steps = [abs(b - a) for a, b in zip(lums, lums[1:])]
+        assert max(steps) < 0.02, (paper, max(steps))
+        assert max(lums) - min(lums) < 0.08, (paper, lums)
+
+
+# The frame's cost, in units of the suite's reference pass (conftest). On a
+# quiet machine the reference took 0.35 ms; a step of the default 640x360
+# grid took 7.9 ms (22.6x: the flux work is about half of it) and a fine
+# grain render at 1080p 2.0 ms (5.6x). The 320x180 grid and its 1.5 grain
+# took 2.7 ms and 1.4 ms.
+STEP_RATIO = 23.0
+RENDER_RATIO = 6.0
+
+
+def test_a_frame_of_fine_sand_within_budget(perf_reference):
+    f = S.SandField()
+    mask = _figure_mask(208, 117)
+    flow = np.zeros((117, 208, 2), np.float32)
+    flow[..., 0] = mask * 0.3
+    luma = cv2.resize(_still_frame()[..., 0], (416, 234)).astype(np.float32) / 255.0
+
+    def step():
+        f.step(DT, energy=mask * 0.3, charge=mask * 0.5, flow=flow,
+               drive=0.6, pair=S.PAIRS[3], ring=0.6, matte=mask, luma=luma)
+
+    for _ in range(3):
+        step()
+    assert_within(best_ms(step), STEP_RATIO, perf_reference, "sand step 640x360")
+
+    def render():
+        S.render(f.d, (1920, 1080), grain=1.0, dance=f.shake, tick=3)
+
+    render()
+    assert_within(best_ms(render), RENDER_RATIO, perf_reference,
+                  "sand render 1080p, grain 1")
