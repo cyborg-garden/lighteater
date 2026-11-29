@@ -1,8 +1,11 @@
 """Sand: grains on a vibrating plate. The numpy core of the Sand mode.
 
-The picture is one density field of sand on a working grid (SAND["grid"]).
-Each frame the sand flows downhill in a potential field and is pushed along
-the performer's motion. Nothing is created or destroyed: the flux step
+The picture is one density field of sand on a working grid (SAND["grid"],
+640x360). Each frame the sand flows downhill in a potential field and is
+pushed along the performer's motion. The constants are tuned at BASE_H
+rows; a finer grid takes more, smaller substeps (substeps_for), so the sand
+moves as fast and settles into the same shapes at any grid, and a finer one
+only draws them crisper. Nothing is created or destroyed: the flux step
 moves sand only across the face between two neighbouring cells, taken from
 one and given to the other, and the frame's edges pass none; the level step
 inside a body gives back exactly what it takes. The total stays what it
@@ -36,11 +39,16 @@ way the body moved and shaken loose (a little diffusion), so a dancer
 scatters their own portrait.
 
 Rendering: a grain is drawn wherever a static blue-noise threshold sits
-under the local density. The noise never changes from frame to frame, so a
-grain only appears or goes where the sand really moved, except on a
-ringing plate, where the stray grains near the lines dance (a moving copy
-of the noise, the density unchanged). A raking light from the density's
-slope gives the piles relief.
+under the local density, on a canvas of Grain output pixels a grain (1 is
+a grain a pixel at 720p and 1080p, GRAIN_MAX coarse gravel). The noise
+never changes from frame to frame, so a grain only appears or goes where
+the sand really moved, except on a ringing plate, where the stray grains
+near the lines dance (a moving copy of the noise, the density unchanged).
+A raking light from the density's slope gives the piles relief, each grain
+has its own static brightness under the brightest the colour can draw, so
+a deep pile still shows its grains on its lit side too, and a grain a few
+pixels across is drawn as an oval pebble, the rows of them staggered, with
+a second layer of pebbles in the gaps where the gravel lies deep.
 
 Clean-room from the physics (Chladni's nodal figures) and public
 descriptions of the TouchDesigner technique; no code or tables were copied.
@@ -49,14 +57,18 @@ from __future__ import annotations
 
 import math
 import os
+from collections import OrderedDict
 
 import cv2
 import numpy as np
 
 SAND = {
     # working grid of the density field (cells). The flux step runs here.
-    "grid": (320, 180),
-    # flux substeps a frame (each moves sand at most about one cell)
+    # The constants below are tuned at BASE_H rows; a finer grid takes more,
+    # smaller substeps (SandField.substeps), so the sand moves the same
+    "grid": (640, 360),
+    # flux substeps a frame at BASE_H rows (each moves sand at most about
+    # one cell)
     "substeps": 2,
     # potential gain: cells a substep per unit of potential drop per cell
     "gain": 24.0,
@@ -102,7 +114,7 @@ SAND = {
     "portrait_tau": 0.5,
     "portrait_band": 0.03,
     # the edge scale's floor: four times the mean slope of a normal frame
-    # is about 0.4 to 0.6 (luma 0..1, at the grid); a flat wall's noise is
+    # is about 0.4 to 0.6 (luma 0..1, per row at BASE_H); a flat wall's noise is
     # a tenth of that, so it is never scaled up past 1 / edge_floor
     "edge_floor": 0.2,
     # how much of the plate a still body flattens inside itself
@@ -163,9 +175,39 @@ SAND = {
     "landing_floor": 0.3,
     # grain share of a level field (density 1)
     "fill": 0.22,
-    # raking light: strength, and direction (x right, y down)
+    # each grain's own brightness: a static spread from its shade down to
+    # `sparkle` under it, most grains near the top and a few darker ones
+    # among them. It only darkens, so it holds where the colour table clips
+    # the brightest sand (the lit side of a deep pile), and a pile deep
+    # enough to fill every pixel still reads as grains, never as a flat
+    # sheet
+    "sparkle": 0.3,
+    # gravel: a grain from `pebble_from` output pixels across is drawn as a
+    # pebble, lit on the light's side and dark at its rim, fully so from
+    # `pebble_full` pixels
+    "pebble_from": 1.5,
+    "pebble_full": 4.0,
+    # each pebble lies loose in its canvas cell: its centre up to
+    # `pebble_jitter` of the cell's half-width off the middle, its long
+    # radius `pebble_r` of the half-width (never past the cell's edge) and
+    # its short one `pebble_squash` of the long, at any angle. Each row of
+    # cells slides sideways by its own part of a cell (_layout), so the
+    # gravel packs like stones, not in a grid
+    "pebble_jitter": 0.3,
+    "pebble_r": (0.8, 1.0),
+    "pebble_squash": (0.75, 1.0),
+    # deep gravel packs: where the sand is over one grain a cell a second
+    # layer of pebbles shows in the gaps, with sand between them, up to
+    # `pack_fill` of the pile's ink from `pack_full` grains a cell; the
+    # sand between the back pebbles carries `pack_floor` of that
+    "pack_fill": 1.0,
+    "pack_full": 1.5,
+    "pack_floor": 0.65,
+    # raking light: strength, direction (x right, y down), and how far the
+    # density is softened before its slope lights it (cells at BASE_H)
     "rake": 2.4,
     "light": (-0.6, -0.8),
+    "rake_soft": 1.2,
     # paper: a flip fades over `paper_fade` s, at most once per `paper_gap`
     "paper_fade": 0.3,
     "paper_gap": 0.5,
@@ -213,13 +255,19 @@ FORMS = {
 # frequency.
 ROUND = ((2, 1), (0, 2), (3, 1), (4, 1), (2, 2), (3, 2), (4, 2), (2, 3))
 
+# The grid height SAND's constants are tuned at: a substep, a face's
+# diffusion and the raking light's slope are all per cell of this grid.
+BASE_H = 180
+
 # The brightest a lit grain gets, as a multiple of its ink colour.
 SHADE_MAX = 1.6
 
-# The grain canvas is never taller than this: Grain sets the canvas height
-# (CANVAS_H / grain), so a grain is the same share of the frame at any
-# output size and the cost is bounded.
-CANVAS_H = 720
+# Grain is a grain's size in output pixels: the grain canvas is the
+# output's height (never more than CANVAS_H) over Grain, so Grain 1 is one
+# pixel at 720p and at 1080p, and on a taller output the canvas stops at
+# CANVAS_H rows, which bounds the cost. GRAIN_MAX is coarse gravel.
+CANVAS_H = 1080
+GRAIN_MAX = 8.0
 
 _BLUE_NOISE_PATH = os.path.join(os.path.dirname(__file__), "assets",
                                 "bluenoise64.npy")
@@ -237,20 +285,23 @@ def blue_noise():
 _PLANES = {}
 
 
-def noise_plane(w, h, turned=False):
+def noise_plane(w, h, turned=False, rolled=False):
     """The blue-noise tile repeated over a w x h canvas. Static: the same
     canvas always gets the same plane (kept, so it is built once).
-    `turned` uses the tile transposed: a second blue noise that does not
-    line up with the first."""
-    key = (int(w), int(h), bool(turned))
+    `turned` uses the tile transposed and `rolled` the tile shifted by half
+    its size or so: two more blue noises that do not line up with the
+    first or with each other."""
+    key = (int(w), int(h), bool(turned), bool(rolled))
     plane = _PLANES.get(key)
     if plane is None:
         t = blue_noise().T if turned else blue_noise()
+        if rolled:
+            t = np.roll(t, (23, 41), axis=(0, 1))
         th, tw = t.shape
         reps = (h // th + 1, w // tw + 1)
         plane = np.ascontiguousarray(np.tile(t, reps)[:h, :w])
         plane.setflags(write=False)
-        if len(_PLANES) > 8:
+        if len(_PLANES) > 12:
             _PLANES.clear()
         _PLANES[key] = plane
     return plane
@@ -292,9 +343,12 @@ def chladni(n, m, w, h, origin=(0.0, 0.0)):
     xs, ys = plate_axes(w, h, (-origin[0], -origin[1]))
     k = np.pi * h / float(w)              # the plate is the frame's width
     px, py = xs * k, ys * k
-    f = (np.outer(np.cos(m * py), np.cos(n * px))
-         + sign * np.outer(np.cos(n * py), np.cos(m * px)))
-    return (np.abs(f) * 0.5).astype(np.float32)
+    c32 = lambda v: np.cos(v).astype(np.float32)
+    f = np.outer(c32(m * py), c32(n * px))
+    f += np.float32(sign) * np.outer(c32(n * py), c32(m * px))
+    np.abs(f, out=f)
+    f *= np.float32(0.5)
+    return f
 
 
 def bessel_j(n, x):
@@ -513,43 +567,68 @@ def landing_density(w, h, pair=None, plate="square"):
 
 # ----- the flux step ------------------------------------------------------
 
-def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
-              budget=SAND["budget"]):
-    """One mass-conserving substep of the density `d` (float32 (h, w)).
+def flux_faces(V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
+               budget=SAND["budget"]):
+    """The share of a cell's sand that crosses each face in one substep:
+    (ax, bx, ay, by), what the left, right, upper and lower cell of each
+    face gives across it. They depend only on the potential, the push and
+    the diffusion, so a frame works them out once for all its substeps.
 
-    Across each face between two neighbours the sand moves downhill in `V`
-    (gain x the potential drop) plus the face's share of the push (ux, uy:
-    cells a substep, x right, y down), upwind: it is taken from the cell it
-    leaves. `diff` (per cell, a share a face) exchanges sand both ways. A
-    cell that would give away more than `budget` of itself in one substep
-    gives proportionally less on every face, so no cell goes negative. Each
-    face's net flux is taken from one cell and added to the other, and the
-    frame's edges have no face, so the total is unchanged."""
-    dfx = 0.5 * (diff[:, :-1] + diff[:, 1:])
-    dfy = 0.5 * (diff[:-1, :] + diff[1:, :])
-    wx = gain * (V[:, :-1] - V[:, 1:]) + 0.5 * (ux[:, :-1] + ux[:, 1:])
-    wy = gain * (V[:-1, :] - V[1:, :]) + 0.5 * (uy[:-1, :] + uy[1:, :])
-    np.clip(wx, -cap, cap, out=wx)
-    np.clip(wy, -cap, cap, out=wy)
-    ax = np.maximum(wx, 0.0) + dfx         # out of the left cell
-    bx = np.maximum(-wx, 0.0) + dfx        # out of the right cell
-    ay = np.maximum(wy, 0.0) + dfy         # out of the upper cell
-    by = np.maximum(-wy, 0.0) + dfy        # out of the lower cell
-    out = np.zeros_like(d)
+    Across each face the sand moves downhill in `V` (gain x the potential
+    drop) plus the face's share of the push (ux, uy: cells a substep, x
+    right, y down), upwind: it is taken from the cell it leaves. `diff`
+    (per cell, a share a face) exchanges sand both ways. A cell that would
+    give away more than `budget` of itself in one substep gives
+    proportionally less on every face, so no cell goes negative."""
+    half, zero = np.float32(0.5), np.float32(0.0)
+    g, c = np.float32(gain), np.float32(cap)
+    dfx = (diff[:, :-1] + diff[:, 1:]) * half
+    dfy = (diff[:-1, :] + diff[1:, :]) * half
+    wx = (V[:, :-1] - V[:, 1:]) * g + (ux[:, :-1] + ux[:, 1:]) * half
+    wy = (V[:-1, :] - V[1:, :]) * g + (uy[:-1, :] + uy[1:, :]) * half
+    for a in (wx, wy):
+        np.minimum(a, c, out=a)
+        np.maximum(a, -c, out=a)
+    bx = np.maximum(-wx, zero) + dfx       # out of the right cell
+    ax = np.maximum(wx, zero, out=wx)      # out of the left cell
+    ax += dfx
+    by = np.maximum(-wy, zero) + dfy       # out of the lower cell
+    ay = np.maximum(wy, zero, out=wy)      # out of the upper cell
+    ay += dfy
+    out = np.zeros(V.shape, np.float32)
     out[:, :-1] += ax
     out[:, 1:] += bx
     out[:-1, :] += ay
     out[1:, :] += by
     scale = np.minimum(1.0, budget / np.maximum(out, 1e-6)).astype(np.float32)
-    ds = d * scale
-    fx = ds[:, :-1] * ax - ds[:, 1:] * bx
-    fy = ds[:-1, :] * ay - ds[1:, :] * by
-    nd = d.copy()
+    return (ax * scale[:, :-1], bx * scale[:, 1:],
+            ay * scale[:-1, :], by * scale[1:, :])
+
+
+def flux_apply(d, faces, inplace=False):
+    """One substep of the density `d` across `faces` (flux_faces), as a new
+    array (or into `d` itself when `inplace`). Each face's net flux is
+    taken from one cell and added to the other, and the frame's edges have
+    no face, so the total is unchanged."""
+    ax, bx, ay, by = faces
+    fx = d[:, :-1] * ax
+    fx -= d[:, 1:] * bx
+    fy = d[:-1, :] * ay
+    fy -= d[1:, :] * by
+    nd = d if inplace else d.copy()
     nd[:, :-1] -= fx
     nd[:, 1:] += fx
     nd[:-1, :] -= fy
     nd[1:, :] += fy
     return nd
+
+
+def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
+              budget=SAND["budget"]):
+    """One mass-conserving substep of the density `d` (float32 (h, w)):
+    flux_faces, then flux_apply. The total is unchanged and no cell goes
+    negative."""
+    return flux_apply(d, flux_faces(V, ux, uy, diff, gain, cap, budget))
 
 
 def level_step(d, body, rate, reach):
@@ -600,10 +679,12 @@ def edge_field(luma, w, h, floor=SAND["edge_floor"]):
     g = np.asarray(luma, np.float32)
     if g.shape != (h, w):
         g = cv2.resize(g, (w, h), interpolation=cv2.INTER_LINEAR)
-    g = cv2.GaussianBlur(g, (0, 0), 0.8)
+    s = h / float(BASE_H)
+    g = cv2.GaussianBlur(g, (0, 0), 0.8 * s)
     gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
-    mag = cv2.magnitude(gx, gy)
+    # the slope per BASE_H row, so `floor` means the same at any grid
+    mag = cv2.magnitude(gx, gy) * np.float32(s)
     scale = 1.0 / max(4.0 * float(mag.mean()), float(floor))
     return np.clip(mag * np.float32(scale), 0.0, 1.0)
 
@@ -686,6 +767,20 @@ def paper_step(amount, on, dt, fade=SAND["paper_fade"]):
 
 # ----- the engine ---------------------------------------------------------
 
+def substeps_for(h):
+    """(n, k) for a grid `h` rows tall: the flux substeps a frame, and the
+    factor on the gain and the diffusion. On a grid s = h / BASE_H times
+    finer a cell is 1/s as wide and a potential drops 1/s as much across
+    it, so at the same per-face rates sand would cross the frame s^2 times
+    slower, by drift and by diffusion alike. The grid takes SAND["substeps"]
+    x s^2 substeps (whole ones; k makes up the rounding), so the sand moves
+    as fast and settles into the same shapes at any grid. A substep still
+    moves sand at most about one cell."""
+    want = SAND["substeps"] * (float(h) / BASE_H) ** 2
+    n = max(1, int(math.ceil(want - 1e-9)))
+    return n, want / n
+
+
 class SandField:
     """The sand, its plate and its clocks. Deterministic: the same inputs
     give the same density, frame after frame.
@@ -697,6 +792,7 @@ class SandField:
 
     def __init__(self, grid=SAND["grid"]):
         self.w, self.h = int(grid[0]), int(grid[1])
+        self.substeps, self.rate = substeps_for(self.h)
         self.reset()
 
     def reset(self):
@@ -868,7 +964,7 @@ class SandField:
             V = V + hands_v
         self.V = V.astype(np.float32)
 
-        n = max(1, int(SAND["substeps"]))
+        n, k = self.substeps, np.float32(self.rate)
         if flow is not None:
             f = cv2.resize(flow.astype(np.float32), (w, h),
                            interpolation=cv2.INTER_LINEAR)
@@ -888,8 +984,11 @@ class SandField:
                 + np.float32(SAND["plate_settle"] * ring) * ringing)
         if energy is not None:
             diff += np.float32(SAND["shake"]) * e
-        for _ in range(n):
-            self.d = flux_step(self.d, self.V, ux, uy, diff)
+        faces = flux_faces(self.V, ux, uy, diff * k, gain=SAND["gain"] * k)
+        d = flux_apply(self.d, faces)
+        for _ in range(n - 1):
+            flux_apply(d, faces, inplace=True)
+        self.d = d
         if charge is not None:
             self.d = level_step(self.d, inside, SAND["level"] * min(dt * 30.0, 1.0),
                                 SAND["level_reach"] * h)
@@ -922,24 +1021,259 @@ def fold_density(d, fold, side):
 
 
 def canvas_size(res, grain):
-    """The grain canvas for an output `res` (w, h) and Grain `grain` (grain
-    size in pixels at 720 rows): never taller than the output or CANVAS_H."""
+    """The grain canvas for an output `res` (w, h) and Grain `grain` (a
+    grain's size in output pixels, up to CANVAS_H rows): never taller than
+    the output or CANVAS_H, so a grain is never finer than a pixel. Grain
+    goes in quarter pixels, so a drag of the knob passes few canvas sizes
+    (each builds its noise and pebble planes once)."""
     w, h = int(res[0]), int(res[1])
-    ch = max(8, int(round(min(h, CANVAS_H) / max(float(grain), 1.0))))
-    ch = min(ch, h)
-    cw = max(8, int(round(ch * w / h)))
+    g = max(round(float(grain) * 4.0) / 4.0, 1.0)
+    ch = int(round(min(h, CANVAS_H) / g))
+    ch = min(max(8, ch), h)
+    cw = max(8, int(round(ch * w / float(h))))
     return cw, ch
 
 
-def render(d, res, grain=1.5, ink=(236, 232, 222), ground=(6, 6, 8),
+_TONES = {}
+
+
+def tone_plane(w, h, sparkle=SAND["sparkle"]):
+    """Each grain's own brightness on a w x h canvas, 1 - sparkle x n^3 for
+    static blue noise n (0..1) that lines up with neither the grains'
+    threshold nor the dance: 1 - sparkle .. 1, mean 1 - sparkle / 4, most
+    grains near 1 and a few darker. It only darkens, so a grain the colour
+    table would clip still differs from its neighbours. Kept per canvas."""
+    key = (int(w), int(h), float(sparkle))
+    plane = _TONES.get(key)
+    if plane is None:
+        n = noise_plane(w, h, rolled=True)
+        plane = np.float32(1.0) - np.float32(sparkle) * n * n * n
+        plane = np.ascontiguousarray(plane, np.float32)
+        plane.setflags(write=False)
+        if len(_TONES) > 4:
+            _TONES.clear()
+        _TONES[key] = plane
+    return plane
+
+
+def ink_top(ink, ground):
+    """The most ink a grain shows before the colour table clips: each
+    channel of ground + (ink - ground) x k stops at 255 (or 0, for an ink
+    darker than its ground) at its own k, never past SHADE_MAX, and this
+    is their mean weighted by how much each channel moves the luma. A white
+    ink's channels clip together; an ochre's red clips first and its green,
+    which carries most of the luma, goes on brightening toward gold."""
+    num = den = 0.0
+    for c, (i, g) in enumerate(zip(ink, ground)):
+        span = float(i) - float(g)
+        if abs(span) < 0.5:
+            continue
+        stop = (255.0 - float(g)) / span if span > 0 else float(g) / -span
+        wt = (0.2126, 0.7152, 0.0722)[c] * abs(span)
+        num += wt * min(stop, SHADE_MAX)
+        den += wt
+    return num / den if den > 0.0 else SHADE_MAX
+
+
+# A row of canvas cells slides sideways by one of SLIDES equal parts of a
+# cell, drawn per row (a static draw), so the pebbles line up in neither
+# columns nor diagonals.
+SLIDES = 8
+
+_LAYOUTS = {}
+
+
+def _layout(res, canvas, back=False):
+    """How an output `res` (w, h) falls on a `canvas` (cw, ch) whose rows
+    of cells each slide sideways by their own static part of a cell (two
+    neighbouring rows never by nearly the same, so the cells stagger like
+    packed stones): for each output row its canvas row `iy` and where it
+    sits in it `fy`; for each canvas row its slide; and for each slide, the
+    canvas column of each output column and where it sits in it. A place
+    in a cell runs -1 at one edge to 1 at the other; the cells wrap round
+    the frame's edges. `back` is the layer behind: its rows sit half a cell
+    lower and slide by their own draw, so its pebbles show in the gaps of
+    the front's. Kept per size: (iy, fy, rows, ix, fx), where rows[k] are
+    the canvas rows with slide k and ix[k], fx[k] its columns."""
+    w, h = int(res[0]), int(res[1])
+    cw, ch = int(canvas[0]), int(canvas[1])
+    key = (w, h, cw, ch, bool(back))
+    lay = _LAYOUTS.get(key)
+    if lay is None:
+        cy = (np.arange(h) + 0.5) * (ch / float(h)) - (0.5 if back else 0.0)
+        fl = np.floor(cy)
+        fy = ((cy - fl) * 2.0 - 1.0).astype(np.float32)
+        iy = fl.astype(np.intp) % ch
+        rng = np.random.default_rng(12 if back else 11)
+        slide = np.empty(ch, np.intp)
+        prev = 0
+        lo, hi = SLIDES // 4, SLIDES - SLIDES // 4
+        for r in range(ch):
+            # a step of at least a quarter cell from the row above
+            prev = (prev + int(rng.integers(lo, hi + 1))) % SLIDES
+            slide[r] = prev
+        rows = [np.flatnonzero(slide == k) for k in range(SLIDES)]
+        ix, fx = [], []
+        for k in range(SLIDES):
+            cx = (np.arange(w) + 0.5) * (cw / float(w)) - k / float(SLIDES)
+            fl = np.floor(cx)
+            fx.append(((cx - fl) * 2.0 - 1.0).astype(np.float32))
+            ix.append(fl.astype(np.intp) % cw)
+        lay = (iy, fy, rows, ix, fx)
+        if len(_LAYOUTS) > 64:
+            _LAYOUTS.clear()
+        _LAYOUTS[key] = lay
+    return lay
+
+
+def _spread(a, lay):
+    """A canvas array (ch, cw) drawn over the output in a layout (_layout):
+    every output pixel takes its cell's value."""
+    iy, _, rows, ix, _ = lay
+    out = np.empty((a.shape[0], len(ix[0])), a.dtype)
+    for k, sel in enumerate(rows):
+        out[sel] = a[sel][:, ix[k]]
+    return out[iy]
+
+
+def _spread_rows(vals, lay):
+    """One output-wide row per slide (such as the layout's fx) drawn over
+    the output: each pixel takes the row of its canvas row's slide."""
+    iy, _, rows, _, _ = lay
+    ch = sum(len(sel) for sel in rows)
+    out = np.empty((ch, len(vals[0])), np.float32)
+    for k, sel in enumerate(rows):
+        out[sel] = vals[k]
+    return out[iy]
+
+
+def pebble_amount(res, canvas):
+    """How much a grain is drawn as a pebble (0..1): none while a canvas
+    cell is under SAND["pebble_from"] output pixels across, all of it from
+    SAND["pebble_full"], eased between."""
+    px = float(res[1]) / float(canvas[1])
+    lo, hi = SAND["pebble_from"], SAND["pebble_full"]
+    t = min(max((px - lo) / (hi - lo), 0.0), 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _build_pebbles(res, canvas, amount, paper, back=False):
+    """The pebble shading (pebble_plane) for one size, amount, side and
+    layer, and what it shows on average: (plane, cover, shade)."""
+    w, h = int(res[0]), int(res[1])
+    cw, ch = int(canvas[0]), int(canvas[1])
+    lay = _layout(res, canvas, back)
+    rng = np.random.default_rng(8 if back else 7)
+    j = SAND["pebble_jitter"]
+    jx, jy = rng.uniform(-j, j, (2, ch, cw)).astype(np.float32)
+    # never past the cell's edge, so no pebble is cut straight
+    rad = np.minimum(rng.uniform(*SAND["pebble_r"], size=(ch, cw)),
+                     1.0 - np.maximum(np.abs(jx), np.abs(jy)))
+    rad = rad.astype(np.float32)
+    squash = rng.uniform(*SAND["pebble_squash"], size=(ch, cw))
+    squash = squash.astype(np.float32)
+    turn = rng.uniform(0.0, np.pi, (ch, cw))
+    cs, sn = np.cos(turn).astype(np.float32), np.sin(turn).astype(np.float32)
+
+    fy, fx = lay[1], lay[4]
+    ux = _spread_rows(fx, lay) - _spread(jx, lay)
+    uy = fy[:, None] - _spread(jy, lay)
+    c, s = _spread(cs, lay), _spread(sn, lay)
+    r = _spread(rad, lay)
+    q = _spread(squash, lay)
+    # the pebble's own axes: `along` its long radius, `across` its short
+    along = (ux * c + uy * s) / r
+    across = (uy * c - ux * s) / (r * q)
+    r2 = along * along + across * across
+    # its surface's slope, back on the picture's axes, against the light
+    nx, ny = along * c - across * s, along * s + across * c
+    lx, ly = SAND["light"]
+    if paper:
+        lx, ly = -lx, -ly
+    z = np.sqrt(np.clip(1.0 - r2, 0.0, 1.0))
+    dome = np.clip(0.5 + 0.5 * z + 0.45 * (nx * lx + ny * ly), 0.0, 1.0)
+    # a soft edge about one output pixel wide (across the short radius)
+    px = max(float(h) / ch, 1.0)
+    edge = np.clip((1.0 - np.sqrt(r2)) * (0.5 * px * r * q) + 0.5, 0.0, 1.0)
+    a = float(amount)
+    plane = 1.0 - a * (1.0 - dome * edge)
+    cover = 1.0 - a * (1.0 - float(edge.mean()))
+    plane = np.clip(plane * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+    plane.setflags(write=False)
+    return plane, cover, float(plane.mean()) / 255.0 / cover
+
+
+# Pebble planes, least recently used first. Each is the output's size in
+# bytes (2 MB at 1080p) and takes about 20 ms to build, so the cache holds
+# up to _PEBBLE_BUDGET bytes: at 1080p every gravel size of Grain (about
+# 26, two layers each, about 100 MB) on one side, so a Grain sweep, by
+# hand or by the left hand, builds each size once. At 4K it holds about 8
+# sizes.
+_PEBBLES = OrderedDict()
+_PEBBLE_BUDGET = 128 << 20
+_PEBBLE_MEANS = {}
+
+
+def pebble_cache_clear():
+    """Forget every pebble plane and its means."""
+    _PEBBLES.clear()
+    _PEBBLE_MEANS.clear()
+
+
+def pebble_plane(res, canvas, amount, paper=False, back=False):
+    """The pebble shading over the output, as the share of each pixel's
+    ink that shows over the ground (0..255 for 0..1): in each canvas cell one
+    oval pebble, its centre, size, shape and angle different from cell to
+    cell (a static draw), each row of cells slid by its own part of a cell
+    (_layout), full where it faces the light (SAND["light"]), less toward
+    its rim, and the ground in the gaps between pebbles; then `amount` of
+    the way from flat (1) to that. With `paper` the ink is dark, so it is
+    full where the pebble faces away from the light, and the side toward
+    it catches the paper's light. `back` is the layer behind (_layout),
+    whose pebbles show in the front's gaps where the sand lies deep. uint8
+    (h, w), kept per size, amount, side and layer."""
+    key = (int(res[0]), int(res[1]), int(canvas[0]), int(canvas[1]),
+           round(float(amount), 3), bool(paper), bool(back))
+    plane = _PEBBLES.get(key)
+    if plane is not None:
+        _PEBBLES.move_to_end(key)
+        return plane
+    plane, cover, shade = _build_pebbles(res, canvas, amount, paper, back)
+    _PEBBLES[key] = plane
+    used = sum(p.nbytes for p in _PEBBLES.values())
+    while used > _PEBBLE_BUDGET and len(_PEBBLES) > 1:
+        used -= _PEBBLES.popitem(last=False)[1].nbytes
+    if len(_PEBBLE_MEANS) > 1024:
+        _PEBBLE_MEANS.clear()
+    _PEBBLE_MEANS[key] = (cover, shade)
+    return plane
+
+
+def pebble_mean(res, canvas, amount, paper=False):
+    """What a grain drawn as a pebble (pebble_plane) shows of its ink on
+    average: (cover, shade), the share of its cell the pebble covers and
+    the mean shading inside it, both 0..1."""
+    key = (int(res[0]), int(res[1]), int(canvas[0]), int(canvas[1]),
+           round(float(amount), 3), bool(paper), False)
+    if key not in _PEBBLE_MEANS:
+        pebble_plane(res, canvas, amount, paper)
+    return _PEBBLE_MEANS[key]
+
+
+def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
            paper=0.0, paper_ink=(22, 20, 24), paper_ground=(236, 230, 214),
            rake=SAND["rake"], fill=SAND["fill"], dance=None, tick=0):
     """The sand as an RGB uint8 picture at `res` (w, h).
 
     A grain sits wherever the static blue noise is under the density times
-    `fill`; the raking light from the density's slope lights one side of a
-    pile and shades the other. `paper` (0..1) fades from `ink` on `ground`
-    to `paper_ink` on `paper_ground`.
+    `fill`, on a canvas of `grain` output pixels a grain (canvas_size). The
+    raking light from the density's slope lights one side of a pile and
+    shades the other, and each grain has its own static brightness
+    (tone_plane) under the brightest the colour table draws (ink_top), so
+    a pile deep enough to fill every pixel still shows its grains, on its
+    lit side too. A grain a few pixels across or more is drawn as a pebble
+    (pebble_plane). `paper` (0..1) fades from `ink` on `ground` to
+    `paper_ink` on `paper_ground`.
 
     `dance` (the plate's shake, SandField.shake, or None) makes the stray
     grains on a shaking plate jump: where it is over SAND["dance_from"], a
@@ -949,15 +1283,47 @@ def render(d, res, grain=1.5, ink=(236, 232, 222), ground=(6, 6, 8),
     the brightness; on a still plate the grains are static."""
     w, h = int(res[0]), int(res[1])
     cw, ch = canvas_size(res, grain)
-    soft = cv2.GaussianBlur(d, (0, 0), 1.2)
-    gx = cv2.Sobel(soft, cv2.CV_32F, 1, 0, ksize=3) * 0.125
-    gy = cv2.Sobel(soft, cv2.CV_32F, 0, 1, ksize=3) * 0.125
+    # the light's slope per BASE_H row, so the relief reads the same at any grid
+    s = d.shape[0] / float(BASE_H)
+    soft = cv2.GaussianBlur(d, (0, 0), SAND["rake_soft"] * s)
+    gx = cv2.Sobel(soft, cv2.CV_32F, 1, 0, ksize=3) * np.float32(0.125 * s)
+    gy = cv2.Sobel(soft, cv2.CV_32F, 0, 1, ksize=3) * np.float32(0.125 * s)
     lx, ly = SAND["light"]
     lit = 1.0 - np.float32(rake) * (gx * np.float32(lx) + gy * np.float32(ly))
     np.clip(lit, 0.35, 1.5, out=lit)
-    # (at the paper end, 2 - lit: 0.5..1.65; SHADE_MAX clips the top)
-    dd = cv2.resize(d, (cw, ch), interpolation=cv2.INTER_LINEAR)
-    ll = cv2.resize(lit, (cw, ch), interpolation=cv2.INTER_LINEAR)
+    p = float(np.clip(paper, 0.0, 1.0))
+    ink_c = (1.0 - p) * np.asarray(ink, np.float64) \
+        + p * np.asarray(paper_ink, np.float64)
+    gnd_c = (1.0 - p) * np.asarray(ground, np.float64) \
+        + p * np.asarray(paper_ground, np.float64)
+    # on black the light brightens a grain; on paper it darkens the ink
+    # where the light falls away (so relief reads both ways), blended
+    # through the paper's fade so nothing switches mid-fade
+    # (at the paper end, 2 - lit: 0.5..1.65)
+    shade = lit * np.float32(1.0 - 2.0 * p) + np.float32(2.0 * p)
+    # each grain's own tone (tone_plane) only darkens it, so the shade is
+    # raised by the tone's mean (an unclipped grain keeps its brightness on
+    # average) and held under the brightest the colour table draws before
+    # the tone goes on: a grain there is still a grain. Done on the grid,
+    # before the resize, where it is cheap
+    shade *= np.float32(1.0 / (1.0 - 0.25 * SAND["sparkle"]))
+    np.minimum(shade, np.float32(ink_top(ink_c, gnd_c)), out=shade)
+    # pebbles show less of their ink than a square grain (the gaps between
+    # them, and their shading), so more of the canvas holds one
+    a = pebble_amount((w, h), (cw, ch)) if (cw, ch) != (w, h) else 0.0
+    if a > 0.0:
+        cover, inside = pebble_mean((w, h), (cw, ch), a, paper=p >= 1.0)
+        fill = fill / max(cover * inside, 0.2)
+    # the work at the canvas's size: the grain test and each grain's ink
+    # amount (0..SHADE_MAX) as one byte, then a colour table
+    # a canvas coarser than the grid averages it, so a line thinner than a
+    # grain keeps its sand instead of falling between the samples
+    interp = cv2.INTER_AREA if ch < d.shape[0] else cv2.INTER_LINEAR
+    dd = cv2.resize(d * np.float32(fill), (cw, ch), interpolation=interp)
+    shade = cv2.resize(shade, (cw, ch), interpolation=interp)
+    # gravel keeps the untoned shade for the sand between its pebbles
+    toned = cv2.multiply(shade, tone_plane(cw, ch, SAND["sparkle"]),
+                         dst=None if a > 0.0 else shade)
     plane = noise_plane(cw, ch)
     if dance is not None:
         lo, hi = SAND["dance_from"], SAND["dance_full"]
@@ -970,24 +1336,40 @@ def render(d, res, grain=1.5, ink=(236, 232, 222), ground=(6, 6, 8),
             moved = noise_plane(cw + 64, ch + 64)[oy:oy + ch, ox:ox + cw]
             plane = np.where(noise_plane(cw, ch, turned=True) < share,
                              moved, plane)
-    grains = (plane < dd * np.float32(fill)).astype(np.float32)
-
-    p = float(np.clip(paper, 0.0, 1.0))
-    ink_c = (1.0 - p) * np.asarray(ink, np.float64) \
-        + p * np.asarray(paper_ink, np.float64)
-    gnd_c = (1.0 - p) * np.asarray(ground, np.float64) \
-        + p * np.asarray(paper_ground, np.float64)
-    # on black the light brightens a grain; on paper it darkens the ink
-    # where the light falls away (so relief reads both ways), blended
-    # through the paper's fade so nothing switches mid-fade
-    shade = ll * np.float32(1.0 - 2.0 * p) + np.float32(2.0 * p)
-    # each grain's ink amount (0..SHADE_MAX) as one byte, then a colour
-    # table: one lookup per pixel instead of float maths on three channels
-    q = cv2.convertScaleAbs(grains * shade, alpha=255.0 / SHADE_MAX)
+    grains = cv2.compare(plane, dd, cv2.CMP_LT)          # 255 where a grain sits
+    q = cv2.bitwise_and(cv2.convertScaleAbs(toned, alpha=255.0 / SHADE_MAX),
+                        grains)
     k = np.arange(256, dtype=np.float64)[:, None] * (SHADE_MAX / 255.0)
     lut = np.clip(gnd_c[None, :] + (ink_c - gnd_c)[None, :] * k, 0.0, 255.0)
-    pic = cv2.LUT(cv2.merge([q, q, q]), lut.astype(np.uint8)[:, None, :])
-    if (cw, ch) == (w, h):
-        return pic
-    interp = cv2.INTER_NEAREST if ch < h else cv2.INTER_AREA
-    return cv2.resize(pic, (w, h), interpolation=interp)
+    lut = lut.astype(np.uint8)[:, None, :]
+    if a <= 0.0:
+        if (cw, ch) != (w, h):
+            q = cv2.resize(q, (w, h), interpolation=cv2.INTER_NEAREST)
+        return cv2.LUT(cv2.merge([q, q, q]), lut)
+    lay = _layout((w, h), (cw, ch))
+
+    def pebbles(back):
+        if 0.0 < p < 1.0:
+            # mid-fade, between the two sides' shading
+            return cv2.addWeighted(
+                pebble_plane((w, h), (cw, ch), a, False, back), 1.0 - p,
+                pebble_plane((w, h), (cw, ch), a, True, back), p, 0.0)
+        return pebble_plane((w, h), (cw, ch), a, p >= 1.0, back)
+
+    # each pebble shows its share of its grain's ink
+    q = cv2.multiply(_spread(q, lay), pebbles(False), scale=1.0 / 255.0)
+    # where the sand is deeper than one layer (more than a grain a cell)
+    # the pebbles pack: a layer behind shows in the gaps, carrying the
+    # pile's own ink (the shade without the grains' tones, drawn up
+    # smooth), up to SAND["pack_fill"] of it from SAND["pack_full"] grains
+    # a cell, and the sand between the back pebbles SAND["pack_floor"] of
+    # that
+    over = np.clip((dd - np.float32(1.0))
+                   * np.float32(1.0 / (SAND["pack_full"] - 1.0)), 0.0, 1.0)
+    if float(over.max()) > 0.0:
+        gap = cv2.convertScaleAbs(shade * over,
+                                  alpha=255.0 * SAND["pack_fill"] / SHADE_MAX)
+        gap = cv2.resize(gap, (w, h), interpolation=cv2.INTER_LINEAR)
+        back = cv2.max(pebbles(True), int(round(255.0 * SAND["pack_floor"])))
+        q = cv2.max(q, cv2.multiply(gap, back, scale=1.0 / 255.0))
+    return cv2.LUT(cv2.merge([q, q, q]), lut)
