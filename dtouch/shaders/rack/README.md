@@ -32,8 +32,9 @@ The rack's ordered-dither pass, `dither.frag`, lives in the browser-shared unit
 `../dither/` (loaded by `rack_gl.load_shared_shader`); see that README.
 
 `mosh.frag` mirrors `dtouch.mosh.mosh` exactly (whole-pixel drags, whole
-ticks, and integer hashes for the bleed streaks and the soft tear's frayed
-edges; `tests/test_mosh.py`). It ping-pongs between two RGBA8 targets whose
+ticks, integer weights for the soft tear's blended drags, and integer
+hashes for the bleed streaks and the soft tear's frayed edges;
+`tests/test_mosh.py`). It ping-pongs between two RGBA8 targets whose
 alpha holds each block's still ticks, and reads the shared flow from an
 RG32F texture the plan carries. Its body stays inside GLSL 3.30 and ES 3.00
 so it can move to a browser-shared unit without changes.

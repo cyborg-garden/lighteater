@@ -55,7 +55,8 @@ asset, or anything in `dtouch/dither.py`. A rerun with nothing changed is a no-o
   `biases`, `bias_invert`, `palette_names`, `palettes`, `authored_inverse`,
   `legacy_palettes`, `one_bit_pairs` (the stops a 1-bit dither renders,
   `low_depth_stops(palette_stops(name, inv), 2)`), `builtin`, `web_builtin`
-  (built-ins whose algorithm is in `web_algos`), `defaults`, `constants`,
+  (built-ins whose algorithm is in `web_algos` and that leave Mosh off: the
+  page has no SIGNAL rack), `defaults`, `constants`,
   `matrices` (`bayer4` = `_bayer_matrix(4) * 16`, `bluenoise64` = the asset
   times 4096, both exact integers; divide on upload), `luts` (`lin` per
   levels, `enc` per `"levels,gamma"`), `modes` (the home-menu card of

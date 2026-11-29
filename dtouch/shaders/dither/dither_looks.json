@@ -317,6 +317,21 @@
    "palette": "mono",
    "matte": "off"
   },
+  "mosh": {
+   "algorithm": "Blue noise",
+   "bits": 1.0,
+   "gamma": true,
+   "bias": "auto",
+   "contrast": 1.15,
+   "scale": 360.0,
+   "palette": "mono",
+   "matte": "off",
+   "signal": {
+    "mosh": "tear",
+    "melt": 2.6,
+    "hold": 3.0
+   }
+  },
   "CCCCCC": {
    "algorithm": "Riemersma",
    "bits": 2.0,
@@ -376,6 +391,21 @@
    "scale": 56.0,
    "palette": "mono",
    "matte": "off"
+  },
+  "mosh phosphor": {
+   "algorithm": "Bayer",
+   "bits": 1.0,
+   "gamma": true,
+   "bias": "auto",
+   "contrast": 1.15,
+   "scale": 360.0,
+   "palette": "green phosphor",
+   "matte": "off",
+   "signal": {
+    "mosh": "tear",
+    "melt": 2.6,
+    "hold": 3.0
+   }
   },
   "riemersma still": {
    "algorithm": "Riemersma",

@@ -210,7 +210,9 @@ The picture is redrawn from dots, patterns or characters.
 - Colour: `dithergirl.palette`, then `dithergirl.tint` and `dithergirl.hue` to
   steer it. `dithergirl.invert` swaps ink and paper, which is a full-frame
   brightness change, so use it rarely.
-- Looks to start from: `newsprint`, `phosphor`, `ascii`.
+- Looks to start from: `newsprint`, `phosphor`, `ascii`, and `mosh` (Mosh
+  on over a fine 1-bit dither; the look turns `signal.mosh` on and it stays
+  on when you pick another look).
 
 ### Physarum (`physarum`)
 

@@ -16,7 +16,10 @@
 // u_bleed: each pixel is live or torn, never a blend. A rank belongs to a
 // streak of u_dash pixels along the row. With u_ragged > 0 the grid frays:
 // each pixel is drawn by the block a hashed offset (one per u_cell cell)
-// lands it in, while each block's alpha keeps its own timer.
+// lands it in, while each block's alpha keeps its own timer. With
+// u_smooth = 1 each pixel is dragged by the block drags blended between the
+// four block centres around it, by whole-pixel weights, rounded half up by
+// integer division (dtouch/mosh.py smooth_drags).
 // Texel space throughout: row 0 is the image top, as uploaded. Kept inside
 // GLSL 3.30 and ES 3.00 (tests/test_mosh.py lints it).
 uniform sampler2D u_bent;    // this frame's picture (RGBA8)
@@ -39,6 +42,7 @@ uniform int u_salt;          // this frame's scatter of bleeding streaks (bleed_
 uniform int u_dash;          // output pixels: a bleed streak's length
 uniform int u_ragged;        // output pixels the grid frays; 0 keeps it crisp
 uniform int u_cell;          // output pixels: one fray offset's cell
+uniform int u_smooth;        // 1: drags blend between block centres
 layout(location = 0) out vec4 o;
 
 float hash(vec3 p) {
@@ -88,12 +92,11 @@ ivec2 fray(ivec2 p) {
                int(((v >> 24u) * span) >> 8u)) - u_ragged;
 }
 
-// Block b this frame: its drag after the reach (v), whether it moves, its
-// still ticks (t) and whether those reach its threshold (healed).
-void block_state(ivec2 b, out ivec2 v, out bool moving, out int t, out bool healed) {
-  ivec2 c = min(b * u_block + u_block / 2, u_size - 1);
+// Block b's drag after the reach: the longest drag within u_reach blocks,
+// and whether any of those blocks moves.
+ivec2 reached(ivec2 b, out bool moving) {
   ivec2 nb = (u_size + u_block - 1) / u_block;
-  v = drag(b, moving);
+  ivec2 v = drag(b, moving);
   int best = v.x * v.x + v.y * v.y;
   for (int dy = -u_reach; dy <= u_reach; dy++) {
     for (int dx = -u_reach; dx <= u_reach; dx++) {
@@ -110,6 +113,14 @@ void block_state(ivec2 b, out ivec2 v, out bool moving, out int t, out bool heal
       }
     }
   }
+  return v;
+}
+
+// Block b this frame: its drag after the reach (v), whether it moves, its
+// still ticks (t) and whether those reach its threshold (healed).
+void block_state(ivec2 b, out ivec2 v, out bool moving, out int t, out bool healed) {
+  ivec2 c = min(b * u_block + u_block / 2, u_size - 1);
+  v = reached(b, moving);
 
   t = int(floor(texelFetch(u_prev, b * u_block, 0).a * 255.0 + 0.5));
   if (u_freeze == 0) t = min(t + u_ticks, 255);
@@ -122,6 +133,35 @@ void block_state(ivec2 b, out ivec2 v, out bool moving, out int t, out bool heal
   }
   float thr = (u_hold + u_spread * hash(vec3(float(b.x), float(b.y), 41.0))) * u_tickHz;
   healed = float(t) >= thr;
+}
+
+// Along one axis of n pixels and nb blocks: the block whose centre is at or
+// before the pixel (x), the next one (y) and how far past x's centre the
+// pixel lies (z). Before the first centre and from the last on, z is 0.
+ivec3 smooth_axis(int p, int n, int nb) {
+  int s = p - u_block / 2;
+  if (s < 0) return ivec3(0, 0, 0);
+  int b0 = s / u_block;
+  if (b0 >= nb - 1) return ivec3(nb - 1, nb - 1, 0);
+  return ivec3(b0, b0 + 1, s - b0 * u_block);
+}
+
+// The pixel's blended drag (dtouch/mosh.py smooth_drags).
+ivec2 smooth_drag(ivec2 p) {
+  ivec2 nb = (u_size + u_block - 1) / u_block;
+  ivec3 ax = smooth_axis(p.x, u_size.x, nb.x);
+  ivec3 ay = smooth_axis(p.y, u_size.y, nb.y);
+  bool m;
+  ivec2 v00 = clamp(reached(ivec2(ax.x, ay.x), m), -u_size, u_size);
+  ivec2 v10 = clamp(reached(ivec2(ax.y, ay.x), m), -u_size, u_size);
+  ivec2 v01 = clamp(reached(ivec2(ax.x, ay.y), m), -u_size, u_size);
+  ivec2 v11 = clamp(reached(ivec2(ax.y, ay.y), m), -u_size, u_size);
+  ivec2 r0 = v00 * (u_block - ax.z) + v10 * ax.z;
+  ivec2 r1 = v01 * (u_block - ax.z) + v11 * ax.z;
+  ivec2 num = r0 * (u_block - ay.z) + r1 * ay.z;
+  int d = u_block * u_block;
+  int bias = 16384;                    // dtouch/mosh.py SMOOTH_BIAS
+  return (num + (bias * d + d / 2)) / d - bias;
 }
 
 void main() {
@@ -137,6 +177,8 @@ void main() {
     ivec2 f = clamp(p + fray(p), ivec2(0), u_size - 1) / u_block;
     if (f != b) block_state(f, v, moving, t, healed);
   }
+
+  if (u_smooth != 0) v = smooth_drag(p);
 
   vec4 live = texelFetch(u_bent, p, 0);
   vec3 rgb = live.rgb;
