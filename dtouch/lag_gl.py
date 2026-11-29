@@ -414,6 +414,7 @@ class LagGL:
             self._set(prog, "u_age", tuple(map(float, LAG["dripAge"])))
             self._set(prog, "u_rate", LAG["dripRate"])
             self._set(prog, "u_runners", LAG["dripRunners"])
+            self._set(prog, "u_pool", LAG["dripPool"])
             self._set(prog, "u_level", float(self.level["chrome"]))
             self._draw(self.p_drip, nxt_fbo, nxt_t.size)
             self._di = 1 - self._di

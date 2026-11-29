@@ -495,6 +495,42 @@ def test_chrome_drips_fall_below_a_moving_body_then_dry():
     assert dry.max() == 0.0, dry.max()
 
 
+
+def _runner_weight(w):
+    """drip.frag's runner weight for each of w columns, in numpy: which
+    columns metal is laid down in. 0 is a column no runner touches."""
+    def col_hash(p):
+        p = np.float32(p) * np.float32(0.1031) % np.float32(1.0)
+        p = p * (p + np.float32(33.33))
+        p = p * (p + p)
+        return p % np.float32(1.0)
+
+    def smooth(e0, e1, x):
+        t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+
+    across = (np.arange(w, dtype=np.float32) + 0.5) / np.float32(LAG["dripRunners"])
+    col = np.floor(across)
+    return (smooth(0.45, 0.75, col_hash(col + 7.0))
+            * (1.0 - smooth(0.12, 0.42, np.abs(across % 1.0 - 0.5))))
+
+
+def test_an_old_drip_spreads_sideways_into_a_pool():
+    """A drip that has stopped falling shares its metal with the dry texels
+    beside it, so metal reaches columns no runner lays it down in. Without
+    the spread every wet texel stays in its runner's own column."""
+    m, _ = _rig(lg_depth=1.4, lg_prism=0.0, lg_shape_idx=0, **_layers(chrome=True))
+    try:
+        widest = 0
+        for i in range(90):
+            m.step(_moving(i), None, DT)
+            if i >= 30:
+                wet = m.gl.drips()[..., 0] > LAG["dripShow"][0]
+                widest = max(widest, int(wet[:, _runner_weight(wet.shape[1]) == 0.0].sum()))
+    finally:
+        m.stop()
+    assert widest > 40, widest
+
 def test_switching_the_chrome_off_takes_its_drips_away():
     m, host = _rig(lg_depth=1.4, lg_prism=0.0, lg_shape_idx=0, **_layers(chrome=True))
     try:

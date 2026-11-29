@@ -2,11 +2,14 @@
 // The chrome layer's drips, one frame on, at the small picture's size.
 // Red is how much liquid metal a texel holds, green that amount times how
 // long ago it left the body (seconds), so the linear filter averages ages
-// by metal and an empty texel (0, 0) does not make a drip look young. Metal leaves the late body's lower edges in thin
-// runners (one in a few columns, each its own speed), falls, slows as it
-// ages, spreads sideways into a pool, and dries away. Nothing is laid down
-// where the late body is not, so a still room holds no drips, and the ones
-// that fell dry within u_age.y seconds.
+// by metal and an empty texel (0, 0) does not make a drip look young.
+// Metal leaves the late body's lower edges in thin runners (one in a few
+// columns, each its own speed), falls, slows as it ages and stops by
+// u_age.x. From half that age on it shares its metal with the texels beside
+// it, wet or dry, and they take its age with it, so the slow old tip of a
+// runner widens into a bead and then a small pool. Then it dries away.
+// Nothing is laid down where the late body is not, so a still room holds no
+// drips, and the ones that fell dry within u_age.y seconds.
 in vec2 v_uv;
 layout(location = 0) out vec4 o;
 uniform sampler2D u_prev;     // last frame's drips: r amount, g amount x age (s)
@@ -17,6 +20,7 @@ uniform float u_fall;         // uv a second a fresh drip falls
 uniform vec2 u_age;           // s: a drip stops falling by .x, has dried by .y
 uniform float u_rate;         // metal laid down a second at a full edge
 uniform float u_runners;      // columns per runner (texels)
+uniform float u_pool;         // texels^2 a second an old drip spreads by
 uniform float u_level;        // the chrome layer's strength, 0..1
 
 // hash without sine (Dave Hoskins, MIT): 0..1 from a number
@@ -44,12 +48,21 @@ void main() {
   float speed = u_fall * pace * (1.0 - smoothstep(0.0, u_age.x, hereAge));
   vec2 from = v_uv - vec2(0.0, speed * u_dt);
   vec2 prev = texture(u_prev, from).rg;
+  // an old drip spreads sideways into a pool. Each pair of side-by-side
+  // texels trades metal at the pace of the wetter one's age, the same pace
+  // seen from either side, so the trade moves metal and makes none. Red and
+  // green trade alike,
+  // so a dry texel that takes metal takes the sender's age with it.
+  vec2 left = texture(u_prev, from - vec2(t.x, 0.0)).rg;
+  vec2 right = texture(u_prev, from + vec2(t.x, 0.0)).rg;
+  vec2 wetL = left.r > prev.r ? left : prev;
+  vec2 wetR = right.r > prev.r ? right : prev;
+  float k = min(u_pool * u_dt, 0.25);    // 0.25 a side keeps the trade stable
+  float gL = smoothstep(0.5 * u_age.x, u_age.x, wetL.g / max(wetL.r, 1e-4));
+  float gR = smoothstep(0.5 * u_age.x, u_age.x, wetR.g / max(wetR.r, 1e-4));
+  prev += k * (gL * (left - prev) + gR * (right - prev));
+  float amount = prev.r;
   float age = prev.g / max(prev.r, 1e-4);
-  // an old drip spreads sideways into a pool
-  float spread = smoothstep(0.5 * u_age.x, u_age.x, age);
-  vec2 side = 0.5 * (texture(u_prev, from - vec2(t.x, 0.0)).rg
-                   + texture(u_prev, from + vec2(t.x, 0.0)).rg);
-  float amount = mix(prev.r, max(prev.r, 0.9 * side.r), spread);
   // dry away over the last part of its life
   amount *= 1.0 - smoothstep(u_age.x, u_age.y, age);
   age += u_dt;

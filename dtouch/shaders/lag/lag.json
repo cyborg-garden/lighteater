@@ -63,6 +63,7 @@
   ],
   "dripFall": 0.35,
   "dripLift": 0.25,
+  "dripPool": 7.5,
   "dripRate": 6.0,
   "dripRunners": 4.0,
   "dripShow": [

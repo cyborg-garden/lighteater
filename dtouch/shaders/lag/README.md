@@ -104,8 +104,11 @@ reads hands (`../hands/`) when the host has them.
   rim, where the mark still climbs by `chromeCore` a small texel, and only
   its glints (`chromeInner`) inside, so the late body reads through.
 - **Drips dry.** Metal is laid down only on the late body's lower edges,
-  so a still room never drips. A drip falls, slows and spreads into a pool
-  by `dripAge[0]` and has dried by `dripAge[1]`; a trace under 0.004 is
+  so a still room never drips. A drip falls, slows and stops by
+  `dripAge[0]` and has dried by `dripAge[1]`. From half of `dripAge[0]` on
+  it trades metal with the texels beside it at `dripPool` (texels squared a
+  second), and a dry texel that takes metal takes its age too, so the slow
+  tip widens into a bead a few texels across. A trace under 0.004 is
   dropped. Switching the chrome off clears them.
 - **Chrome keeps the light.** The metal's brightness is scaled
   `chromeKeepLight` of the way toward the late body's own blurred
@@ -139,7 +142,8 @@ target's texel, in uv).
 
 `drip.frag`: `u_prev`, `u_luma` (samplers), `u_cover`, `u_dt` (s, at most
 0.1), `u_fall` (dripFall), `u_age` (dripAge), `u_rate` (dripRate),
-`u_runners` (dripRunners), `u_level` (the chrome layer's strength).
+`u_runners` (dripRunners), `u_pool` (dripPool), `u_level` (the chrome
+layer's strength).
 
 `ink.frag`: `u_pic`, `u_luma`, `u_drip` (samplers), `u_chrome` (the chrome
 layer's strength), `u_cover`, `u_metal` (chromeDome, chromeRelief,

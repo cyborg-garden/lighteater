@@ -190,14 +190,17 @@ LAG = {
     # --- chrome drips (drip.frag, at lumaW x lumaH) ---
     # metal leaves the late body's lower edges in runners, one in every
     # dripRunners columns, at dripRate a second at a full edge; it falls at
-    # dripFall (uv a second, each runner 0.55x to 1.45x), stops falling and
-    # spreads into a pool by dripAge[0] s and has dried by dripAge[1] s. A
-    # drip shows from dripShow[0] of metal, fully by [1], and stands
-    # dripLift high, so it shades as a bead
+    # dripFall (uv a second, each runner 0.55x to 1.45x), slows and stops
+    # falling by dripAge[0] s and has dried by dripAge[1] s. From half of
+    # dripAge[0] on it shares its metal sideways at dripPool (texels^2 a
+    # second), so the slow tip widens into a bead and a small pool. A drip
+    # shows from dripShow[0] of metal, fully by [1], and stands dripLift
+    # high, so it shades as a bead
     "dripRunners": 4.0,
     "dripRate": 6.0,
     "dripFall": 0.35,
     "dripAge": (0.9, 1.6),
+    "dripPool": 7.5,
     "dripShow": (0.05, 0.25),
     "dripLift": 0.25,
 }
