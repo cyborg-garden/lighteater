@@ -69,8 +69,11 @@ On macOS keep the build and dist folders out of anything iCloud syncs
 `.github/workflows/build.yml` runs on macOS 15, Windows Server 2025 and
 Ubuntu 22.04. Each job installs the lock, runs the tests headless, builds,
 and runs `check_app.py` on the result. It runs for a pull request that
-touches packaging, for a pushed tag starting with `v`, and when started by
-hand from the Actions tab.
+touches `dtouch/`, `tests/`, `packaging/`, `pyproject.toml` or the workflow,
+for a pushed tag starting with `v`, and when started by hand from the
+Actions tab. A first `changes` job reads the pull request's whole diff and
+decides. GitHub's own `paths:` filter is not used: it sees at most 300
+changed files, and past that it starts no run.
 
 The installers are kept as downloadable run artifacts (30 days) only for a
 tag or a run started by hand. The workflow never makes a GitHub release.
