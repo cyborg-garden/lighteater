@@ -134,8 +134,9 @@ never scrolled up at all), and the mouse is meant to be a fallback that can reac
   and keeps it torn, and holding still rebuilds you block by block; an empty room stays
   clean. While you move you show through your own smear in short streaks. *tear* tears in
   big blocks, *shatter* in finer ones that drag half as far again. Over Physarum's veins
-  the tear frays into them instead of sitting on them as blocks, and pressing `G` there
-  keeps the tear. Particles draws mostly black, so Mosh shows only on its bright parts.
+  the tear frays at its edges and bends the veins along your motion like marbled ink,
+  with no streaks, and pressing `G` there keeps the tear. Dither's `mosh` and
+  `mosh phosphor` looks turn it on. Particles draws mostly black, so Mosh shows only on its bright parts.
   `Melt` sets how far your motion drags the picture and `Hold` how long you stay still
   before it heals. A closed pinch holds the tear and an open palm wipes a clean patch (with
   Hands on). It reads a dim room by stretching its contrast, as far as the camera's noise
