@@ -181,6 +181,9 @@ SAND = {
     # `pebble_full` pixels
     "pebble_from": 1.5,
     "pebble_full": 4.0,
+    # deep gravel packs: where the sand is over one grain a cell the gaps
+    # between pebbles fill with ink, up to `pack_fill` of it at two
+    "pack_fill": 0.45,
     # raking light: strength, direction (x right, y down), and how far the
     # density is softened before its slope lights it (cells at BASE_H)
     "rake": 2.4,
@@ -1073,9 +1076,9 @@ def pebble_plane(res, canvas, amount, paper=False):
     plane = _PEBBLES.get(key)
     if plane is None:
         rng = np.random.default_rng(7)
-        jx, jy = rng.uniform(-0.3, 0.3, (2, ch, cw)).astype(np.float32)
+        jx, jy = rng.uniform(-0.2, 0.2, (2, ch, cw)).astype(np.float32)
         # never past the cell's edge, so no pebble is cut straight
-        rad = np.minimum(rng.uniform(0.6, 0.95, (ch, cw)),
+        rad = np.minimum(rng.uniform(0.7, 1.0, (ch, cw)),
                          1.0 - np.maximum(np.abs(jx), np.abs(jy)))
         rad = rad.astype(np.float32)
 
@@ -1094,14 +1097,16 @@ def pebble_plane(res, canvas, amount, paper=False):
         # a soft edge about one output pixel wide
         px = max(float(h) / ch, 1.0)
         edge = np.clip((1.0 - np.sqrt(r2)) * (0.5 * px * r) + 0.5, 0.0, 1.0)
-        plane = 1.0 - float(amount) * (1.0 - dome * edge)
+        a = float(amount)
+        plane = 1.0 - a * (1.0 - dome * edge)
+        cover = 1.0 - a * (1.0 - float(edge.mean()))
         plane = np.clip(plane * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
         plane.setflags(write=False)
         if len(_PEBBLES) > 8:
             _PEBBLES.clear()
             _PEBBLE_MEANS.clear()
         _PEBBLES[key] = plane
-        _PEBBLE_MEANS[key[:5]] = float(plane.mean()) / 255.0
+        _PEBBLE_MEANS[key[:5]] = (cover, float(plane.mean()) / 255.0 / cover)
     return plane
 
 
@@ -1109,8 +1114,9 @@ _PEBBLE_MEANS = {}
 
 
 def pebble_mean(res, canvas, amount):
-    """The mean of pebble_plane (0..1): the share of its ink a grain shows
-    on average once it is drawn as a pebble."""
+    """What a grain drawn as a pebble (pebble_plane) shows of its ink on
+    average: (cover, shade), the share of its cell the pebble covers and
+    the mean shading inside it, both 0..1."""
     key = (int(res[0]), int(res[1]), int(canvas[0]), int(canvas[1]),
            round(float(amount), 3))
     if key not in _PEBBLE_MEANS:
@@ -1153,16 +1159,20 @@ def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
     # through the paper's fade so nothing switches mid-fade
     # (at the paper end, 2 - lit: 0.5..1.65; SHADE_MAX clips the top)
     shade = lit * np.float32(1.0 - 2.0 * p) + np.float32(2.0 * p)
-    # pebbles show less of their ink than a square grain (the rim and the
-    # gaps), so more of the canvas holds one and the brightness stays
+    # pebbles show less of their ink than a square grain (the gaps between
+    # them, and their shading), so more of the canvas holds one and their
+    # ink is brighter, and the brightness stays
     a = pebble_amount((w, h), (cw, ch)) if (cw, ch) != (w, h) else 0.0
     if a > 0.0:
-        fill = fill / max(pebble_mean((w, h), (cw, ch), a), 0.2)
+        cover, inside = pebble_mean((w, h), (cw, ch), a)
+        fill = fill / max(cover, 0.2)
     # the work at the canvas's size: the grain test and each grain's ink
     # amount (0..SHADE_MAX) as one byte, then a colour table
-    dd = cv2.resize(d * np.float32(fill), (cw, ch),
-                    interpolation=cv2.INTER_LINEAR)
-    shade = cv2.resize(shade, (cw, ch), interpolation=cv2.INTER_LINEAR)
+    # a canvas coarser than the grid averages it, so a line thinner than a
+    # grain keeps its sand instead of falling between the samples
+    interp = cv2.INTER_AREA if ch < d.shape[0] else cv2.INTER_LINEAR
+    dd = cv2.resize(d * np.float32(fill), (cw, ch), interpolation=interp)
+    shade = cv2.resize(shade, (cw, ch), interpolation=interp)
     shade *= tone_plane(cw, ch)
     plane = noise_plane(cw, ch)
     if dance is not None:
@@ -1177,7 +1187,10 @@ def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
             plane = np.where(noise_plane(cw, ch, turned=True) < share,
                              moved, plane)
     grains = cv2.compare(plane, dd, cv2.CMP_LT)          # 255 where a grain sits
-    q = cv2.bitwise_and(cv2.convertScaleAbs(shade, alpha=255.0 / SHADE_MAX),
+    # a pebble's shading darkens it on average (`inside`), so its ink is
+    # raised to match (up to SHADE_MAX)
+    boost = 1.0 / max(inside, 0.3) if a > 0.0 else 1.0
+    q = cv2.bitwise_and(cv2.convertScaleAbs(shade, alpha=255.0 * boost / SHADE_MAX),
                         grains)
     ink_c = (1.0 - p) * np.asarray(ink, np.float64) \
         + p * np.asarray(paper_ink, np.float64)
@@ -1185,34 +1198,34 @@ def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
         + p * np.asarray(paper_ground, np.float64)
     if (cw, ch) != (w, h):
         q = cv2.resize(q, (w, h), interpolation=cv2.INTER_NEAREST)
-        if a > 0.0:
-            # a pebble fades from its ink to the ground at its rim. Past the
-            # ink amount where the first colour channel clips the shading
-            # would not show, so a pebble's ink stops there (eased in with
-            # the pebbles, so turning Grain never jumps)
-            top = _clip_amount(ink_c, gnd_c)
-            top = top + (SHADE_MAX - top) * (1.0 - a)
-            q = cv2.min(q, int(round(255.0 * top / SHADE_MAX)))
-            wt = pebble_plane((w, h), (cw, ch), a, paper=p >= 1.0)
-            if 0.0 < p < 1.0:
-                # mid-fade, between the two sides' shading
-                wt = cv2.addWeighted(pebble_plane((w, h), (cw, ch), a), 1.0 - p,
-                                     pebble_plane((w, h), (cw, ch), a, True), p,
-                                     0.0)
-            q = cv2.multiply(q, wt, scale=1.0 / 255.0)
     k = np.arange(256, dtype=np.float64)[:, None] * (SHADE_MAX / 255.0)
     lut = np.clip(gnd_c[None, :] + (ink_c - gnd_c)[None, :] * k, 0.0, 255.0)
-    return cv2.LUT(cv2.merge([q, q, q]), lut.astype(np.uint8)[:, None, :])
+    if a <= 0.0:
+        return cv2.LUT(cv2.merge([q, q, q]), lut.astype(np.uint8)[:, None, :])
+    wt = pebble_plane((w, h), (cw, ch), a, paper=p >= 1.0)
+    if 0.0 < p < 1.0:
+        # mid-fade, between the two sides' shading
+        wt = cv2.addWeighted(pebble_plane((w, h), (cw, ch), a), 1.0 - p,
+                             pebble_plane((w, h), (cw, ch), a, True), p, 0.0)
+    # where the sand is deeper than one layer (more than a grain a cell)
+    # the pebbles pack: the gaps between them fill with more pebbles' ink
+    over = np.clip(dd - np.float32(1.0), 0.0, 1.0)
+    packed = cv2.convertScaleAbs(over, alpha=255.0 * a * SAND["pack_fill"])
+    packed = cv2.resize(packed, (w, h), interpolation=cv2.INTER_NEAREST)
+    wt = cv2.max(wt, packed)
+    return _toward_ground(cv2.LUT(cv2.merge([q, q, q]),
+                                  lut.astype(np.uint8)[:, None, :]), gnd_c, wt)
 
 
-def _clip_amount(ink, ground):
-    """The ink amount (1..SHADE_MAX) where the first colour channel of
-    ground + (ink - ground) x amount reaches 0 or 255."""
-    top = SHADE_MAX
-    for i, g in zip(ink, ground):
-        span = float(i) - float(g)
-        if span > 1e-6:
-            top = min(top, (255.0 - float(g)) / span)
-        elif span < -1e-6:
-            top = min(top, float(g) / -span)
-    return max(1.0, top)
+def _toward_ground(pic, ground, wt):
+    """`pic` (uint8 RGB) faded toward the flat colour `ground` by `wt`
+    (uint8, 255 keeps the pixel, 0 is the ground), channel by channel in
+    whole bytes: a pebble's rim and the gaps between pebbles, after the
+    colour table, so a lit pebble keeps its highlight."""
+    out = []
+    for c, g in zip(cv2.split(pic), ground):
+        g = int(round(float(g)))
+        up = cv2.multiply(cv2.subtract(c, g), wt, scale=1.0 / 255.0)
+        down = cv2.multiply(cv2.subtract(g, c), wt, scale=1.0 / 255.0)
+        out.append(cv2.subtract(cv2.add(up, g), down))
+    return cv2.merge(out)

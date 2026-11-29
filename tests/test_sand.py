@@ -1013,7 +1013,7 @@ def test_a_slow_grain_drag_passes_few_canvas_sizes():
 def test_a_dense_pile_still_shows_its_grains():
     """Where the sand is so deep every pixel holds a grain, the pile is
     still sand, not a flat sheet: the grains differ in brightness, and
-    gravel shows dark gaps between its pebbles."""
+    gravel shows darker gaps between its pebbles."""
     d = np.full((360, 640), 40.0, np.float32)
     ground = (6, 6, 8)
     fine = S.render(d, (1920, 1080), grain=1.0, ground=ground)
@@ -1021,7 +1021,8 @@ def test_a_dense_pile_still_shows_its_grains():
     assert lum.std() > 12.0, lum.std()
     gravel = S.render(d, (1920, 1080), grain=8.0, ground=ground)
     glum = cv2.cvtColor(gravel, cv2.COLOR_RGB2GRAY)[300:700, 600:1300]
-    assert (glum < 60).mean() > 0.05, (glum < 60).mean()
+    gaps = (glum < 0.5 * float(glum.max())).mean()
+    assert gaps > 0.05, gaps
 
 
 def test_turning_the_grain_knob_never_flashes():
