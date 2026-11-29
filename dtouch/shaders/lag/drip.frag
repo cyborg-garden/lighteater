@@ -7,7 +7,7 @@
 // columns, each its own speed), falls, slows as it ages and stops by
 // u_age.x. From half that age on it shares its metal with the texels beside
 // it, wet or dry, and they take its age with it, so the slow old tip of a
-// runner widens into a bead and then a small pool. Then it dries away.
+// runner widens into a small bead. Then it dries away.
 // Nothing is laid down where the late body is not, so a still room holds no
 // drips, and the ones that fell dry within u_age.y seconds.
 in vec2 v_uv;
@@ -51,8 +51,8 @@ void main() {
   // an old drip spreads sideways into a pool. Each pair of side-by-side
   // texels trades metal at the pace of the wetter one's age, the same pace
   // seen from either side, so the trade moves metal and makes none. Red and
-  // green trade alike,
-  // so a dry texel that takes metal takes the sender's age with it.
+  // green trade alike, so a dry texel that takes metal takes the sender's
+  // age with it.
   vec2 left = texture(u_prev, from - vec2(t.x, 0.0)).rg;
   vec2 right = texture(u_prev, from + vec2(t.x, 0.0)).rg;
   vec2 wetL = left.r > prev.r ? left : prev;
