@@ -51,6 +51,7 @@ import time
 
 from . import gui as _gui
 from . import presets as _presets
+from . import renames
 from . import session as _session
 from .camera import list_cameras
 from .live import live
@@ -114,7 +115,7 @@ def boot_mode_name(mode_arg, still_arg, particles_flags=False):
 # 'flow' is the CLI name for the particles mode ('grid' is the legacy
 # non-shell path and owns no looks).
 MODE_ARG = {"particles": "flow", "dithergirl": "dithergirl", "physarum": "physarum",
-            "bender": "bender", "chrome": "chrome", "lag": "lag",
+            "bender": "bender", "chrome": "chrome", "afterself": "afterself",
             "sand": "sand"}
 MODE_ID = {v: k for k, v in MODE_ARG.items()}
 
@@ -182,10 +183,12 @@ def build_run_parser(prog="lighteater run", control_default=True):
                   else "--control turns it on."))
     ap.add_argument("--mode", default=None,
                     choices=["particles", "dithergirl", "physarum", "bender",
-                             "chrome", "lag", "sand", "flow", "grid"],
+                             "chrome", "afterself", "sand", "flow", "grid",
+                             "lag"],
                     help="boot into this mode. particles is the id every "
-                         "other verb uses; flow is its older name here and "
-                         "grid is the legacy non-shell path")
+                         "other verb uses; flow is its older name here, lag "
+                         "is Afterself's older name and grid is the legacy "
+                         "non-shell path")
     ap.add_argument("--still", default=None, metavar="PATH",
                     help="load a still image (implies --mode dithergirl)")
     ap.add_argument("--ui", default="panel", choices=["panel", "keys"],
@@ -268,8 +271,8 @@ def run_instrument(argv=None, deps=None, control_default=True,
     ap = build_run_parser(prog, control_default)
     args = ap.parse_args(argv)
     # one id everywhere: `particles` is the mode's id; the launcher's own
-    # name for it is `flow`
-    args.mode = MODE_ARG.get(args.mode, args.mode)
+    # name for it is `flow`. A renamed mode's old id (lag) is its new one.
+    args.mode = MODE_ARG.get(renames.mode_id(args.mode), args.mode)
 
     if args.list_cameras:
         cams = deps.list_cameras()
@@ -357,7 +360,7 @@ def run_instrument(argv=None, deps=None, control_default=True,
     elif boot == "chrome":
         # left at auto, chrome picks the person matte when it is installed
         mode = deps.ChromeMode(matte=None if args.matte == "auto" else args.matte)
-    elif boot == "lag":
+    elif boot == "afterself":
         mode = deps.LagMode()
     elif boot == "sand":
         # Sand finds the performer with the person matte unless --matte names one
@@ -719,6 +722,7 @@ def cmd_describe(args):
         d = ControlCore(host).describe()
     else:
         d = _request(sess, "GET", "/describe")
+    args.mode = renames.mode_id(args.mode)
     if args.mode and args.mode not in d.get("modes", {}):
         raise ClientError("no mode %s; one of: %s"
                           % (args.mode, ", ".join(d.get("modes", {}))))
@@ -1025,8 +1029,9 @@ def cmd_recipes(args):
     """List the recipes: name, mode, usual length, what each does."""
     from . import recipes
     found, problems = recipes.load_all()
+    want = renames.mode_id(args.mode)
     rows = sorted((r for r in found.values()
-                   if not args.mode or r["mode"] == args.mode),
+                   if not want or r["mode"] == want),
                   key=lambda r: (r["mode"], r["name"]))
     if args.json:
         print(json.dumps({"ok": True, "recipes": rows, "problems": problems}))

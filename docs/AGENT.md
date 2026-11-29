@@ -32,7 +32,9 @@ lighteater run --headless --source clip.mp4 &      # a video file, looped
 ```
 
 `--mode` takes the same ids as everything else: `particles`, `dithergirl`,
-`physarum`, `bender`, `chrome`, `lag`, `sand`.
+`physarum`, `bender`, `chrome`, `afterself`, `sand`. Afterself was once
+called Lag: `lag` and the old `lag.*` ids still work, and describe answers
+with the new ones.
 
 Stop a session you started with `lighteater stop`. Leave other people's
 running.
@@ -254,16 +256,19 @@ the matte finds them.
 - Mirror it: `chrome.fold` (`off`, `2`, `4`). Colour: `chrome.metal`.
 - Looks to start from: `moth`, `thorn`, `tendril`.
 
-### Lag (`lag`)
+### Afterself (`afterself`)
 
-Moving parts arrive late, in colour ghosts; still parts stay live.
+Moving parts arrive late, in colour ghosts; still parts stay live. What
+lags is whatever changes in the picture (motion), not a person cut-out.
 
-- How late, in seconds: `lag.depth`. Colours pulled apart in time:
-  `lag.prism`.
-- The shape of the delay: `lag.shape`. `lag.flip on` makes the still
-  parts lag instead.
-- One layer over the picture: `lag.layer` (`chrome`, `web`, `lines`).
-- Looks to start from: `time tiles`, `liquid chrome`, `tracking web`.
+- How late, in seconds: `afterself.depth`. Colours pulled apart in time:
+  `afterself.prism`.
+- The shape of the delay: `afterself.shape`. `afterself.flip on` makes the
+  still parts lag instead.
+- One layer over the picture: `afterself.layer` (`web`, `chrome`, `lines`).
+  The mode lands on `web`: a few calm brackets follow the moving parts.
+- Looks to start from: `tracking web`, `liquid chrome`, `roots`,
+  `time tiles`.
 
 ### Sand (`sand`)
 
@@ -366,7 +371,7 @@ lighteater recipe calm-paper-ink --print     # the cue list it becomes
 | `phosphor-coarsen` | dithergirl | green phosphor dots grow chunky, then drain to two tones |
 | `bend-and-heal` | bender | the frame bends hard and splits, then eases back |
 | `grow-a-chrome-creature` | chrome | silver metal grows spines and folds into an insect |
-| `arrive-late` | lag | moving parts arrive later, pour as chrome, then settle |
+| `arrive-late` | afterself | moving parts arrive later, pour as chrome, then settle |
 | `ring-the-plate` | sand | the plate rings into finer figures, then the sand gathers |
 
 A recipe switches to its mode, switches the glitch rack off (a look leaves

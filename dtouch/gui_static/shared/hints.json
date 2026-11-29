@@ -6,7 +6,7 @@
     "physarum": ["physarum.gain", "physarum.weave", "physarum.react", "physarum.exposure", "physarum.evolve"],
     "bender": ["bender.effect", "bender.amount", "bender.sort", "bender.long"],
     "chrome": ["chrome.melt", "chrome.grow", "chrome.sheen", "chrome.void"],
-    "lag": ["lag.depth", "lag.prism", "lag.layer"],
+    "afterself": ["afterself.depth", "afterself.prism", "afterself.layer"],
     "sand": ["sand.ring", "sand.grain", "sand.plate"]
   },
   "labels": {

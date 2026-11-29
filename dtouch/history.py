@@ -20,7 +20,7 @@ import math
 
 # The atlas per tier. `full` is the desktop and any GPU with memory to spare;
 # `low` is for the browser's low-memory tier; `sharp` is for a desktop mode
-# that shows the past full screen (Lag), at four times `full`'s memory. Each
+# that shows the past full screen (Afterself), at four times `full`'s memory. Each
 # holds slices x stride = 64 frames, so an age in seconds means the same on
 # every tier.
 HISTORY = {

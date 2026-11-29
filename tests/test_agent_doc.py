@@ -18,7 +18,7 @@ from rig import Clock, ScriptSource, W, H
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOC = open(os.path.join(ROOT, "docs", "AGENT.md"), encoding="utf-8").read()
-SCOPES = "particles|dithergirl|physarum|bender|chrome|lag|sand|signal|global"
+SCOPES = "particles|dithergirl|physarum|bender|chrome|afterself|sand|signal|global"
 
 
 @pytest.fixture(scope="module")

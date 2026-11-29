@@ -47,6 +47,8 @@ import tempfile
 import time
 from typing import Dict, Optional
 
+from . import renames
+
 # The v1 whitelist of live-applicable keys — retained ONLY for migrating v1
 # files (v1 load() filtered through it, so migration must too). The live
 # schema authority is now the panel spec's save/apply flags (DESIGN.md §2.1).
@@ -206,6 +208,25 @@ def _as_dict(value):
     return value if isinstance(value, dict) else {}
 
 
+def _fold_renamed(modes: dict):
+    """Move a renamed mode's entry to its new id (dtouch.renames), in memory,
+    so the looks, bank and setlist saved under the old name load under the
+    new one and the next write stores them there. When both names are in
+    the file, the new entry wins: its looks win a name clash, and its bank
+    and setlist, when it has them, are the ones kept."""
+    for old, new in renames.MODES.items():
+        if old not in modes:
+            continue
+        was = _as_dict(modes.pop(old))
+        now = _as_dict(modes.get(new))
+        looks = dict(_as_dict(was.get("looks")))
+        looks.update(_as_dict(now.get("looks")))
+        merged = dict(was)
+        merged.update(now)
+        merged["looks"] = looks
+        modes[new] = merged
+
+
 def _coerce(raw: dict) -> dict:
     """Shape-tolerate a hand-edited v2 file in memory: a null / wrong-typed
     sub-object reads as absent instead of raising deeper in the store.
@@ -217,6 +238,7 @@ def _coerce(raw: dict) -> dict:
     file is preserved untouched."""
     raw["meta"] = _as_dict(raw.get("meta"))
     raw["modes"] = modes = _as_dict(raw.get("modes"))
+    _fold_renamed(modes)
     for mode_id, entry in list(modes.items()):
         entry = modes[mode_id] = _as_dict(entry)
         entry["looks"] = {name: cfg for name, cfg

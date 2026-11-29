@@ -1,24 +1,29 @@
-"""Lag: every pixel looks a different distance into the past.
+"""Afterself: every pixel looks a different distance into the past.
 
-A still body is live and sharp. Whatever moves arrives late, and the older
-a part of the picture, the more it turns to a dim, cool monochrome, so the
-past reads at a glance. Spread pulls the colours apart in time: red looks a
-little further back than green, and green than blue. Stillness brings each
-part back to now. With Hands on, an open palm is a window onto the past and
-a pinch closes it.
+The mode was called Lag: `lag` still finds it everywhere (dtouch.renames),
+and its modules keep the lag names. A still body is live and sharp.
+Whatever moves arrives late, and the older a part of the picture, the more
+it turns to a dim, cool monochrome, so the past reads at a glance. Spread
+pulls the colours apart in time: red looks a little further back than
+green, and green than blue. Stillness brings each part back to now. With
+Hands on, an open palm is a window onto the past and a pinch closes it.
+What lags is decided per pixel by how much that pixel changes (motion), not
+by a person model: anything that moves arrives late.
 
-One Layer cycle draws at most one layer over the picture: chrome (the
-late copies of a body pour as liquid metal; hold still and you come back
-to flesh), web (small brackets on the moving parts with tiny ids, joined
-by thin lines that fade in and out) or lines (contour lines wrap the late
-copies, and roots branch out from where the body moves, grow, then
+One Layer cycle draws at most one layer over the picture: web (small
+brackets on the moving parts with tiny ids, joined by thin lines that fade
+in and out; the look the mode lands on), chrome (the rim of a body's late
+copies turns to liquid metal with glints inside, and metal drips from
+their lower edges, runs down and dries; hold still and you come back to
+flesh) or lines (contour lines wrap the
+late copies, and roots branch out from where the body moves, grow, then
 wither). A step of the cycle eases one layer out as the next eases in,
 and none draws at Depth 0.
 
 How it differs from the two time effects that already exist: Circuit
 Bender's long exposure and the web page's Echo BLEND frames together (a
-smear). Lag shows each pixel one moment, so a late limb is a whole limb,
-only somewhere else. Two moments mix only in a short step between stored
+smear). Afterself shows each pixel one moment, so a late limb is a whole
+limb, only somewhere else. Two moments mix only in a short step between stored
 frames. The past is stored at 960 x 540, so a late limb is a little softer
 than a live one; the still room keeps the live detail.
 
@@ -39,14 +44,14 @@ from ..lag import LAG, LAYERS, SHAPES, ema, step_prism
 from ..overlay_ui import RES_OPTIONS
 from ..panelspec import Cycle, PresetList, Section, Slider, Toggle
 
-# Lag violet: clear of Physarum's amber, Dither's magenta, Bender's cyan,
+# Afterself violet: clear of Physarum's amber, Dither's magenta, Bender's cyan,
 # Particles' green and AUTO's gold. BGR (255, 110, 150) = RGB (150, 110, 255).
 ACCENT = (255, 110, 150)
 
 # The mode's perform keys. Each changes the whole picture's timing, so each
 # takes the shared flash budget (not in FREE_COMMANDS) and hands control
 # back from AUTO inside this mode (`release_keys`).
-COMMAND_KEYS = {"lag.shape": "h", "lag.flip": "f"}
+COMMAND_KEYS = {"afterself.shape": "h", "afterself.flip": "f"}
 
 DEPTH_HELP = ("How far back a moving part looks, at most (0 to 2 s). "
               "Fast moves reach it, slow ones lag less.")
@@ -56,9 +61,10 @@ SHAPE_HELP = ("smooth: the moving limb lags. tiles: a moving body breaks "
               "into blocks of different moments. rows: into strips (H).")
 FLIP_HELP = ("While you move, the room sinks into a dim, cool past and you "
              "stay live in full colour (F).")
-LAYER_HELP = ("chrome: move and your late copies pour as liquid metal. "
-              "web: boxes on the moving parts, joined by fading lines. "
-              "lines: contours wrap your late copies, roots branch out.")
+LAYER_HELP = ("web: boxes on the moving parts, joined by fading lines. "
+              "chrome: the edges of your late copies turn to liquid metal "
+              "that drips. lines: contours wrap your late copies, roots "
+              "branch out.")
 
 # The Layer cycle, in the panel's order: none, then each of dtouch.lag.LAYERS.
 LAYER_OPTIONS = ("none", "chrome", "web", "lines")
@@ -72,31 +78,31 @@ def _depth_on(s):
 class LagMode:
     """Per-pixel time lag as a shell plugin (Mode protocol, DESIGN.md §2.2)."""
 
-    id = "lag"
-    title = "Lag"
+    id = "afterself"             # was "lag"; dtouch.renames maps the old id
+    title = "Afterself"
     key = ";"                    # every letter is taken: t hands back, l is Bender's long exposure
     accent = ACCENT
     accepts_still = False
     blurb = "you arrive late\nwhere you move"
     release_keys = "".join(COMMAND_KEYS.values())
     # the commands as data, name -> (key, help); see ParticlesMode.COMMAND_HELP
-    COMMAND_HELP = {"lag.shape": (COMMAND_KEYS["lag.shape"], "Lag shape"),
-                    "lag.flip": (COMMAND_KEYS["lag.flip"], "Flip: still parts lag")}
+    COMMAND_HELP = {"afterself.shape": (COMMAND_KEYS["afterself.shape"], "Afterself shape"),
+                    "afterself.flip": (COMMAND_KEYS["afterself.flip"], "Flip: still parts lag")}
 
     # Built-in looks, most playable first. The first is where the mode lands
-    # and the panic target: a normal picture where a moving body breaks into
-    # blocks of different moments, the older ones dim and cool.
-    # The first four draw no layer; then one look per layer.
+    # and the panic target: the tracking web, a few calm brackets on the
+    # moving parts over a late, smooth body. Then the four looks that draw
+    # no layer, then chrome and roots.
     BUILTIN = {
+        "tracking web": dict(depth=1.4, prism=0.15, shape="smooth", flip=False, layer="web"),
         "time tiles": dict(depth=1.4, prism=0.2, shape="tiles", flip=False, layer="none"),
         "late self": dict(depth=1.4, prism=0.15, shape="smooth", flip=False, layer="none"),
         "only now": dict(depth=1.0, prism=0.15, shape="smooth", flip=True, layer="none"),
         "slit rows": dict(depth=1.2, prism=0.5, shape="rows", flip=False, layer="none"),
         "liquid chrome": dict(depth=1.4, prism=0.0, shape="smooth", flip=False, layer="chrome"),
-        "tracking web": dict(depth=1.4, prism=0.15, shape="smooth", flip=False, layer="web"),
         "roots": dict(depth=1.4, prism=0.15, shape="smooth", flip=False, layer="lines"),
     }
-    DEFAULTS = dict(BUILTIN["time tiles"])
+    DEFAULTS = dict(BUILTIN["tracking web"])
 
     _UI_DEFAULTS = dict(lg_depth=DEFAULTS["depth"], lg_prism=DEFAULTS["prism"],
                         lg_shape_idx=SHAPES.index(DEFAULTS["shape"]),
@@ -124,7 +130,7 @@ class LagMode:
             self.engine = "gl"
         except LagGLUnavailable:
             self.gl, self.engine = None, None
-            self._toast("lag needs the GPU - showing the camera")
+            self._toast("afterself needs the GPU - showing the camera")
 
     def stop(self):
         """Idempotent (DESIGN.md §2.2)."""
@@ -179,7 +185,7 @@ class LagMode:
                       key="res", save=False, nudge=False),
                 Toggle("Mirror", "mirror", on_text="on", save=False),
             ]),
-            Section("LAG", [
+            Section("AFTERSELF", [
                 Slider("Depth", "lg_depth", 0.0, LAG["depthMax"], fmt=".1f",
                        save_key="depth", status="{:.1f} s", hand="R",
                        tip=DEPTH_HELP),
@@ -208,13 +214,14 @@ class LagMode:
             toasts.flash("FLIP ON" if ui.lg_flip else "flip off")
 
         return {
-            "lag.shape": Command("lag.shape", "Lag shape", COMMAND_KEYS["lag.shape"], _shape),
-            "lag.flip": Command("lag.flip", "Flip: still parts lag",
-                                COMMAND_KEYS["lag.flip"], _flip),
+            "afterself.shape": Command("afterself.shape", "Afterself shape",
+                                       COMMAND_KEYS["afterself.shape"], _shape),
+            "afterself.flip": Command("afterself.flip", "Flip: still parts lag",
+                                      COMMAND_KEYS["afterself.flip"], _flip),
         }
 
     def safe_look(self):
-        return "time tiles"
+        return "tracking web"
 
     def status_tail(self, cam_name):
         tail = f"cam {cam_name[:16]}"

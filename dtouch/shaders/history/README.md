@@ -36,7 +36,7 @@ from the texture origin. Each tile holds one **slice**: one stored frame.
 tier holds 64 frames (2.13 s at 30 frames a second), so a delay in seconds
 means the same on each; `low` holds half the slices at two thirds the
 width and height, for 22% of the memory. `sharp` is for a desktop mode
-that shows the past full screen (Lag): twice the width and height of
+that shows the past full screen (Afterself): twice the width and height of
 `full`, for four times the memory. A page uses `full` or `low`.
 
 ## The ring

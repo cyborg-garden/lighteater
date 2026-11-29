@@ -63,6 +63,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from . import presets as _presets
+from . import renames
 from .consent import mic_allowed
 from .cue import CueError, Scheduler, parse_cues
 from .flashguard import MAX_FLASHES_PER_S
@@ -113,7 +114,9 @@ MIC_COMMANDS = ("audio.toggle",)
 MODE_SETTLE_S = 1.0
 
 # run.py's historical spelling of the particles mode
-MODE_ALIASES = {"flow": "particles"}
+# Other names a mode answers to: the launcher's `flow`, and each renamed
+# mode's old id (dtouch.renames).
+MODE_ALIASES = dict({"flow": "particles"}, **renames.MODES)
 
 HANDBACK = {"key": "T", "command": "lighteater handback"}
 
@@ -602,6 +605,7 @@ class ControlCore:
         if not isinstance(pid, str) or not pid:
             return None, _refused("bad_request", "a parameter id is text like "
                                   "physarum.gain")
+        pid = renames.scoped(pid)        # lag.depth is afterself.depth
         params, by_id = self._table()
         if pid in by_id:
             return by_id[pid], None
@@ -1382,7 +1386,7 @@ class ControlCore:
         if not isinstance(command, str) or not command.strip():
             return _refused("bad_request", "a command is named, like "
                             "physarum.burst")
-        command = command.strip()
+        command = renames.scoped(command.strip())    # lag.flip, mode.lag
         cmd = host.reg.get(command)
         if cmd is None:
             for cls in REGISTRY:

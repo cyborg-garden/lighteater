@@ -19,7 +19,7 @@ Mode 'grid' is the older luminance-displaced grid.
     python run.py --mode physarum       # boot into Physarum (slime-mold veins eat the light)
     python run.py --mode bender         # boot into Circuit Bender (live JPEG databending)
     python run.py --mode chrome         # boot into Chrome (your body poured as liquid metal)
-    python run.py --mode lag            # boot into Lag (moving parts arrive late, in colour ghosts)
+    python run.py --mode afterself      # boot into Afterself (moving parts arrive late; lag also works)
     python run.py --mode sand           # boot into Sand (still bodies gather sand; motion rings the plate)
     python run.py --still photo.jpg     # load a still and imply dithergirl
 

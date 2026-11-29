@@ -209,6 +209,18 @@ def test_with_nothing_running_the_tools_say_how_to_start_one():
     assert err is False and "physarum.gain" in content[0]["text"]
 
 
+
+def test_describe_and_recipes_still_answer_to_lag():
+    """Lag is Afterself's old id (dtouch.renames): both tools read it."""
+    tools = mcp.Tools()
+    content, err = tools.call("describe", {"mode": "lag"})
+    text = content[0]["text"]
+    assert err is False and "afterself.depth" in text, text
+    content, err = tools.call("recipes", {"mode": "lag"})
+    text = content[0]["text"]
+    assert err is False and not text.startswith("No recipes"), text
+    assert "afterself" in text
+
 # ------------------------------------------------- the tools, on a toy
 
 @pytest.fixture

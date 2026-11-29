@@ -49,10 +49,10 @@ SHAPES = ("smooth", "tiles", "rows")
 #          (dtouch.lag_roots)
 #   web    small brackets on the moving parts with tiny ids, joined by thin
 #          curved lines that fade in and out (dtouch.lag_web)
-#   chrome the late copies of a body are poured as polished liquid metal:
-#          where the past differs from now, the picture turns to chrome
-#          that reflects a soft studio, its form from the late body's
-#          outline and shading
+#   chrome the late copies of a body turn to polished liquid metal at
+#          their edges (the inside keeps only the metal's glints, so the
+#          body reads through), reflecting a soft studio, and metal drips
+#          from their lower edges, runs down, pools and dries
 LAYERS = ("lines", "web", "chrome")
 
 LAG = {
@@ -179,6 +179,30 @@ LAG = {
     # moves the frame's brightness
     "chromeKeepLight": 0.75,
     "chromeMean": 0.32,
+    # the metal leads at the late body's edges: a texel whose blurred mark
+    # is over chromeCore[0] (fully by [1]) is inside the late body, where
+    # only chromeInner of the metal shows, so the body still reads through
+    "chromeCore": (0.02, 0.06),
+    "chromeInner": 0.7,
+    # the metal's contrast about the picture's own light: deeper darks and
+    # brighter glints with the same mean
+    "chromeContrast": 1.25,
+    # --- chrome drips (drip.frag, at lumaW x lumaH) ---
+    # metal leaves the late body's lower edges in runners, one in every
+    # dripRunners columns, at dripRate a second at a full edge; it falls at
+    # dripFall (uv a second, each runner 0.55x to 1.45x), slows and stops
+    # falling by dripAge[0] s and has dried by dripAge[1] s. From half of
+    # dripAge[0] on it shares its metal sideways at dripPool (texels^2 a
+    # second), so the slow tip widens into a bead and a small pool. A drip
+    # shows from dripShow[0] of metal, fully by [1], and stands dripLift
+    # high, so it shades as a bead
+    "dripRunners": 4.0,
+    "dripRate": 6.0,
+    "dripFall": 0.35,
+    "dripAge": (0.9, 1.6),
+    "dripPool": 7.5,
+    "dripShow": (0.05, 0.25),
+    "dripLift": 0.25,
 }
 
 PRISM_MAX = LAG["prismMax"]
