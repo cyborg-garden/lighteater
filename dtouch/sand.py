@@ -292,9 +292,12 @@ def chladni(n, m, w, h, origin=(0.0, 0.0)):
     xs, ys = plate_axes(w, h, (-origin[0], -origin[1]))
     k = np.pi * h / float(w)              # the plate is the frame's width
     px, py = xs * k, ys * k
-    f = (np.outer(np.cos(m * py), np.cos(n * px))
-         + sign * np.outer(np.cos(n * py), np.cos(m * px)))
-    return (np.abs(f) * 0.5).astype(np.float32)
+    c32 = lambda v: np.cos(v).astype(np.float32)
+    f = np.outer(c32(m * py), c32(n * px))
+    f += np.float32(sign) * np.outer(c32(n * py), c32(m * px))
+    np.abs(f, out=f)
+    f *= np.float32(0.5)
+    return f
 
 
 def bessel_j(n, x):
@@ -513,43 +516,68 @@ def landing_density(w, h, pair=None, plate="square"):
 
 # ----- the flux step ------------------------------------------------------
 
-def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
-              budget=SAND["budget"]):
-    """One mass-conserving substep of the density `d` (float32 (h, w)).
+def flux_faces(V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
+               budget=SAND["budget"]):
+    """The share of a cell's sand that crosses each face in one substep:
+    (ax, bx, ay, by), what the left, right, upper and lower cell of each
+    face gives across it. They depend only on the potential, the push and
+    the diffusion, so a frame works them out once for all its substeps.
 
-    Across each face between two neighbours the sand moves downhill in `V`
-    (gain x the potential drop) plus the face's share of the push (ux, uy:
-    cells a substep, x right, y down), upwind: it is taken from the cell it
-    leaves. `diff` (per cell, a share a face) exchanges sand both ways. A
-    cell that would give away more than `budget` of itself in one substep
-    gives proportionally less on every face, so no cell goes negative. Each
-    face's net flux is taken from one cell and added to the other, and the
-    frame's edges have no face, so the total is unchanged."""
-    dfx = 0.5 * (diff[:, :-1] + diff[:, 1:])
-    dfy = 0.5 * (diff[:-1, :] + diff[1:, :])
-    wx = gain * (V[:, :-1] - V[:, 1:]) + 0.5 * (ux[:, :-1] + ux[:, 1:])
-    wy = gain * (V[:-1, :] - V[1:, :]) + 0.5 * (uy[:-1, :] + uy[1:, :])
-    np.clip(wx, -cap, cap, out=wx)
-    np.clip(wy, -cap, cap, out=wy)
-    ax = np.maximum(wx, 0.0) + dfx         # out of the left cell
-    bx = np.maximum(-wx, 0.0) + dfx        # out of the right cell
-    ay = np.maximum(wy, 0.0) + dfy         # out of the upper cell
-    by = np.maximum(-wy, 0.0) + dfy        # out of the lower cell
-    out = np.zeros_like(d)
+    Across each face the sand moves downhill in `V` (gain x the potential
+    drop) plus the face's share of the push (ux, uy: cells a substep, x
+    right, y down), upwind: it is taken from the cell it leaves. `diff`
+    (per cell, a share a face) exchanges sand both ways. A cell that would
+    give away more than `budget` of itself in one substep gives
+    proportionally less on every face, so no cell goes negative."""
+    half, zero = np.float32(0.5), np.float32(0.0)
+    g, c = np.float32(gain), np.float32(cap)
+    dfx = (diff[:, :-1] + diff[:, 1:]) * half
+    dfy = (diff[:-1, :] + diff[1:, :]) * half
+    wx = (V[:, :-1] - V[:, 1:]) * g + (ux[:, :-1] + ux[:, 1:]) * half
+    wy = (V[:-1, :] - V[1:, :]) * g + (uy[:-1, :] + uy[1:, :]) * half
+    for a in (wx, wy):
+        np.minimum(a, c, out=a)
+        np.maximum(a, -c, out=a)
+    bx = np.maximum(-wx, zero) + dfx       # out of the right cell
+    ax = np.maximum(wx, zero, out=wx)      # out of the left cell
+    ax += dfx
+    by = np.maximum(-wy, zero) + dfy       # out of the lower cell
+    ay = np.maximum(wy, zero, out=wy)      # out of the upper cell
+    ay += dfy
+    out = np.zeros(V.shape, np.float32)
     out[:, :-1] += ax
     out[:, 1:] += bx
     out[:-1, :] += ay
     out[1:, :] += by
     scale = np.minimum(1.0, budget / np.maximum(out, 1e-6)).astype(np.float32)
-    ds = d * scale
-    fx = ds[:, :-1] * ax - ds[:, 1:] * bx
-    fy = ds[:-1, :] * ay - ds[1:, :] * by
-    nd = d.copy()
+    return (ax * scale[:, :-1], bx * scale[:, 1:],
+            ay * scale[:-1, :], by * scale[1:, :])
+
+
+def flux_apply(d, faces, inplace=False):
+    """One substep of the density `d` across `faces` (flux_faces), as a new
+    array (or into `d` itself when `inplace`). Each face's net flux is
+    taken from one cell and added to the other, and the frame's edges have
+    no face, so the total is unchanged."""
+    ax, bx, ay, by = faces
+    fx = d[:, :-1] * ax
+    fx -= d[:, 1:] * bx
+    fy = d[:-1, :] * ay
+    fy -= d[1:, :] * by
+    nd = d if inplace else d.copy()
     nd[:, :-1] -= fx
     nd[:, 1:] += fx
     nd[:-1, :] -= fy
     nd[1:, :] += fy
     return nd
+
+
+def flux_step(d, V, ux, uy, diff, gain=SAND["gain"], cap=SAND["cap"],
+              budget=SAND["budget"]):
+    """One mass-conserving substep of the density `d` (float32 (h, w)):
+    flux_faces, then flux_apply. The total is unchanged and no cell goes
+    negative."""
+    return flux_apply(d, flux_faces(V, ux, uy, diff, gain, cap, budget))
 
 
 def level_step(d, body, rate, reach):
@@ -888,8 +916,11 @@ class SandField:
                 + np.float32(SAND["plate_settle"] * ring) * ringing)
         if energy is not None:
             diff += np.float32(SAND["shake"]) * e
-        for _ in range(n):
-            self.d = flux_step(self.d, self.V, ux, uy, diff)
+        faces = flux_faces(self.V, ux, uy, diff)
+        d = flux_apply(self.d, faces)
+        for _ in range(n - 1):
+            flux_apply(d, faces, inplace=True)
+        self.d = d
         if charge is not None:
             self.d = level_step(self.d, inside, SAND["level"] * min(dt * 30.0, 1.0),
                                 SAND["level_reach"] * h)
