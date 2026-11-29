@@ -277,6 +277,73 @@ def test_a_soft_tear_has_frayed_edges_not_a_box():
     assert (box & ~torn).sum() > 0.2 * box.sum()
 
 
+def test_smooth_drags_blend_the_block_drags_between_their_centres():
+    """A smooth tear's drag at a pixel is the block drags blended between
+    the blocks' centres by whole-pixel weights and rounded to whole
+    pixels: a block centre takes its own drag, the edges take the end
+    blocks', and a pixel between two centres lies between their drags."""
+    rng = np.random.default_rng(4)
+    block, h, w = 12, 70, 101
+    bw, bh, _, _ = mosh_blocks(w, h, block)
+    vx = rng.integers(-40, 41, (bh, bw)).astype(np.int32)
+    vy = rng.integers(-40, 41, (bh, bw)).astype(np.int32)
+    dx, dy = MO.smooth_drags(vx, vy, h, w, block)
+    assert dx.shape == dy.shape == (h, w)
+    c = block // 2
+    for by in range(bh):
+        for bx in range(bw):
+            y, x = by * block + c, bx * block + c
+            if y < h and x < w:
+                assert (dx[y, x], dy[y, x]) == (vx[by, bx], vy[by, bx])
+    # before the first centre: the first block's drag
+    assert np.array_equal(dx[0, :c], np.full(c, vx[0, 0]))
+    # between two centres on a row through the centres: the rounded blend
+    y = c
+    for x in range(c, min(w, (bw - 1) * block + c)):
+        f = (x - c) % block
+        b0 = (x - c) // block
+        a, b = int(vx[0, b0]), int(vx[0, b0 + 1])
+        assert dx[y, x] == math.floor((a * (block - f) + b * f) / block + 0.5)
+    const = MO.smooth_drags(np.full((bh, bw), -7, np.int32),
+                            np.full((bh, bw), 3, np.int32), h, w, block)
+    assert (const[0] == -7).all() and (const[1] == 3).all()
+
+
+def _coords(h, w):
+    """A picture whose pixels name their own place: R = x mod 256,
+    G = x // 256, B = y."""
+    ys, xs = np.mgrid[0:h, 0:w]
+    return np.dstack([xs & 255, xs >> 8, ys]).astype(np.uint8)
+
+
+def test_a_smooth_tear_bends_a_line_instead_of_chopping_it():
+    """The soft tear drags each pixel by the blended drag (smooth_drags),
+    so a sheared drag moves neighbouring pixels by drags that differ by
+    at most a pixel: a fine line bends along the motion. The frayed grid
+    alone (no smooth) jumps by whole block drags between cells, which
+    chops thin lines into specks."""
+    block = 16
+    bw, bh, _, _ = mosh_blocks(W, H, block)
+    prev = _coords(H, W)
+    live = np.zeros((H, W, 3), np.uint8)
+    timer = np.zeros((bh, bw), np.uint8)
+    # a shear: each block column is dragged down about 4 pixels further
+    # than the one to its left (40 pixels up at the left edge, 40 down at
+    # the right)
+    flow = np.zeros((FLOW_H, FLOW_W, 2), np.float32)
+    flow[..., 1] = np.linspace(-3.33, 3.33, FLOW_W, dtype=np.float32)[None, :]
+    kw = dict(ragged=block, cell=4)
+
+    def drag_y(out):
+        return np.mgrid[0:H, 0:W][0] - out[..., 2].astype(np.int32)
+
+    rough, _ = mosh(prev, timer, live, flow, DT, 0, 2.0, 1.5, block, **kw)
+    smooth, _ = mosh(prev, timer, live, flow, DT, 0, 2.0, 1.5, block, smooth=True, **kw)
+    inner = (slice(48, H - 48), slice(block, W - block))   # off the clamped edge
+    assert np.abs(np.diff(drag_y(smooth)[inner], axis=1)).max() <= 1
+    assert np.abs(np.diff(drag_y(rough)[inner], axis=1)).max() > 2
+
+
 def test_held_still_blocks_keep_their_smear_and_take_no_bleed():
     """Only moving blocks bleed: a torn block that holds still (or is
     frozen by a closed pinch) stays exactly as torn until its threshold."""
@@ -606,9 +673,10 @@ def test_mosh_adds_no_flash(mode_id, tmp_path, monkeypatch):
 
 
 def test_physarum_asks_for_a_soft_tear_and_bender_a_crisp_one(tmp_path, monkeypatch):
-    """A soft picture (Physarum's veins) tears with frayed edges and a
-    stronger bleed, so a torn patch melts into the veins instead of
-    sitting on them as a box; Circuit Bender keeps the crisp grid."""
+    """A soft picture (Physarum's veins) tears with frayed edges, a
+    smooth drag and no bleed: a scatter of live pixels through thin veins
+    reads as grey speckle, so the veins bend along the motion instead.
+    Circuit Bender and Dither keep the crisp grid and its bleed."""
     scene = DancerScene(cam=DANCER_CAM)
     frames = [scene.frame(i * DT) for i in range(4)]
     plans = {}
@@ -628,7 +696,8 @@ def test_physarum_asks_for_a_soft_tear_and_bender_a_crisp_one(tmp_path, monkeypa
     soft, crisp = plans["physarum"], plans["bender"]
     assert crisp.ragged == 0 and plans["dithergirl"].ragged == 0
     assert soft.ragged == soft.block and soft.cell == max(1, soft.block // 4)
-    assert soft.bleed > crisp.bleed
+    assert not crisp.smooth and not plans["dithergirl"].smooth
+    assert soft.smooth and soft.bleed == 0 and crisp.bleed > 0
 
 
 def test_dither_stays_two_tone_with_mosh_on(tmp_path, monkeypatch):
@@ -790,7 +859,7 @@ def test_mosh_frag_stays_inside_glsl_es_300():
 
 def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
               freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1,
-              ragged=0, cell=1):
+              ragged=0, cell=1, smooth=False):
     from dtouch.rack_gl import load_rack_shader
     h, w = live.shape[:2]
     fh, fw = flow.shape[:2]
@@ -817,7 +886,7 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
                     ("u_freeze", int(bool(freeze))), ("u_wipe", tuple(map(float, wp))),
                     ("u_bleed", int(bleed)), ("u_salt", int(salt) & 0xFFFF),
                     ("u_dash", int(dash)), ("u_ragged", int(ragged)),
-                    ("u_cell", int(cell))):
+                    ("u_cell", int(cell)), ("u_smooth", int(bool(smooth)))):
         assert name in prog, name
         prog[name].value = v
     tri = ctx.buffer(np.array([-1, -1, 3, -1, -1, 3], np.float32).tobytes())
@@ -835,19 +904,25 @@ def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
 
 
 @pytest.mark.parametrize("block,melt,hold,ticks,freeze,wipe,bleed,reach,salt,dash,"
-                         "ragged,cell", [
-    (16, 1.2, 1.5, 1, False, None, 0, 1, 0, 1, 0, 1),
-    (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30), 2, 7, 1, 0, 1),
-    (32, 0.2, 6.0, 0, True, None, 200, 1, 65535, 5, 0, 1),
-    (13, 3.0, 1.0, 1, False, None, 26, 2, 70001, 3, 0, 1),
-    (16, 1.5, 1.5, 1, False, None, 256, 1, 9, 1, 0, 1),
-    (12, 1.8, 1.5, 1, False, None, 60, 1, 31, 7, 0, 1),
-    (16, 2.2, 1.5, 1, False, (0.3, 0.4, 0.2), 60, 1, 5, 4, 16, 4),
-    (9, 2.9, 0.4, 2, False, None, 120, 2, 77, 3, 5, 2),
+                         "ragged,cell,smooth", [
+    (16, 1.2, 1.5, 1, False, None, 0, 1, 0, 1, 0, 1, False),
+    (8, 2.7, 0.3, 2, False, (0.4, 0.6, 0.25), bleed_weight(0.15, 1 / 30), 2, 7, 1, 0, 1,
+     False),
+    (32, 0.2, 6.0, 0, True, None, 200, 1, 65535, 5, 0, 1, False),
+    (13, 3.0, 1.0, 1, False, None, 26, 2, 70001, 3, 0, 1, False),
+    (16, 1.5, 1.5, 1, False, None, 256, 1, 9, 1, 0, 1, False),
+    (12, 1.8, 1.5, 1, False, None, 60, 1, 31, 7, 0, 1, False),
+    (16, 2.2, 1.5, 1, False, (0.3, 0.4, 0.2), 60, 1, 5, 4, 16, 4, False),
+    (9, 2.9, 0.4, 2, False, None, 120, 2, 77, 3, 5, 2, False),
+    # the soft tear: frayed, smooth, no bleed; and smooth on its own
+    (16, 2.2, 1.5, 1, False, (0.3, 0.4, 0.2), 0, 1, 5, 4, 16, 4, True),
+    (9, 2.9, 0.4, 2, False, None, 0, 2, 77, 3, 9, 2, True),
+    (13, 1.4, 1.0, 1, False, None, 40, 1, 3, 2, 0, 1, True),
+    (32, 3.0, 6.0, 0, True, None, 0, 1, 11, 5, 32, 8, True),
 ])
 def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, ticks,
                                                     freeze, wipe, bleed, reach, salt,
-                                                    dash, ragged, cell):
+                                                    dash, ragged, cell, smooth):
     dt = 1 / 30
     rng = np.random.default_rng(block)
     w, h = 150, 86
@@ -861,9 +936,11 @@ def test_mosh_frag_draws_exactly_what_mosh_computes(gl_ctx, block, melt, hold, t
     frac = drag - np.floor(drag)
     flow[np.any(np.abs(frac - 0.5) < 0.02, axis=-1)] *= np.float32(0.9)
     cpu, cpu_t = mosh(prev, timer, live, flow, dt, ticks, melt, hold, block,
-                      freeze, wipe, bleed, reach, salt & 0xFFFF, dash, ragged, cell)
+                      freeze, wipe, bleed, reach, salt & 0xFFFF, dash, ragged, cell,
+                      smooth)
     gpu, gpu_t = _gpu_mosh(gl_ctx, prev, timer, live, flow, dt, ticks, melt, hold,
-                           block, freeze, wipe, bleed, reach, salt, dash, ragged, cell)
+                           block, freeze, wipe, bleed, reach, salt, dash, ragged, cell,
+                           smooth)
     assert np.array_equal(gpu_t, cpu_t)
     assert np.array_equal(gpu, cpu)
     assert not np.array_equal(cpu, prev)

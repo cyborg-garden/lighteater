@@ -333,8 +333,9 @@ class PhysarumMode:
     accent = ACCENT
     accepts_still = False
     blurb = "slime-mold veins\neat the light"
-    # the SIGNAL rack's MOSH tears this soft picture with frayed edges and a
-    # stronger bleed (dtouch.mosh), so a torn patch melts into the veins
+    # the SIGNAL rack's MOSH tears this soft picture with frayed edges and
+    # smooth drags, without a bleed (dtouch.mosh), so the veins bend along
+    # the motion instead of breaking into speckle
     MOSH_SOFT = True
     # the commands as data, name -> (key, help); see ParticlesMode.COMMAND_HELP
     COMMAND_HELP = {

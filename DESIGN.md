@@ -161,8 +161,9 @@ those backends, the torn picture is handed over (one readback at the
 change), so the tear survives it. Each torn pixel is either the live or the
 held picture, never a blend, so a two-tone mode stays two-tone. A mode with
 a soft picture sets `MOSH_SOFT` (Physarum does): its tear frays at the
-block edges and bleeds faster, so it melts into the picture instead of
-sitting on it as boxes.
+block edges, drags each pixel by the block drags blended between their
+centres so thin veins bend along the motion, and does not bleed, so it
+melts into the picture instead of sitting on it as boxes or grey speckle.
 
 **In Dither the rack's dither row is suppressed** — Dither owns
 dithering as the primary image; two visible dither subsystems in one panel is
