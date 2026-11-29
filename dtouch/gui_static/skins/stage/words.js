@@ -6,7 +6,7 @@
 // Modes on the first screen, in this order. Each tile shows a still of the
 // look named here.
 export const MODES = {
-  chrome: { blurb: 'Your body poured as liquid metal', still: 'mercury' },
+  chrome: { blurb: 'Your body poured as liquid metal', still: 'thorn' },
   bender: { blurb: 'Your camera, bent like broken hardware', still: 'bent cam' },
   physarum: { blurb: 'Living ink that grows toward you', still: 'inkblot' },
   afterself: { blurb: 'You arrive late wherever you move', still: 'tracking web' },

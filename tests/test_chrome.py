@@ -19,6 +19,7 @@ mode's wiring.
 """
 import json
 import math
+import os
 import re
 from types import SimpleNamespace
 
@@ -205,6 +206,30 @@ def test_looks_sit_inside_the_knobs_and_land_on_the_safe_look():
     assert C.LOOKS["gilt"] == dict(melt=0.5, sheen=0.3, fold="off", void=0.35,
                                    metal="gold", grow=0.0)
     assert GROW_LOOKS, "at least one look grows"
+
+
+def test_chrome_lands_on_thorn_and_keeps_the_other_looks():
+    """Thorn, the grown spines, is where Chrome lands: first in the looks
+    (bank slot 1 and the autopilot's list), the safe look, and the knobs a
+    fresh mode starts on. Moth and the rest stay one pick away."""
+    assert C.SAFE_LOOK == "thorn" == next(iter(C.LOOKS))
+    assert ChromeMode().safe_look() == "thorn" == next(iter(ChromeMode.BUILTIN))
+    assert ChromeMode.DEFAULTS == C.LOOKS["thorn"]
+    ui = ChromeMode._UI_DEFAULTS
+    assert ui["cr_grow"] == C.LOOKS["thorn"]["grow"] > 0
+    assert ui["cr_melt"] == C.LOOKS["thorn"]["melt"]
+    assert {"moth", "mercury", "slick", "gilt", "tendril"} <= set(ChromeMode.BUILTIN)
+    assert C.LOOKS["thorn"] == dict(melt=0.2, sheen=0.35, fold="2", void=0.25,
+                                    metal="ember", grow=0.8)
+
+
+def test_the_stage_tile_shows_the_look_chrome_lands_on():
+    words = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "dtouch", "gui_static", "skins", "stage", "words.js")
+    with open(words, encoding="utf-8") as fh:
+        src = fh.read()
+    still = re.search(r"chrome:\s*\{[^}]*still:\s*'([^']+)'", src)
+    assert still and still.group(1) == C.SAFE_LOOK
 
 
 def test_chrome_json_matches_the_tables():
@@ -444,8 +469,10 @@ def test_a_missing_person_model_is_said_out_loud(monkeypatch):
 
 def test_a_still_performer_is_calm_but_never_frozen():
     """Acceptance 3 and the calm rule: a held pose settles into a cast whose
-    frame-to-frame change is tiny, while the light keeps drifting over it."""
-    m = _mode()
+    frame-to-frame change is tiny, while the light keeps drifting over it.
+    On moth, the bare metal: the spines' own calm is
+    test_growth_breathes_calmly_on_a_still_performer."""
+    m = _mode(look="moth")
     try:
         frames = _run(m, _still(int(6 / DT)))
     finally:
@@ -459,14 +486,16 @@ def test_a_still_performer_is_calm_but_never_frozen():
 def test_moving_differs_clearly_from_still():
     """The perceptibility check the task asks for: the same performer moving
     and holding still give clearly different pictures, and the moving one
-    changes much more frame to frame."""
+    changes much more frame to frame. On moth, the bare metal: the
+    spines breathe on a still body, which test_motion_surges_the_growth
+    and the breathing test measure for the looks that grow."""
     n = int(2 / DT)
-    m = _mode()
+    m = _mode(look="moth")
     try:
         still = _run(m, _still(n))
     finally:
         m.stop()
-    m = _mode()
+    m = _mode(look="moth")
     try:
         moving = _run(m, _waving(n))
     finally:
@@ -637,7 +666,8 @@ class _BusyMatte:
 
 
 def test_a_still_performer_on_a_busy_matte_does_not_shimmer():
-    m = _mode()
+    # the bare metal; the spines breathe, so a growing look is never this still
+    m = _mode(look="moth")
     m.mat = _BusyMatte()
     try:
         frames = _run(m, _still(int(3 / DT)))
@@ -740,23 +770,52 @@ def test_pour_rate_slows_only_for_a_big_entrance():
     assert np.allclose(left[:2], 0.05 * rate)
 
 
-def test_a_body_filling_the_frame_pours_in_over_many_frames():
-    """A body that fills much of the frame comes up gradually: no frame adds
-    more than a fifth of the brightness it has a second later, so the pour
-    spreads over at least five frames instead of landing in two."""
+def _big_entrance(look):
+    """Mean luminance per frame as a body filling much of the frame steps
+    into an empty room on `look`."""
     empty = np.full((180, 320, 3), 18, np.uint8)
     big = cv2.resize(_big_body()[0], (160, 90))
     big = cv2.resize(cv2.dilate(big, np.ones((25, 25), np.uint8)), (320, 180))
-    m = _mode(res=(384, 216))
+    m = _mode(look=look, res=(384, 216))
     try:
         frames = _run(m, [empty] * 10 + [big] * 40)
     finally:
         m.stop()
-    lums = [float(_lum(f).mean()) for f in frames]
+    return [float(_lum(f).mean()) for f in frames]
+
+
+def test_a_body_filling_the_frame_pours_in_over_many_frames():
+    """A body that fills much of the frame comes up gradually: no frame adds
+    more than a fifth of the brightness it has a second later, so the pour
+    spreads over at least five frames instead of landing in two. On moth,
+    the bare metal; the spines on the landing look are the next test."""
+    lums = _big_entrance("moth")
     settled = lums[10 + FPS]
     assert settled > 0.03
     step = max(b - a for a, b in zip(lums, lums[1:]))
     assert step < 0.2 * settled, [round(v, 3) for v in lums[9:30]]
+
+
+def test_the_landing_look_steps_in_well_under_the_flash_bar():
+    """Thorn's spines surge out with the stir of a big entrance, so its
+    rise is steeper than the bare metal's (about a quarter of the settled
+    brightness in one frame), but no frame moves the mean by half the 10%
+    flash bar, and the picture only ever brightens on the way in. The rise
+    is also held against its own size: no frame adds 30% of the settled
+    brightness, and the climb from 10% to 90% of it takes at least five
+    frames (thorn measures 25% and six frames; a pour twice as fast
+    measures 33% and four), so a faster pour fails here as well as on moth."""
+    lums = _big_entrance(C.SAFE_LOOK)
+    settled = lums[10 + FPS]
+    assert settled > 0.03
+    shown = [round(v, 3) for v in lums[9:30]]
+    steps = [b - a for a, b in zip(lums, lums[1:])]
+    assert max(abs(d) for d in steps) < 0.05, shown
+    assert max(steps) < 0.3 * settled, shown
+    first = next(i for i, v in enumerate(lums) if v >= 0.1 * settled)
+    most = next(i for i, v in enumerate(lums) if v >= 0.9 * settled)
+    assert most - first >= 5, shown
+    assert min(steps[:20]) > -0.005, shown
 
 
 def test_a_flat_chest_held_through_a_drift_cycle_stays_smooth():

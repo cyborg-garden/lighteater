@@ -368,11 +368,11 @@ GATE_OFF = {
 # Dither mode's default mono palette is pure black/white, on which bit-crush
 # is mathematically an identity at every depth; amber's off-white ink moves.
 # Chrome's Grow roots spines only in metal that shows above the Void. The
-# rig's soft blob is a faint, blurred body whose rim never clears moth's
-# Void, so at the boot look nothing roots there (0.0 over 4 s); with the
-# Void a little lower the spines root and the knob moves the picture
-# (about 7.5). A body with a clear edge grows spines at that same Void 0.25
-# (thorn and tendril in tests/test_chrome).
+# rig's soft blob is a faint, blurred body whose rim barely clears the boot
+# look's Void (thorn's 0.25), so almost nothing roots there (0.03 over 4 s,
+# under the 0.75 floor); with the Void a little lower the spines root and
+# the knob moves the picture (about 10.8). A body with a clear edge grows
+# spines at that same Void 0.25 (thorn and tendril in tests/test_chrome).
 ON_EXTRA = {
     ("dithergirl", "crush"): {"dg_palette_idx": 1},
     # the pen's line is a few pixels wide at this size; Dry shows on the

@@ -37,6 +37,10 @@ OUT = os.path.join(ROOT, "dtouch", "gui_static", "shared", "thumbs")
 SIZE = (320, 180)
 RENDER = (640, 360)
 FRAMES = 300
+# Looks that need longer than FRAMES before their still shows what they
+# are. Chrome's thorn grows its spines slowly; at 300 frames it is still
+# the bare mirrored torso and reads as moth.
+LOOK_FRAMES = {("chrome", "thorn"): 600}
 QUALITY = 80
 # The same two tests the Stage skin runs on a still before it shows one
 # (parts.js plainStill): a still is "nearly black" under a mean level of
@@ -244,8 +248,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--mode", default=None, help="only this mode")
     ap.add_argument("--look", default=None, help="only this look")
-    ap.add_argument("--frames", type=int, default=FRAMES,
-                    help="frames to run before the still (default %d)" % FRAMES)
+    ap.add_argument("--frames", type=int, default=None,
+                    help="frames to run before the still (default %d, or "
+                         "the look's own count in LOOK_FRAMES)" % FRAMES)
     ap.add_argument("--check", action="store_true",
                     help="render nothing; exit 1 if a still is missing or stale")
     args = ap.parse_args()
@@ -285,7 +290,8 @@ def main():
             if args.look and name != args.look:
                 continue
             try:
-                frame = render(mode_id, name, args.frames)
+                frames = args.frames or LOOK_FRAMES.get((mode_id, name), FRAMES)
+                frame = render(mode_id, name, frames)
                 save(frame, os.path.join(OUT, rel))
             except Exception as e:                       # noqa: BLE001
                 failed += 1
