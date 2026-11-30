@@ -50,6 +50,30 @@ class HandsUnavailable(RuntimeError):
     a human summary, never a traceback)."""
 
 
+# what to install for a system library MediaPipe's own library loads (it
+# takes OpenGL ES from the system on Linux, as the app takes OpenGL)
+SYSTEM_LIBS = {"libGLESv2.so.2": "libgles2", "libEGL.so.1": "libegl1"}
+
+
+def missing_system_lib(exc):
+    """The sentence for a system library that `exc` (or what caused it)
+    could not load, else None."""
+    import re
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        m = re.search(r"([\w.+-]+\.so[\w.]*): cannot open shared object",
+                      str(exc))
+        if m:
+            lib = m.group(1)
+            pkg = SYSTEM_LIBS.get(lib)
+            how = ("sudo apt install %s on Debian and Ubuntu" % pkg if pkg
+                   else "it comes with the system's packages")
+            return "hands need the system library %s (%s)" % (lib, how)
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
 def model_path():
     """Where the hand model is looked for, and fetched to:
     `$LIGHTEATER_HAND_MODEL` when set; else a copy beside the package's
@@ -129,8 +153,8 @@ class MediaPipeDetector:
                     running_mode=vision.RunningMode.VIDEO,
                     num_hands=max_hands))
         except Exception as e:              # noqa: BLE001 - a bad model file
-            raise HandsUnavailable("hand model would not load - run: "
-                                   + fetch_command()) from e
+            raise HandsUnavailable(missing_system_lib(e) or (
+                "hand model would not load - run: " + fetch_command())) from e
 
     def detect(self, bgr, t):
         rgb = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))

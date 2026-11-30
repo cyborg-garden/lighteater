@@ -357,6 +357,31 @@ def test_the_real_detector_without_mediapipe_is_unavailable_not_a_crash(
     assert "[person]" in str(e.value)
 
 
+def test_a_missing_system_library_is_named_not_blamed_on_the_model(
+        monkeypatch, tmp_path):
+    """MediaPipe's library loads OpenGL ES from the system on Linux. On a
+    machine without it (Ubuntu with no libgles2) the old sentence said the
+    model would not load and sent the person to fetch it again."""
+    pytest.importorskip("mediapipe.tasks.python.vision")
+    from mediapipe.tasks.python import vision
+    _no_downloads(monkeypatch)
+    model = tmp_path / "hand_landmarker.task"
+    model.write_bytes(b"x")
+
+    def no_gles(*a, **k):
+        try:
+            raise OSError("libGLESv2.so.2: cannot open shared object file: "
+                          "No such file or directory")
+        except OSError as e:
+            raise RuntimeError("could not load the MediaPipe library") from e
+    monkeypatch.setattr(vision.HandLandmarker, "create_from_options", no_gles)
+    with pytest.raises(T.HandsUnavailable) as e:
+        T.MediaPipeDetector(str(model))
+    said = str(e.value)
+    assert "libGLESv2.so.2" in said and "libgles2" in said
+    assert "hands-model" not in said and "dtouch.hands_model" not in said
+
+
 def test_the_runtime_modules_hold_no_way_to_download():
     """The fetch lives in dtouch.hands_model and nowhere else. The modules
     the show imports do not import it and name no network library."""
