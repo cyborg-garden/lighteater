@@ -216,6 +216,28 @@ def test_builtin_points_and_palettes_are_wired():
             assert lut.shape == (256, 3) and lut.dtype == np.uint8
 
 
+def test_palette_ramps_are_exact_on_every_computer():
+    """Each entry is the even-spaced line between its stops, rounded down,
+    worked out here with exact fractions. The float ramp this replaced put
+    some whole-number entries one lower on an ARM Mac than on an x86
+    machine, so looks.json depended on the computer that built it."""
+    from fractions import Fraction
+    from math import floor
+    from dtouch.modes.physarum import _PALETTE_STOPS
+    for name, stops in _PALETTE_STOPS.items():
+        gaps = len(stops) - 1
+        want = np.zeros((256, 3), np.uint8)
+        for code in range(256):
+            at = Fraction(code * gaps, 255)
+            seg = min(floor(at), gaps - 1)
+            for c in range(3):
+                lo, hi = stops[seg][c], stops[seg + 1][c]
+                want[code, c] = floor(lo + (hi - lo) * (at - seg))
+        assert np.array_equal(_palette_lut(name), want), name
+    # black to white is the code itself
+    assert np.array_equal(_palette_lut("mono")[:, 0], np.arange(256))
+
+
 # ---------- cheap-wins round: burst / wave / palettes ----------
 
 def test_spawn_burst_concentrates_agents():

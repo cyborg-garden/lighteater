@@ -270,14 +270,23 @@ def _fmt_agents(n):
 
 
 def _palette_lut(name):
-    """256x3 uint8 RGB ramp for a named palette, cached forever (tiny)."""
+    """256x3 uint8 RGB ramp for a named palette, cached forever (tiny).
+
+    The stops are spaced evenly and each entry is the straight line between
+    its two stops, rounded down. It is worked out in whole numbers: in
+    floating point an entry that lands exactly on a whole number came out
+    one lower on some computers and not on others (np.interp's rounding
+    differs between an ARM Mac and an x86 machine), and a two-stop ramp
+    lost one at 72 of its 256 codes."""
     lut = _LUT_CACHE.get(name)
     if lut is None:
-        stops = np.array(_PALETTE_STOPS[name], np.float32)
-        xs = np.linspace(0.0, 1.0, len(stops))
-        t = np.linspace(0.0, 1.0, 256)
-        lut = np.stack([np.interp(t, xs, stops[:, c]) for c in range(3)],
-                       axis=1).astype(np.uint8)
+        stops = np.array(_PALETTE_STOPS[name], np.int64)
+        gaps = len(stops) - 1
+        code = np.arange(256, dtype=np.int64)
+        seg = np.minimum(code * gaps // 255, gaps - 1)
+        into = (code * gaps - 255 * seg)[:, None]        # 0..255 along seg
+        lo, hi = stops[seg], stops[seg + 1]
+        lut = ((lo * (255 - into) + hi * into) // 255).astype(np.uint8)
         _LUT_CACHE[name] = lut
     return lut
 
