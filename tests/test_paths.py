@@ -7,9 +7,19 @@ import pytest
 from dtouch import paths
 
 
+# A folder for another platform is still joined with this computer's
+# separator (a backslash on Windows); on a slash computer the text is exact.
+
+def _posix(path, *parts):
+    want = os.path.join(path, *parts)
+    if os.sep == "/":
+        assert want == "/".join((path,) + parts)
+    return want
+
+
 def test_macos_data_folder():
     d = paths.data_dir(environ={}, platform="darwin", home="/Users/x")
-    assert d == "/Users/x/Library/Application Support/LightEater"
+    assert d == _posix("/Users/x", "Library", "Application Support", "LightEater")
 
 
 def test_windows_data_folder_uses_appdata():
@@ -20,9 +30,10 @@ def test_windows_data_folder_uses_appdata():
 
 def test_linux_data_folder_follows_xdg():
     assert paths.data_dir(environ={"XDG_DATA_HOME": "/x/data"},
-                          platform="linux", home="/home/x") == "/x/data/lighteater"
-    assert paths.data_dir(environ={}, platform="linux",
-                          home="/home/x") == "/home/x/.local/share/lighteater"
+                          platform="linux", home="/home/x") == \
+        _posix("/x/data", "lighteater")
+    assert paths.data_dir(environ={}, platform="linux", home="/home/x") == \
+        _posix("/home/x", ".local", "share", "lighteater")
 
 
 def test_the_env_override_wins_on_every_platform(tmp_path):
@@ -62,7 +73,7 @@ def test_the_real_folders_are_refused_under_pytest():
 def test_runtime_dir_is_per_user(tmp_path):
     assert paths.runtime_dir({"LIGHTEATER_RUNTIME": str(tmp_path)}) == str(tmp_path)
     linux = paths.runtime_dir({"XDG_RUNTIME_DIR": "/run/user/501"}, "linux")
-    assert linux == "/run/user/501/lighteater"
+    assert linux == _posix("/run/user/501", "lighteater")
     fallback = paths.runtime_dir({}, "darwin")
     assert os.path.basename(fallback).startswith("lighteater")
 
