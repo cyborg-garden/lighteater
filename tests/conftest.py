@@ -110,6 +110,25 @@ def skip_if_contended():
                     "here would measure the box, not the code" % (load, cpus))
 
 
+# GL renderers that draw on the CPU: Mesa's llvmpipe and softpipe (the
+# Linux and Windows CI machines), SwiftShader, and Windows' own fallbacks
+SOFTWARE_GL = ("llvmpipe", "softpipe", "swiftshader",
+               "microsoft basic render", "gdi generic")
+
+
+def skip_if_software_gl(ctx):
+    """Skip a GPU timing on a renderer that draws on the CPU.
+
+    The GL budgets are measured against a graphics card: on llvmpipe one
+    frame of a shader costs what the processor takes to rasterise it, many
+    times the card's, so the number says nothing about the shader. Every
+    other test of the same code still runs there."""
+    name = str(ctx.info.get("GL_RENDERER", ""))
+    if any(s in name.lower() for s in SOFTWARE_GL):
+        pytest.skip("a GPU timing on %s, which draws on the CPU: it would "
+                    "measure the processor, not the shader" % name)
+
+
 def assert_within(measured_ms, ratio, reference, what, margin=PERF_MARGIN):
     """Assert *measured_ms* is inside `margin * ratio * reference` ms.
 

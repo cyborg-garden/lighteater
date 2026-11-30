@@ -24,7 +24,7 @@ moderngl = pytest.importorskip("moderngl")
 from dtouch.flow_gl import FlowGL, flow_include, flow_source    # noqa: E402
 from dtouch.history_gl import HistoryGL                          # noqa: E402
 
-from test_flow_gl import _lit_unit                               # noqa: E402
+from test_flow_gl import HALF_STEP, _lit_unit                    # noqa: E402
 
 _DECL = re.compile(r"^\s*(?:uniform\s+\w+\s+(\w+)|\w+\s+(\w+)\s*\()", re.M)
 
@@ -100,6 +100,8 @@ def test_one_shader_reads_flow_history_and_hands_in_one_draw():
                 unit.release()
         ctx.release()
 
-    assert np.array_equal(out[..., 0], fields["energy"])
+    # the stored energy texel (llvmpipe filters at a texel centre to
+    # within 2e-5, a GPU exactly: test_flow_gl)
+    assert np.allclose(out[..., 0], fields["energy"], rtol=0.0, atol=HALF_STEP)
     assert np.allclose(out[..., 1], GREY / 255.0, atol=1.0 / 255.0)
     assert np.allclose(out[..., 2], 0.3) and np.allclose(out[..., 3], 0.75)

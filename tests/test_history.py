@@ -721,9 +721,12 @@ def test_a_fractional_age_is_the_exact_mix_of_two_slices(ctx):
             want = slices[k] * (np.float32(1) - f32) + slices[k + 1] * f32
             got = rd.read((3, 3), age=k + f)
             assert np.abs(got - want).max() <= 1e-6, (k, f, got[0, 0], want)
-    # a whole age is the stored slice itself, bit for bit
+    # a whole age is the stored slice itself: bit for bit on a GPU, and
+    # to 1e-6 on llvmpipe (the Linux and Windows CI), which turns a byte
+    # into a float as k * (1/255), one float32 step off k / 255; the next
+    # slice is 1/255 away
     for k in (0, 1, 2):
-        assert (rd.read((3, 3), age=float(k)) == slices[k]).all()
+        assert np.abs(rd.read((3, 3), age=float(k)) - slices[k]).max() <= 1e-6
     hist.release()
 
 
@@ -1289,9 +1292,10 @@ def test_a_write_costs_a_fraction_of_a_frame(ctx, perf_reference, capsys):
     """Acceptance 5. The blit of a 1280 x 720 source into one 480 x 270
     tile, measured with a GL timer query and by the clock, against the
     suite's reference pass."""
-    from conftest import assert_within, skip_if_contended
+    from conftest import assert_within, skip_if_contended, skip_if_software_gl
     from dtouch.history_gl import HistoryGL
     skip_if_contended()
+    skip_if_software_gl(ctx)
     import time
     hist = HistoryGL(ctx, "full")
     rng = np.random.default_rng(0)

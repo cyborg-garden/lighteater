@@ -40,6 +40,7 @@ from dtouch.modes.physarum import (AIR_LOOKS, INK_LOOKS, LOOK_FRACTAL, PALETTES_
 from dtouch.panelspec import visible, walk_spec
 from dtouch.physarum_alive import GLSL_VERSION_LINE, alive_source
 
+from conftest import skip_if_software_gl
 from test_physarum_ink import VIOLET, _booted, _field, _scene
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "alive")
@@ -416,6 +417,7 @@ def test_the_alive_step_stays_inside_its_governor_with_the_pen():
     from dtouch.modes.physarum import GOV_BUDGET_MS
     f = _field(n=500_000, gw=1280, gh=736, seed=2)
     try:
+        skip_if_software_gl(f.ctx)
         f.fractal, f.out_size, f.alive = 1.0, (1280, 720), True
         f.ink_style = {"paper": 1.0, "fold": 4, "side": (-1.0, -1.0), "angle": -math.pi / 2}
         path = [_hand(0.2 + 0.25 * math.cos(i / 9), 0.5 + 0.2 * math.sin(i / 7)) for i in range(90)]

@@ -27,7 +27,7 @@ from dtouch import flow as F
 from dtouch import oscompat
 from dtouch.flow import FLOW_H, FLOW_W, FlowField, flow_luma, flow_mask
 
-from conftest import assert_within, skip_if_contended
+from conftest import assert_within, skip_if_contended, skip_if_software_gl
 from flow_scenes import (CAM, DT, BodyScene, DotScene, backdrop, disc,
                          texels_per_frame, to_bgr, window_room)
 from test_physarum_gl import _lint_es300
@@ -71,6 +71,7 @@ def gl():
 # a 0.004 step), charge 0.006 (a rounding a frame through a 1.5 s fill).
 # A wrong tap, weight or sign moves the flow by tenths of a texel.
 FLOW_TOL = 0.01       # fine texels a frame, per texel
+HALF_STEP = 2.0 ** -12  # half a half-float step below 1.0
 FAST_FLOW_TOL = 0.03  # the same, in a sweep of 8 texels a frame
 ENERGY_TOL = 0.01     # 0..1
 CHARGE_TOL = 0.015    # 0..1
@@ -376,9 +377,14 @@ def test_a_consumer_that_prepends_flow_glsl_reads_the_three_fields(gl):
     f = _lit_unit(gl)
     out, nxt = _consume(gl, _CONSUMER, first_unit=2)
     assert nxt == 5
-    assert np.array_equal(out[..., :2], f["flow"])
-    assert np.array_equal(out[..., 2], f["energy"])
-    assert np.array_equal(out[..., 3], f["charge"])
+    # the stored texels, to within half a half-float step: a GPU filters a
+    # LINEAR texture at a texel centre exactly, Mesa's llvmpipe (the Linux
+    # and Windows CI) to within 2e-5; a wrong texture or channel is off by
+    # tenths
+    tol = dict(rtol=0.0, atol=HALF_STEP)
+    assert np.allclose(out[..., :2], f["flow"], **tol)
+    assert np.allclose(out[..., 2], f["energy"], **tol)
+    assert np.allclose(out[..., 3], f["charge"], **tol)
     speed, _ = _consume(gl, _SPEED, first_unit=0)
     assert np.allclose(speed[..., 0], F.flow_speed(f["flow"]), rtol=1e-4, atol=1e-4)
 
@@ -529,6 +535,7 @@ def test_a_frame_of_flow_stays_inside_its_budget(gl, perf_reference, with_matte)
     GPU's clock rather than the reference pass, so this one declines to
     measure on a busy box."""
     skip_if_contended()
+    skip_if_software_gl(gl.ctx)
     frames = [to_bgr(backdrop(416, 234, seed=s)) for s in range(4)]
     matte = np.ones((234, 416), np.float32) if with_matte else None
     k = [0]
