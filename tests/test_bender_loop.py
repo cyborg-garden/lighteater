@@ -613,8 +613,11 @@ def test_pipe_copy_is_not_counted_as_the_steps_cost(tmp_path, monkeypatch):
 
     def fake_step(*a):
         import time
+        # all of it was pipe copy, however long the sleep really took (a
+        # busy CI Mac slept 0.05 s for over 0.09 s)
+        t0 = time.perf_counter()
         time.sleep(0.05)
-        w.io_s += 0.05                                # all of it was pipe copy
+        w.io_s += time.perf_counter() - t0
         return np.zeros((180, 320, 3), np.uint8)
     monkeypatch.setattr(m, "_step", fake_step)
     for _ in range(30):
