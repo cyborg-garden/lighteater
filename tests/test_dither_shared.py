@@ -131,6 +131,17 @@ def test_the_page_is_not_offered_a_look_that_needs_mosh(looks):
     assert not set(torn) & set(looks["web_builtin"])
 
 
+def test_the_mosh_looks_are_listed_apart_for_a_page_with_mosh(looks):
+    """A page that hosts the browser-shared MOSH unit (../mosh/) offers the
+    looks that turn it on from web_mosh: every renderable one, in the
+    desktop's order, and nothing else."""
+    torn = [n for n, look in DitherGirlMode.BUILTIN.items()
+            if look.get("signal", {}).get("mosh", "off") != "off"
+            and look["algorithm"] in looks["web_algos"]]
+    assert looks["web_mosh"] == torn
+    assert {"mosh", "mosh phosphor"} <= set(looks["web_mosh"])
+
+
 # Dither's number-key slots as they shipped before the Mosh looks. A fresh
 # bank seeds the first BANK_SEED_MAX built-ins onto keys 1..N in order, so
 # a new look inserted mid-list moves every look after it off its key.

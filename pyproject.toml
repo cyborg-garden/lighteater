@@ -52,7 +52,7 @@ packages = ["dtouch", "dtouch.modes"]
 
 [tool.setuptools.package-data]
 dtouch = ["assets/*.npy", "shaders/physarum/*", "shaders/dither/*", "shaders/bender/*", "shaders/alive/*", "shaders/flow/*", "shaders/rack/*", "shaders/history/*", "shaders/hands/*", "shaders/chrome/*",
-          "shaders/lag/*",
+          "shaders/lag/*", "shaders/mosh/*", "shaders/sand/*",
           # the control page (dtouch/gui.py serves it under /gui/)
           "gui_static/shared/*", "gui_static/shared/fonts/*",
           "gui_static/shared/thumbs/*", "gui_static/shared/thumbs/*/*",

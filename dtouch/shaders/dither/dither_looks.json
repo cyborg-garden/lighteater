@@ -439,6 +439,7 @@
   }
  },
  "web_builtin": ["menu","phosphor","stream-safe"],
+ "web_mosh": ["mosh","mosh phosphor"],
  "defaults": {
   "algorithm": "Floyd-Steinberg",
   "bits": 1.0,

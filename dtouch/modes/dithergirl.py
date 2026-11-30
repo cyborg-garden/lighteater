@@ -463,8 +463,8 @@ class DitherGirlMode:
         # by single pixels in 1 px tall streaks, which at coarse Scales cut
         # the cells and read as grey fuzz. A
         # little more Contrast, Melt and Hold than the defaults gives
-        # longer, denser smears. The web page has no rack, so it is not
-        # offered there (dtouch/dither_looks.py).
+        # longer, denser smears. The web page has no rack; it lists these
+        # apart (dtouch/dither_looks.py web_mosh) for its MOSH host.
         "mosh": dict(algorithm="Blue noise", bits=1.0, gamma=True,
                      bias="auto", contrast=1.15, scale=360.0,
                      palette="mono", matte="off",

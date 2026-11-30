@@ -225,7 +225,7 @@ class SignalRackGL:
         if self.p_mosh is None:
             ctx = self.ctx
             self.p_mosh = ctx.program(vertex_shader=load_rack_shader("fullscreen.vert"),
-                                      fragment_shader=load_rack_shader("mosh.frag"))
+                                      fragment_shader=load_shared_shader("mosh", "mosh.frag"))
             self.vao_mosh = ctx.vertex_array(self.p_mosh, [(self.tri_vbo, "2f", "in_vert")])
             self.tex_mosh = [_nearest(ctx.texture((self.w, self.h), 4, dtype="f1"))
                              for _ in range(2)]

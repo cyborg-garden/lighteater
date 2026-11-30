@@ -1,4 +1,4 @@
-#version 330 core
+// browser-shared: dtouch/shaders/mosh (README there).
 // The SIGNAL rack's MOSH pass, at output size: one ping-pong step, before
 // the rest of the rack. The picture tears along the performer's motion and
 // stays torn until they hold still, then comes back block by block. Nothing
@@ -23,7 +23,8 @@
 // the bleed ranks whole blocks instead of streaks: a moving block shows the
 // live picture on all its pixels on the same frame, frayed like the rest.
 // Texel space throughout: row 0 is the image top, as uploaded. Kept inside
-// GLSL 3.30 and ES 3.00 (tests/test_mosh.py lints it).
+// GLSL 3.30 and ES 3.00, with no version or precision line: each host
+// prepends its own (tests/test_mosh.py lints it).
 uniform sampler2D u_bent;    // this frame's picture (RGBA8)
 uniform sampler2D u_prev;    // last output: rgb, and a = the block's still ticks / 255
 uniform sampler2D u_flow;    // the shared flow (RG, uv per second, y down)

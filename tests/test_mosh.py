@@ -1,5 +1,5 @@
 """MOSH, the SIGNAL rack's tear that follows the performer (dtouch.mosh,
-dtouch/shaders/rack/mosh.frag, the rack's MOSH rows, the shell's per-frame
+dtouch/shaders/mosh/mosh.frag, the rack's MOSH rows, the shell's per-frame
 plan).
 
 MOSH runs over every mode's picture, after the mode and before the rest of
@@ -19,6 +19,7 @@ the rack. The checks, in order:
      GPU rack with MOSH draws what the CPU rack does.
 """
 import math
+import os
 
 import cv2
 import numpy as np
@@ -35,6 +36,9 @@ from dtouch.shell import Host
 from conftest import assert_gpu_matches_cpu, assert_within, best_ms, is_software_gl
 from flow_scenes import DancerScene, DotScene, backdrop, to_bgr, window_room
 from test_perceptibility import _clock, _FakeTime, _InlineBender, _Writer
+
+MOSH_UNIT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "dtouch", "shaders", "mosh")
 
 DT = 1.0 / 30.0
 W, H = 320, 180                     # the output these tests tear at
@@ -937,22 +941,50 @@ def gl_ctx():
 
 
 def test_mosh_frag_stays_inside_glsl_es_300():
-    from dtouch.rack_gl import load_rack_shader
+    from dtouch.rack_gl import load_shared_shader
     from test_physarum_gl import _lint_es300
-    src = load_rack_shader("mosh.frag")
-    assert src.startswith("#version 330 core\n")
-    _lint_es300("mosh.frag", src.split("\n", 1)[1])
-    assert "sampler3D" not in src
+    path = os.path.join(MOSH_UNIT_DIR, "mosh.frag")
+    with open(path, "r", encoding="utf-8") as fh:
+        body = fh.read()
+    # browser-shared: marked, no version or precision line of its own
+    assert body.startswith("// browser-shared: dtouch/shaders/mosh")
+    code = [ln for ln in body.splitlines() if not ln.lstrip().startswith("//")]
+    assert not [ln for ln in code if ln.lstrip().startswith(("#version", "precision "))]
+    _lint_es300("mosh.frag", body)
+    assert "sampler3D" not in body
+    assert load_shared_shader("mosh", "mosh.frag").startswith("#version 330 core\n#line 1\n")
+    assert not os.path.exists(os.path.join(MOSH_UNIT_DIR, "..", "rack", "mosh.frag"))
+
+
+def test_mosh_json_matches_the_module():
+    from dtouch.mosh_looks import MOSH_JSON_PATH, dumps, payload
+    with open(MOSH_JSON_PATH, "r", encoding="utf-8") as fh:
+        on_disk = fh.read()
+    assert on_disk == dumps(), "dtouch/shaders/mosh/mosh.json is stale: python -m dtouch.mosh_looks"
+    assert dumps() == dumps()
+    j = payload()["mosh"]
+    assert j["ladder"] == list(MO.LADDER) and j["styles"] == MO.STYLES
+    assert j["tickHz"] == MO.TICK_HZ and j["jump"] == list(MO.JUMP)
+
+
+def test_mosh_json_stretch_run_reaches_every_limit():
+    # the fixture run is only worth pinning if it passes through a gain the
+    # spread limits, one the noise limits, and none
+    from dtouch.mosh_looks import payload
+    run = payload()["fixtures"]["stretch"]["run"]
+    gains = [r["gain"] for r in run]
+    assert gains[0] == 1.0 and max(gains) == MO.STRETCH[1]
+    assert any(1.05 <= g < MO.STRETCH[1] for g in gains)
 
 
 def _gpu_mosh(ctx, prev, timer, live, flow, dt, ticks, melt, hold, block,
               freeze=False, wipe=None, bleed=0, reach=1, salt=0, dash=1,
               ragged=0, cell=1, smooth=False, block_bleed=False):
-    from dtouch.rack_gl import load_rack_shader
+    from dtouch.rack_gl import load_rack_shader, load_shared_shader
     h, w = live.shape[:2]
     fh, fw = flow.shape[:2]
     prog = ctx.program(vertex_shader=load_rack_shader("fullscreen.vert"),
-                       fragment_shader=load_rack_shader("mosh.frag"))
+                       fragment_shader=load_shared_shader("mosh", "mosh.frag"))
     a = np.repeat(np.repeat(timer, block, 0), block, 1)[:h, :w]
     t_prev = ctx.texture((w, h), 4, np.ascontiguousarray(np.dstack([prev, a])).tobytes())
     t_live = ctx.texture((w, h), 4, np.ascontiguousarray(
