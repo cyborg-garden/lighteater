@@ -41,7 +41,7 @@ from dtouch.panelspec import visible, walk_spec
 from dtouch.physarum_alive import GLSL_VERSION_LINE, alive_source
 
 from conftest import skip_if_software_gl
-from test_physarum_ink import VIOLET, _booted, _field, _scene
+from test_physarum_ink import VIOLET, _booted, _field, _keep_the_ink, _scene
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures", "alive")
 P = ALIVE["pen"]
@@ -753,6 +753,7 @@ def _strobe_room(tmp_path, look, period=3, frames=180):
         if m.engine != "gl":
             pytest.skip("no GL context available (CI)")
         host.ui.hands = True
+        _keep_the_ink(m)
         assert host._apply_look(look, PhysarumMode.BUILTIN[look])
         grey = np.full((108, 192, 3), 128, np.uint8)
         for _ in range(45):                     # the paper fades in, the mold grows

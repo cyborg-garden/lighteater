@@ -21,7 +21,8 @@ from dtouch.modes.physarum import AIR_LOOKS, INK_LOOKS, LOOK_FRACTAL, PALETTES_P
 from dtouch.physarum_alive import GLSL_VERSION_LINE, alive_source
 from dtouch.shell import AUTO_RELEASE_KEYS
 
-from test_physarum_ink import VIOLET, _booted, _field, _ink, _scene  # noqa: F401
+from test_physarum_ink import (VIOLET, _booted, _field, _ink, _keep_the_ink,  # noqa: F401
+                               _scene)
 from dtouch.modes.physarum import _lut_rows
 
 PRE = os.path.join(os.path.dirname(__file__), "fixtures", "alive", "ink_pre_style.frag")
@@ -629,6 +630,7 @@ def _paper_only_casts(host):
     ink = PhysarumMode.BUILTIN["inkblot"]
     looks = (("inkblot-black", dict(ink, ink_paper=False)), ("inkblot", ink))
     cast = lambda k: host._apply_look(*looks[k % 2])  # noqa: E731
+    _keep_the_ink(host.mode)
     cast(0)
     _lum_run(host, 60, lambda k: None, 1000)              # settle in the ink
     return _lum_run(host, 240, cast, 30)

@@ -160,6 +160,15 @@ def _booted(tmp_path, frames=3, **mode_kw):
     return host, out
 
 
+def _keep_the_ink(mode):
+    """Hold the slowness governor off for a test about the ink's picture.
+    On a CPU renderer (llvmpipe, the Linux and Windows CI) the alive step
+    costs more than GOV_BUDGET_MS, so after GOV_SLOW_N frames the governor
+    switches the ink off and the run stops being about the ink. The
+    governor's own tests are in this file (the ones naming it)."""
+    mode._govern = lambda cost_ms, alive_on: None
+
+
 def test_boot_lands_in_the_ink_over_violet_with_the_camera_hidden(tmp_path):
     host, out = _booted(tmp_path, frames=8)
     ui, m = host.ui, host.mode
