@@ -3,7 +3,8 @@
 `dtouch/shaders/physarum/looks.json` is vendored verbatim by
 cyborg-garden-site's /physarum page next to the shaders; this module is its
 single source of truth. Payload: the behavior POINTS the shaders' uniforms
-are fed from, the mode's DEFAULTS and BUILTIN looks, every palette as
+are fed from, the mode's DEFAULTS and BUILTIN looks (less the desktop-only
+air looks and pen keys: AIR_LOOKS, WEB_SKIP_KEYS), every palette as
 both its gradient stops and the resolved 256-entry RGB LUT, the relief
 light's orbit + bass rake (`depth`), and the fractal veins' tuning table,
 host rules and attention-zone schedule (`fractal`). Each look in `builtin` /
@@ -23,9 +24,9 @@ from __future__ import annotations
 import json
 import os
 
-from .modes.physarum import (DEPTH_AZ0, DEPTH_ELEV_HI, DEPTH_ELEV_LO,
+from .modes.physarum import (AIR_LOOKS, DEPTH_AZ0, DEPTH_ELEV_HI, DEPTH_ELEV_LO,
                              DEPTH_FEEL_CURVE, DEPTH_ORBIT_S, DEPTH_RAKE,
-                             FEEL_CURVE,
+                             FEEL_CURVE, WEB_SKIP_KEYS,
                              _PALETTE_STOPS, PALETTES_PH, PhysarumMode,
                              _palette_lut)
 from .physarum import (BLOOM, FRACTAL, FRACTAL_MIX_FULL, FRACTAL_NL, POINT_NAMES,
@@ -48,8 +49,11 @@ def payload():
         "points": {name: {k: float(v) for k, v in POINTS[name].items()}
                    for name in POINT_NAMES},
         "point_names": list(POINT_NAMES),
-        "defaults": dict(PhysarumMode.DEFAULTS),
-        "builtin": {name: dict(look) for name, look in PhysarumMode.BUILTIN.items()},
+        # the desktop-only looks and keys stay out (the air pen: the page
+        # has no hands and no pen pass; WEB_SKIP_KEYS)
+        "defaults": _web(PhysarumMode.DEFAULTS),
+        "builtin": {name: _web(look) for name, look in PhysarumMode.BUILTIN.items()
+                    if name not in AIR_LOOKS},
         "palette_names": list(PALETTES_PH),
         "palettes": palettes,
         # the relief light's motion, so the browser vendors the numbers
@@ -83,6 +87,11 @@ def payload():
             "bloom": _plain(BLOOM),
         },
     }
+
+
+def _web(look):
+    """A look without its desktop-only keys."""
+    return {k: v for k, v in look.items() if not k.startswith(WEB_SKIP_KEYS)}
 
 
 def _plain(d):

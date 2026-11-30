@@ -14,6 +14,8 @@ from __future__ import annotations
 import numpy as np
 import moderngl
 
+from .oscompat import create_gl_context
+
 from .render import _unit_cube, _perspective, _look_at
 
 
@@ -113,7 +115,7 @@ class ShadowRenderer:
     def __init__(self, width, height, n_instances, base_size,
                  depth_scale=1.2, extent=2.0, shadow_size=2048):
         self.width, self.height, self.n = width, height, n_instances
-        ctx = self.ctx = moderngl.create_standalone_context()
+        ctx = self.ctx = create_gl_context()
         ctx.enable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
 
         cube = _unit_cube()

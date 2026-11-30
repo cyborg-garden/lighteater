@@ -147,8 +147,16 @@ def looks_payload():
     m = DitherGirlMode
     card = _cards()["dithergirl"]
     names = list(PALETTES)
+    # the page has no SIGNAL rack; it runs MOSH alone (the browser-shared
+    # unit ../mosh/), so the looks that turn Mosh on are listed apart,
+    # `web_mosh`, for a page that hosts that unit, and `web_builtin` keeps
+    # the looks a page without it can render as named
+    def _moshes(look):
+        return look.get("signal", {}).get("mosh", "off") != "off"
     web_builtin = [n for n, look in m.BUILTIN.items()
-                   if look["algorithm"] in WEB_ALGOS]
+                   if look["algorithm"] in WEB_ALGOS and not _moshes(look)]
+    web_mosh = [n for n, look in m.BUILTIN.items()
+                if look["algorithm"] in WEB_ALGOS and _moshes(look)]
     return {
         "title": card["title"],
         "key": card["key"],
@@ -170,6 +178,7 @@ def looks_payload():
                           for n in names},
         "builtin": {n: json.loads(json.dumps(look)) for n, look in m.BUILTIN.items()},
         "web_builtin": web_builtin,
+        "web_mosh": web_mosh,
         "defaults": dict(m.DEFAULTS),
         "constants": {
             "scale_lo": SCALE_LO, "scale_hi": SCALE_HI,

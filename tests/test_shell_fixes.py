@@ -1573,6 +1573,9 @@ def test_the_mic_starts_and_stops_with_the_sound_toggle(tmp_path,
             return None
 
     monkeypatch.setattr(shell_mod, "LiveMic", FakeMic)
+    # the switch is written directly here, not pressed in the window, so
+    # the launch's own consent is what lets the mic open (dtouch.consent)
+    monkeypatch.setenv("LIGHTEATER_ALLOW_MIC", "1")
     host = _host(tmp_path, max_frames=7)
     seen = {}
 
@@ -1616,11 +1619,15 @@ def test_the_mic_is_released_when_the_run_ends(tmp_path, monkeypatch):
         def levels(self):
             return None
 
-    monkeypatch.setattr(shell_mod, "LiveMic", FakeMic)
+    made = []
+    monkeypatch.setattr(shell_mod, "LiveMic",
+                        lambda: made.append(FakeMic()) or made[-1])
+    monkeypatch.setenv("LIGHTEATER_ALLOW_MIC", "1")
     host = _host(tmp_path, max_frames=3)
     host._source.on_read = lambda n: setattr(host.ui, "audio", True)
     host.run()
     assert host.mic is None
+    assert len(made) == 1 and made[0].stopped       # it was open, then let go
 
 
 def test_camera_loss_reaches_the_hud(tmp_path, monkeypatch):

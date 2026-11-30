@@ -1,0 +1,52 @@
+{
+  "title": "Grow a chrome creature",
+  "description": "Calm silver metal pours in, spines grow out of it and fold into a mirrored insect, then draw back.",
+  "mode": "chrome",
+  "look": "mercury",
+  "duration_s": 40,
+  "min_duration_s": 10,
+  "tags": [
+    "metal",
+    "growth"
+  ],
+  "timeline": [
+    {
+      "at": 0.0,
+      "set": {
+        "chrome.grow": 0.0
+      },
+      "note": "plain liquid metal"
+    },
+    {
+      "at": 0.05,
+      "ramp": {
+        "chrome.grow": 0.8
+      },
+      "over": 0.4,
+      "note": "spines grow out"
+    },
+    {
+      "at": 0.5,
+      "set": {
+        "chrome.fold": "2"
+      },
+      "note": "fold it into an insect"
+    },
+    {
+      "at": 0.55,
+      "ramp": {
+        "chrome.sheen": 0.6
+      },
+      "over": 0.25,
+      "note": "an oil film on the slopes"
+    },
+    {
+      "at": 0.85,
+      "ramp": {
+        "chrome.grow": 0.1
+      },
+      "over": 0.15,
+      "note": "the growth draws back"
+    }
+  ]
+}

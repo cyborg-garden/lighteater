@@ -7,8 +7,10 @@ shell's real routing (`_route_key`), and reads the composed frame's mean
 luminance (blackout and the menu included, as the window shows it):
 - blackout turns ON at once (a safety cut) and OFF at most once per
   SCENE_COOLDOWN_S after the last on, so at most 2 flashes a second;
-- the menu (m, and m / Esc closing it), physarum's swap (x) and Circuit
-  Bender's cycle keys (e, b, x, c, k, l) take one change per cooldown.
+- the menu (m, and m / Esc closing it), physarum's swap (x), Circuit
+  Bender's cycle keys (e, b, x, c, k, l), Chrome's fold (y), Lag's
+  shape and flip (h, f) and Sand's paper and fold (k, y) take one change
+  per cooldown.
 Each guard test fails with its guard removed (checked by hand when written:
 held space jumped 17 to 59 times in 2 s, held m 59). GPU tests skip where
 no GL context can be made (CI).
@@ -17,7 +19,9 @@ import numpy as np
 import pytest
 
 from dtouch.modes.bender import BenderMode
+from dtouch.modes.chrome import ChromeMode
 from dtouch.modes.dithergirl import DitherGirlMode
+from dtouch.modes.lag import LagMode
 from dtouch.modes.physarum import PhysarumMode
 from dtouch.shell import FREE_COMMANDS, SCENE_COOLDOWN_S, Host
 
@@ -87,7 +91,9 @@ EXPECTED_FREE = {
     "param.prev", "param.next", "param.down", "param.up",
     "param.down.big", "param.up.big",
     "preset.save", "record.toggle", "audio.toggle", "debug.toggle", "app.quit",
+    "flow.debug",
     "physarum.burst", "physarum.wave", "layer.flock",
+    "pilot.handback",
 }
 
 
@@ -202,6 +208,52 @@ def test_circuit_bender_cycle_keys_hold_to_twice_a_second(tmp_path):
         _reset(host)
         stop = getattr(m, "really_stop", None) or m.stop
         stop()
+
+
+def test_chrome_held_y_steps_the_fold_at_most_twice_a_second(tmp_path):
+    """Chrome's Y (fold off / 2 / 4) takes the shared budget, and each fold
+    change cross-fades, so even a held Y never jumps the picture by 10%."""
+    host = Host(ChromeMode(matte="luma"), source=SyntheticSource(), res=(192, 108),
+                show=False, preset=None, max_frames=2, **_paths(tmp_path))
+    host.run()
+    m = host.mode
+    try:
+        m.start(host)
+    except RuntimeError:
+        pytest.skip("no GL context available (CI)")
+    try:
+        host._wire_keys()
+        lums, seen = _drive(host, ord("y"), read=lambda: host.ui.cr_fold_idx)
+        assert 2 <= _changes(seen) <= FLOOR_JUMPS_PER_S * 2, _changes(seen)
+        assert _jumps(lums) == 0, _jumps(lums)
+    finally:
+        _reset(host)
+        m.stop()
+
+
+def test_lag_shape_and_flip_keys_hold_to_twice_a_second(tmp_path):
+    """Lag's H and F change every pixel's timing at once. tests/test_lag.py
+    holds them over a moving subject too; this is the suite's grey-room
+    pattern, beside the other modes' keys."""
+    class _Kept(LagMode):
+        def stop(self):
+            pass
+
+    host = Host(_Kept(), source=SyntheticSource(), res=(192, 108), show=False,
+                preset=None, max_frames=2, **_paths(tmp_path))
+    host.run()
+    m = host.mode
+    try:
+        if m.engine != "gl":
+            pytest.skip("no GL context available (CI)")
+        host._wire_keys()
+        for ch, attr in (("h", "lg_shape_idx"), ("f", "lg_flip")):
+            lums, seen = _drive(host, ord(ch), frames=60,
+                                read=lambda a=attr: getattr(host.ui, a))
+            assert 1 <= _changes(seen) <= FLOOR_JUMPS_PER_S, (ch, _changes(seen))
+            assert _jumps(lums) <= FLOOR_JUMPS_PER_S, ch
+    finally:
+        LagMode.stop(m)
 
 
 def _windows(lums, fps=60):
@@ -570,3 +622,25 @@ def test_panic_stamps_the_budget(tmp_path):
     finally:
         _reset(host)
         m.really_stop()
+
+
+def test_sand_paper_and_fold_keys_hold_to_twice_a_second(tmp_path):
+    """Sand's K (paper) and Y (fold) each change the whole picture: held,
+    each lands at most twice a second, and the paper fades, so the mean
+    luminance never jumps."""
+    from dtouch.modes.sand import SandMode
+    host = Host(SandMode(matte="motion"), source=SyntheticSource(), res=(192, 108),
+                show=False, preset=None, max_frames=2, **_paths(tmp_path))
+    host.run()
+    m = host.mode
+    m.start(host)
+    try:
+        host._wire_keys()
+        for ch, read in (("k", lambda: (host.ui.sd_paper, m.paper_on)),
+                         ("y", lambda: host.ui.sd_fold_idx)):
+            lums, seen = _drive(host, ord(ch), read=read)
+            assert 2 <= _changes(seen) <= FLOOR_JUMPS_PER_S * 2, (ch, _changes(seen))
+            assert _jumps(lums) == 0, (ch, _jumps(lums))
+            _reset(host)
+    finally:
+        m.stop()

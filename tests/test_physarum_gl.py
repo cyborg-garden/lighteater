@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from dtouch.modes.particles import MATTES
-from dtouch.modes.physarum import (DEPTH_AZ0, DEPTH_DEFAULT, DEPTH_ELEV_HI,
+from dtouch.modes.physarum import (AIR_LOOKS, DEPTH_AZ0, DEPTH_DEFAULT, DEPTH_ELEV_HI,
                                    DEPTH_ELEV_LO, DEPTH_FEEL_CURVE, DEPTH_ORBIT_S,
                                    DEPTH_RAKE, FEEL_CURVE, LOOK_DEPTH, PALETTES_PH,
                                    PhysarumMode, _colorize, _fmt_agents,
@@ -31,6 +31,7 @@ from dtouch.physarum_gl import (SHADER_FILES, PhysarumFieldGL, PhysarumGLUnavail
                                 load_shader)
 from dtouch.physarum_looks import LOOKS_PATH, dumps
 from dtouch.shell import Host
+from dtouch import oscompat
 
 from test_shell import SyntheticSource
 
@@ -383,7 +384,7 @@ def test_shader_stays_inside_glsl_es_300(name):
 def test_shader_compiles_under_330_core(name):
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     try:
@@ -414,7 +415,8 @@ def test_looks_json_matches_the_python_source():
     assert on_disk == json.loads(dumps()), (
         "looks.json is stale: run `python -m dtouch.physarum_looks`")
     assert set(on_disk["points"]) == set(POINTS)
-    assert set(on_disk["builtin"]) == set(PhysarumMode.BUILTIN)
+    # every look but the desktop-only air looks (the page has no pen)
+    assert set(on_disk["builtin"]) == set(PhysarumMode.BUILTIN) - set(AIR_LOOKS)
     for name, pal in on_disk["palettes"].items():
         assert len(pal["lut"]) == 256 and all(len(c) == 3 for c in pal["lut"])
         assert pal["lut"] == _palette_lut(name).tolist()
@@ -579,7 +581,7 @@ def test_field_survives_a_foreign_context(gl_field):
             for i in range(40):
                 if interleave and i >= 20:
                     if ctx2 is None:
-                        ctx2 = moderngl.create_standalone_context()
+                        ctx2 = oscompat.create_gl_context(moderngl)
                         prog = ctx2.program(
                             vertex_shader="#version 330\nin vec2 v;"
                                           "\nvoid main(){gl_Position=vec4(v,0,1);}",
@@ -655,7 +657,7 @@ class _Tonemap:
     def __init__(self):
         try:
             import moderngl
-            self.ctx = moderngl.create_standalone_context(require=330)
+            self.ctx = oscompat.create_gl_context(moderngl)
         except Exception as e:                    # noqa: BLE001
             pytest.skip(f"no GL context available (CI): {e}")
         self._gl = moderngl

@@ -1,7 +1,8 @@
 # SIGNAL rack shaders — GPU port of dtouch.circuit_bent
 
 Fragment passes for `dtouch.rack_gl.SignalRackGL` and `PhysarumOutGL`: the
-CircuitBent rack (scan-drift, chroma, glitch, crush, dither, scanlines) plus
+CircuitBent rack (scan-drift, chroma,
+glitch, crush, dither, scanlines) plus
 the physarum colorize/upscale/video-composite stages, run on the simulation's
 own moderngl context so the trail never round-trips through numpy until the
 one final uint8 readback.
@@ -28,3 +29,6 @@ together with per-stage parity tests.
 
 The rack's ordered-dither pass, `dither.frag`, lives in the browser-shared unit
 `../dither/` (loaded by `rack_gl.load_shared_shader`); see that README.
+
+The rack's MOSH pass, `mosh.frag`, lives in the browser-shared unit
+`../mosh/` (loaded by `rack_gl.load_shared_shader`); see that README.

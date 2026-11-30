@@ -13,6 +13,8 @@ from __future__ import annotations
 import numpy as np
 import moderngl
 
+from .oscompat import create_gl_context
+
 
 def _perspective(fovy_deg: float, aspect: float, near: float, far: float) -> np.ndarray:
     f = 1.0 / np.tan(np.radians(fovy_deg) / 2.0)
@@ -155,7 +157,7 @@ class Renderer:
                  base_size: float, depth_scale: float = 1.2, extent: float = 2.0,
                  geometry: str = "cube"):
         self.width, self.height, self.n = width, height, n_instances
-        self.ctx = moderngl.create_standalone_context()
+        self.ctx = create_gl_context()
         self.ctx.enable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
 
         self.prog = self.ctx.program(vertex_shader=VERTEX_SHADER, fragment_shader=FRAGMENT_SHADER)

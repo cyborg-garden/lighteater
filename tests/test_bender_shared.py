@@ -21,6 +21,7 @@ from dtouch.bender_post import post
 from dtouch.bender_sensor import SENSOR_EFFECTS
 from dtouch.modes.bender import BenderMode
 from dtouch.physarum_gl import load_shared_shader, load_shader
+from dtouch import oscompat
 
 from test_physarum_gl import _lint_es300
 
@@ -49,7 +50,7 @@ def goldens():
 def _ctx():
     try:
         import moderngl
-        return moderngl.create_standalone_context()
+        return oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
 

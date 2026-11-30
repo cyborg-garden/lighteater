@@ -13,6 +13,8 @@ from __future__ import annotations
 import numpy as np
 import moderngl
 
+from .oscompat import create_gl_context
+
 _PARTICLE_VS = """
 #version 330
 in vec2 in_corner;
@@ -66,7 +68,7 @@ class GlowRenderer:
     def __init__(self, width, height, n, fade=0.90, exposure=1.3):
         self.w, self.h, self.n = width, height, n
         self.fade, self.exposure = fade, exposure
-        ctx = self.ctx = moderngl.create_standalone_context()
+        ctx = self.ctx = create_gl_context()
 
         self.p_prog = ctx.program(vertex_shader=_PARTICLE_VS, fragment_shader=_PARTICLE_FS)
         self.fade_prog = ctx.program(vertex_shader=_FS_VS, fragment_shader=_FADE_FS)

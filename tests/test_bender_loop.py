@@ -1,6 +1,8 @@
 """Circuit Bender's loop on the desktop: what keeps the main thread cheap
 (cached COPY maps and Huffman tables, the bend in its own process, a governor
 that watches the display) and how the mode plays with sound and AUTO."""
+import signal
+
 import numpy as np
 import pytest
 
@@ -10,6 +12,7 @@ from dtouch import bender_post as P
 from dtouch.bender_post import post
 from dtouch.modes import bender as M
 from dtouch.modes.bender import BenderMode
+from dtouch.session import pid_alive
 from dtouch.shell import AUTO_RELEASE_KEYS
 
 from test_bender import _booted, _fixture, _scene
@@ -296,18 +299,51 @@ def _wait_bends(m, frame, n, timeout=60):
     return m.bends - start
 
 
-def test_a_killed_worker_is_replaced_and_bending_goes_on(tmp_path):
+def _hard_kill(pid):
+    """End a process with no chance to clean up: SIGKILL on POSIX. Windows
+    has no SIGKILL, and there `os.kill` with any other signal number is
+    TerminateProcess, which is the same hard end."""
     import os
-    import signal
+    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+
+
+def test_a_killed_worker_is_replaced_and_bending_goes_on(tmp_path):
     host = _booted(tmp_path)
     m = host.mode
     m.start(host)
     frame = _scene(180, 320)
     assert _wait_bends(m, frame, 2) >= 2
-    os.kill(m._worker.pid, signal.SIGKILL)
+    _hard_kill(m._worker.pid)
     assert _wait_bends(m, frame, 3) >= 3              # no exception, bends again
     assert m.worker_deaths >= 1
     m.stop()
+
+
+@pytest.mark.parametrize("cut_off", [
+    EOFError(), BrokenPipeError(),
+    # Windows' PipeConnection asserts that more of a long message is waiting
+    # (multiprocessing/connection.py, _get_more_data) and finds none when
+    # the worker was killed partway through writing it
+    AssertionError()])
+def test_a_reply_cut_off_by_a_kill_is_a_dead_worker(cut_off):
+    from dtouch import bender_worker as W
+
+    class Pipe:
+        def poll(self, timeout):
+            return True                    # a reply has started to arrive
+
+        def recv_bytes(self):
+            raise cut_off
+
+    class Proc:
+        def is_alive(self):
+            return False
+
+    w = W.ProcessWorker.__new__(W.ProcessWorker)
+    w._rep_r, w._proc = Pipe(), Proc()
+    w.dead, w.busy, w.ready, w.io_s, w._job = False, True, True, 0.0, 1
+    assert w.poll() == ("dead", None)
+    assert w.dead and not w.busy
 
 
 def test_stop_leaves_no_worker_behind_and_reentry_bends(tmp_path):
@@ -326,9 +362,10 @@ def test_stop_leaves_no_worker_behind_and_reentry_bends(tmp_path):
 
 
 def test_the_worker_exits_when_its_parent_is_killed(tmp_path):
-    """A force-quit app must not orphan the bend worker (ppid 1 forever)."""
+    """A force-quit app must not orphan the bend worker (ppid 1 forever).
+    POSIX notices by the worker's changed parent pid, Windows by waiting on
+    the parent process (`dtouch.oscompat.wait_for_parent_exit`)."""
     import os
-    import signal
     import subprocess
     import sys
     import time
@@ -345,17 +382,12 @@ def test_the_worker_exits_when_its_parent_is_killed(tmp_path):
                               text=True, env=env)
     try:
         child = int(parent.stdout.readline())
-        os.kill(parent.pid, signal.SIGKILL)
+        parent.kill()                       # SIGKILL, or TerminateProcess
         parent.wait(timeout=10)
         end = time.time() + 10
-        alive = True
-        while alive and time.time() < end:
-            try:
-                os.kill(child, 0)
-                time.sleep(0.1)
-            except ProcessLookupError:
-                alive = False
-        assert not alive, "the worker outlived its parent"
+        while pid_alive(child) and time.time() < end:
+            time.sleep(0.1)
+        assert not pid_alive(child), "the worker outlived its parent"
     finally:
         if parent.poll() is None:
             parent.kill()
@@ -567,11 +599,14 @@ def test_a_slow_startup_says_nothing_to_the_governor(tmp_path, monkeypatch):
 
 # ---------- the worker never blocks the app (audit round 4) ----------
 
+@pytest.mark.skipif(not hasattr(signal, "SIGSTOP"),
+                    reason="no SIGSTOP on Windows; the thread writer Windows "
+                           "uses is held to its deadline by test_oscompat's "
+                           "reader that never reads")
 def test_a_frozen_worker_cannot_block_submit():
     """A worker that stops reading (SIGSTOP here) makes submit give up in
     bounded time instead of blocking the display on the pipe."""
     import os
-    import signal
     import time
     from dtouch import bender_worker as W
     w = W.ProcessWorker()
@@ -605,8 +640,11 @@ def test_pipe_copy_is_not_counted_as_the_steps_cost(tmp_path, monkeypatch):
 
     def fake_step(*a):
         import time
+        # all of it was pipe copy, however long the sleep really took (a
+        # busy CI Mac slept 0.05 s for over 0.09 s)
+        t0 = time.perf_counter()
         time.sleep(0.05)
-        w.io_s += 0.05                                # all of it was pipe copy
+        w.io_s += time.perf_counter() - t0
         return np.zeros((180, 320, 3), np.uint8)
     monkeypatch.setattr(m, "_step", fake_step)
     for _ in range(30):

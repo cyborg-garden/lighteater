@@ -25,21 +25,28 @@ import imageio.v2 as imageio
 import numpy as np
 
 from .audio import LiveMic
-from .camera import open_camera
+from .camera import CameraBlocked, open_camera
 from .circuit_bent import CircuitBent
+from . import mosh as _mosh
 from .commands import Command, CommandRegistry
+from .consent import NotAllowed, camera_forbidden, mic_allowed, mic_forbidden
+from .flashguard import FlashLimiter
+from .flow_debug import FlowDebug
 from .hud import (AMBER, RED, Hud, OverlayState, cycle_overlay,
                   draw_corner_tick, draw_help, esc_overlay, put_outlined,
                   u as _u)
 from .imgui import in_rect, panel_handle, panel_handle_rect
 from .auto import Autopilot
+from .hands_shell import HandsRig
 from .menu import Menu, draw_menu, render_boot_card
 from .modes import REGISTRY, mode_by_id
 from .overlay_ui import (BASE_H, OverlayUI, build_signal_section,
                          build_global_rows, sync_signal)
 from .panelspec import (Cycle, Section, Slider, apply_look, capture_look,
-                        display_fmt, nudge_to, nudgeable, visible)
+                        display_fmt, look_writes, nudge_to, nudgeable,
+                        visible)
 from . import presets as _presets
+from . import renames as _renames
 
 # Keys that release the autopilot. Anything that changes WHICH SCENE is on
 # screen: look recall and stepping, parameter selection and nudges, the
@@ -62,8 +69,9 @@ BANK_SEED_MAX = 7
 # keys cannot add up past it. Commands are gated BY DEFAULT: _wire_keys wraps
 # every registered command except the short FREE_COMMANDS allowlist below,
 # so a new binding is safe unless someone argues it free here (a test holds
-# the allowlist to exactly this set). The planned backstop is a limiter on
-# the composed output frame (the agent VJ roadmap's first slice).
+# the allowlist to exactly this set). The backstop is the limiter on the
+# outgoing frame (dtouch.flashguard): it measures what actually leaves, so a
+# change no key asked for is held to the same floor.
 SCENE_COOLDOWN_S = 0.5
 FREE_COMMANDS = frozenset({
     # their own rules: blackout ON is an instant safety cut, OFF takes the
@@ -76,23 +84,29 @@ FREE_COMMANDS = frozenset({
     "param.down.big", "param.up.big",
     # no picture change at all
     "preset.save", "record.toggle", "audio.toggle", "debug.toggle", "app.quit",
+    "flow.debug",     # HUD-only strip (dtouch.flow_debug): never in the output
     # agents poured in over seconds, not a cut
     "physarum.burst", "physarum.wave", "layer.flock",
+    # hands the controls to the agent: no picture change
+    "pilot.handback",
 })
 SCENE_HINT = "one change every half second - yours lands next"
 SCENE_HINT_DROP = "one change every half second"
 
 AUTO_RELEASE_KEYS = frozenset(
-    [ord(c) for c in "0123456789[],.-=_+xpdoj"]
+    [ord(c) for c in "0123456789[],.-=_+xpdoju;n"]
 )
 
-REC_DIR = "out"        # recordings land beside the launch dir; created on first take
+REC_DIR = "out"        # where takes land when no rec_dir is given; created on first take
+REC_FPS = 24           # the rate a take plays at: one frame is written per loop turn
 RESUME_HINT = "enter resumes"    # boot-menu hint prefix; retired when Enter lands
 ERR_TOAST_S = 5.0      # a repeating per-frame error re-toasts at most this often
 ERR_TOAST_MAX = 3      # ...and at most this many DISTINCT errors per window
 ERR_PRINT_MAX = 20     # ...and at most this many stdout lines per window
 ERR_SEEN_MAX = 64      # ...and the remembered-key map never grows past this
 PANEL_OPEN = "panel.open"   # the HUD chevron and TAB reach the same named command
+HANDBACK = "pilot.handback"     # the person hands the controls to the agent
+HANDBACK_KEY = "t"
 
 # A produce half that fails every frame must idle, not spin. Containment
 # removed the exception that used to end the run, so a permanent failure became
@@ -243,6 +257,7 @@ def _wire_perform_keys(reg, ui, hud, ps, recall, mode_commands=None,
         if not _held():
             ps.blackout = False
         ui.glitch = False
+        ui.mosh_idx = 0                # MOSH is part of the rack: off too
         name = safe_look() if safe_look is not None else ui.preset_name
         if isinstance(name, str):
             ui.land_pending = True     # the mode's landing() runs after the look
@@ -476,25 +491,63 @@ class CameraSource:
 
     RETRY_S = 1.0
 
-    def __init__(self, device="builtin", now=time.monotonic):
+    def __init__(self, device="builtin", now=time.monotonic, ask=False):
         self._device = device
         self._now = now
+        # `ask`: a launch with a window and no consent yet (the installed
+        # app, opened with no terminal) starts with the camera off and waits
+        # for a person to ask for it in the window (`grant`), instead of
+        # refusing the launch.
+        self._ask = ask
+        self._person = False       # a person asked for the camera in the window
         self.cap = None
         self.name = "no camera"
         self.error = None          # the last open failure, for the boot toast
+        # why there is no picture yet, for the card (dtouch.firstrun):
+        # 'open' | 'consent' (waiting for a person to ask) | 'off' (switched
+        # off outright) | 'asking' (the system's prompt is up) | 'denied'
+        # (the system refused) | 'missing' (no camera answered)
+        self.state = "missing"
+        self.why = None
         self._retry_at = 0.0
         self._open()
 
     def _open(self):
         self._retry_at = self._now() + self.RETRY_S
         try:
-            self.cap, self.name = open_camera(self._device)
-            self.error = None
+            if self._person:
+                self.cap, self.name = open_camera(self._device, person=True)
+            else:
+                self.cap, self.name = open_camera(self._device)
+            self.error, self.state, self.why = None, "open", None
+        except NotAllowed as e:
+            # not a camera that failed to open: nobody asked for one. That is
+            # a refusal to say plainly, not a card to wait on and retry.
+            if not self._ask:
+                raise
+            self.cap, self.error = None, None
+            self.why = camera_forbidden()
+            self.state = "consent" if self.why is None else "off"
+            if self.why is None:
+                self.why = str(e)
+        except CameraBlocked as e:
+            self.cap, self.error, self.state, self.why = None, e, e.state, None
         except Exception as e:                       # noqa: BLE001 — §6.4
-            self.cap, self.error = None, e
+            self.cap, self.error, self.state, self.why = None, e, "missing", None
+
+    def grant(self):
+        """A person asked for the camera in the window: their own consent,
+        for this run. Returns True when that changed anything."""
+        if self.state != "consent":
+            return False
+        self._person = True
+        self._open()
+        return True
 
     def read(self):
         if self.cap is None:
+            if self.state in ("consent", "off"):
+                return False, None        # nothing to retry until a person asks
             if self._now() >= self._retry_at:
                 self._open()                          # automatic recovery
             if self.cap is None:
@@ -531,12 +584,17 @@ class Host:
     like live_flow did."""
 
     WIN = "lighteater - flow"
+    # The UI-state class the loop builds. OverlayUI is UIState plus the cv2
+    # sidebar; a host that draws no panel of its own (another view, a test)
+    # can run on the plain state object instead.
+    UI = OverlayUI
 
     def __init__(self, mode, source=None, device="builtin", res=(1920, 1080),
                  mirror=True, seed=1, preset="abstract", audio=False,
                  panel=True, show=True, max_frames=None, still=None,
                  presets_path="presets.json", state_path="state.json",
-                 now=time.monotonic):
+                 rec_dir=None, fps_cap=None, now=time.monotonic,
+                 camera_ask=False):
         self.mode = None
         # injectable clock, same pattern as PerformState: the error rate limit
         # is a TIME window, and a window nothing can advance is untestable
@@ -563,6 +621,19 @@ class Host:
         self.max_frames = max_frames
         self.presets_path = presets_path
         self.state_path = state_path
+        # where takes are written; None keeps REC_DIR beside the launch dir.
+        # The entry point passes the per-user folder (dtouch.paths).
+        self.rec_dir = rec_dir
+        # With no window there is no waitKey to pace the loop, and it spins
+        # as fast as the mode can draw. `fps_cap` holds a headless run to a
+        # frame rate (a live session an agent drives); None leaves it flat
+        # out (a render, a test).
+        self.fps_cap = fps_cap
+        self._pace_at = None
+        # A window opened with no camera consent starts with the camera off
+        # and asks in the window (`CameraSource.grant`). Only a launch with
+        # a window can ask: with none there is nobody to press the key.
+        self.camera_ask = bool(camera_ask) and bool(show)
 
         self.ui = None
         self.hud = Hud()
@@ -570,12 +641,16 @@ class Host:
         self.ps = PerformState()
         self.reg = CommandRegistry()
         self.menu = Menu()                # home menu — a shell overlay state (§3)
+        self.flow_debug = FlowDebug()     # HUD-only flow / energy / charge strip
         self.auto = Autopilot()           # the AUTO card — dtouch.auto
+        self.hand_rig = HandsRig(self)    # hands input; sets self.hands
         self.pending_mode = None          # mode id posted by a key/menu commit
         self._mode_instances = {}         # id -> constructed Mode (reused on switch)
         self._mode_preset = {}            # id -> last selected look (re-entry)
         self.help_rows = []
         self.cb = None                    # SIGNAL rack post-FX, built on first use
+        self.mosh = _mosh.RackMosh()      # the rack's MOSH: flow, ticks, numpy tear
+        self.mosh_plan = None             # this frame's MoshPlan, or None (off)
         self.mic = None
         self.writer = None
         self.rec_path = None
@@ -587,6 +662,26 @@ class Host:
         self._err_prints = 0      # stdout lines spent on errors this window…
         self._err_print_t0 = None  # …and when that window opened
         self._frame_ok = True     # did THIS frame's produce half succeed?
+        # The output flash floor (dtouch.flashguard). Always on: there is no
+        # argument that leaves it out and nothing that switches it off.
+        self.limiter = FlashLimiter()
+        # ...and the same floor on a take's own clock: (writer, limiter,
+        # frames written). See `_record`.
+        self._take = None
+        self.last_out = None      # the last picture sent (post-FX, pre-overlay)
+        self.frame_count = 0      # loop iterations so far
+        # ----- remote control (dtouch.control) and the pilot lease -----
+        # `control` is a ControlCore when one is attached; the loop drains its
+        # inbox once per frame. Exactly one of three flies at a time (see
+        # `pilot`): a person, the autopilot, or an agent.
+        self.control = None
+        # a person in the window turned Sound react on (the A key or its
+        # panel row): their own consent to the microphone. See `_open_mic`.
+        self._mic_person = False
+        self._human = False              # a person took over, not handed back
+        self.human_last_touch = None     # (clock time, what) of that touch
+        self.handed_back_at = None       # clock time of the last hand-back
+        self._stop = False               # request_stop(): end the loop cleanly
 
     # ----- mode lifecycle (DESIGN.md §2.1) -----
     def _resolve_boot_mode(self):
@@ -616,6 +711,8 @@ class Host:
             self.mode = prev
             return False
         self.mode = mode
+        # a new mode's picture starts clean: no tear of the last one held
+        self.mosh.off()
         if self.ui is not None:
             # live switch (step 8): rebind the option lists + accent, recompose
             # the panel, seed the mode's own UI attrs, and reload the new
@@ -668,7 +765,99 @@ class Host:
         mode_attrs.discard(None)
         rows = [r for r in build_global_rows()
                 if getattr(r, "attr", None) not in mode_attrs]
-        return spec + [rack] + rows
+        return spec + [rack] + self.hand_rig.panel_rows(rows)
+
+    # ----- who is flying (the pilot lease) -----
+    @property
+    def pilot(self):
+        """Who is flying: ``"auto"`` while the autopilot runs, ``"human"``
+        from a person's scene touch until they hand back, else ``"agent"``.
+
+        The agent never takes the controls from a person: only `hand_back`
+        (the T key, or the hand-back command) returns them."""
+        if self.auto.on:
+            return "auto"
+        return "human" if self._human else "agent"
+
+    def human_touched(self, what="key"):
+        """A person changed the scene (a scene key, a panel click, a menu
+        pick). They have the controls from now until they hand back; an
+        agent's changes are refused meanwhile. Casts and toggles do not
+        count, the same rule the autopilot follows."""
+        first = not self._human
+        self._human = True
+        self.human_last_touch = (self._now(), what)
+        if self.control is not None and self.control.human_touched(what, first):
+            self.hud.toasts.hint("agent paused - you have it (%s hands back)"
+                                 % HANDBACK_KEY.upper())
+
+    def hand_back(self, by="key"):
+        """The person hands the controls to the agent. Returns True when
+        they were holding them."""
+        was = self._human
+        self._human = False
+        self.handed_back_at = self._now()
+        if self.control is not None:
+            self.control.handed_back(by, was)
+            self.hud.toasts.hint("agent has the controls" if not self.auto.on
+                                 else "agent has the controls after auto")
+        else:
+            self.hud.toasts.hint("no agent control running")
+        return was
+
+    def _pace(self):
+        """Sleep out the rest of this frame's slot (headless `fps_cap`)."""
+        period = 1.0 / float(self.fps_cap)
+        now = time.monotonic()
+        due = (self._pace_at or now) + period
+        if due > now:
+            time.sleep(due - now)
+            self._pace_at = due
+        else:
+            self._pace_at = now          # running behind: do not try to catch up
+
+    def request_stop(self):
+        """End the loop at the end of this frame, window or not."""
+        self._stop = True
+
+    def _scene_input(self, what):
+        """One scene-changing act by a person: it releases the autopilot
+        and takes the controls from the agent."""
+        if self.auto.interrupt():
+            self.hud.toasts.hint("auto off - you took over")
+        self.human_touched(what)
+
+    def _control_pump(self):
+        """Drain the control inbox: once per loop iteration, on the loop
+        thread, contained like the rest of the frame."""
+        if self.control is None:
+            return
+        try:
+            self.control.pump()
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as e:                       # noqa: BLE001 — §6.4
+            self._frame_error(e, internal=True)
+
+    def _plan_mosh(self, frame, dt):
+        """This frame's MOSH plan (dtouch.mosh) from the camera frame, or
+        None with MOSH off (it then forgets its tear and its flow, so it
+        starts clean)."""
+        ui = self.ui
+        idx = int(getattr(ui, "mosh_idx", 0)) % len(_mosh.LADDER)
+        if idx == 0:
+            if self.mosh.key is not None:
+                self.mosh.off()
+            return None
+        w, h = self.res
+        fh, fw = frame.shape[:2]
+        freeze, wipe = _mosh.hand_rules(getattr(self, "hands", None), fw, fh, w, h,
+                                        bool(getattr(ui, "hand_knobs", False)))
+        return self.mosh.plan(frame, dt, _mosh.LADDER[idx],
+                              float(getattr(ui, "mosh_melt", _mosh.DEFAULT_MELT)),
+                              float(getattr(ui, "mosh_hold", _mosh.DEFAULT_HOLD)),
+                              w, h, freeze, wipe,
+                              bool(getattr(self.mode, "MOSH_SOFT", False)))
 
     # ----- mode switching (DESIGN.md §3 / §8 step 8) -----
     def request_mode(self, mode_id):
@@ -699,8 +888,7 @@ class Host:
         # a deliberate pick always lands, and the next full-frame change
         # waits its turn behind it (the shared flash budget)
         self.scene_ready(force=True)
-        if self.auto.interrupt():
-            self.hud.toasts.hint("auto off - you took over")
+        self._scene_input("menu")
         if from_boot:
             # the resume hint is a pointer at Enter, and Enter has just been
             # pressed. Its 4 s ttl outlives that by ~3 s, so without this it
@@ -739,10 +927,13 @@ class Host:
             draw_corner_tick(card, 2.0 * _u(self.res[1]))
         else:
             card = render_boot_card(self.res, new.title, new.accent)
+        # the card is a full frame on the projector and in the take, so it
+        # goes out through the flash floor like any other
+        card_rgb = self.limiter.process(cv2.cvtColor(card, cv2.COLOR_BGR2RGB))
         if self.writer is not None:
-            self.writer.append_data(cv2.cvtColor(card, cv2.COLOR_BGR2RGB))
+            self._record(card_rgb)
         if self.show:
-            cv2.imshow(self.WIN, card)
+            cv2.imshow(self.WIN, cv2.cvtColor(card_rgb, cv2.COLOR_RGB2BGR))
             cv2.waitKey(1)
         if not self.set_mode(new):
             return False                       # toasted + previous reinstated
@@ -761,7 +952,7 @@ class Host:
             prev = self._mode_preset.get(mode_id)
             if prev in self.ui.presets:
                 self.ui.preset_idx = self.ui.presets.index(prev)
-        if self.show:
+        if self.show or self.control is not None:
             self._wire_keys()                  # mode-local commands changed
         self.hud.toasts.flash(new.title, new.accent)
         return True
@@ -775,12 +966,18 @@ class Host:
         # this is the named command the HUD chevron posts, so the mouse path
         # and the key path are one implementation (DESIGN.md principle 7)
         self.reg.add(PANEL_OPEN, "Open the panel", None, self._open_panel)
+        # a person's touch pauses the agent; this is how they hand it back
+        self.reg.add(HANDBACK, "Hand the controls to the agent", HANDBACK_KEY,
+                     lambda: self.hand_back("key"))
+        self.reg.add(FlowDebug.COMMAND, "Flow debug view", FlowDebug.KEY,
+                     lambda: self.flow_debug.toggle(self.hud.toasts, self.overlay))
         for cls in REGISTRY:
             # a mode whose id starts with a taken letter declares its own
             # `key` class attr (Physarum can't have 'p' — Particles owns it)
             self.reg.add(f"mode.{cls.id}", f"Switch to {cls.title}",
                          getattr(cls, "key", cls.id[:1]),
                          lambda mid=cls.id: self.request_mode(mid))
+        self.hand_rig.register(self.reg)
 
     def _open_panel(self):
         """Show the sidebar — the whole content of the `panel.open` command.
@@ -839,14 +1036,17 @@ class Host:
                     self._toggle_auto()
             return
         if self.ui is not None:
-            if event == cv2.EVENT_LBUTTONDOWN and self.auto.interrupt():
+            if event == cv2.EVENT_LBUTTONDOWN:
                 # The panel is the other half of the instrument's input
                 # surface, and none of it goes through _route_key — a slider
                 # drag or a preset-row click never touched AUTO_RELEASE_KEYS.
                 # dtouch.auto promises ANY scene-changing human input releases
-                # it; a click on the panel is exactly that.
-                self.hud.toasts.hint("auto off - you took over")
-            self.ui.on_mouse(event, x, y, flags, param)
+                # it; a click on the panel is exactly that. The same click
+                # takes the controls from an agent.
+                self._scene_input("mouse")
+            # a click on the Sound react row is the person's own consent
+            self._window_input(
+                lambda: self.ui.on_mouse(event, x, y, flags, param))
 
     def _route_key(self, key):
         """One waitKey code through the routing contract: the open menu
@@ -881,10 +1081,14 @@ class Host:
         # plus the active mode's own scene keys (Circuit Bender's bend keys)
         scene = key in AUTO_RELEASE_KEYS or (
             0 <= key < 256 and chr(key).lower() in getattr(self.mode, "release_keys", ""))
-        if scene and self.auto.interrupt():
-            self.hud.toasts.hint("auto off - you took over")
-        self.overlay = _perform_key(key, self.overlay, self.ps,
-                                    self.reg, self.hud, budget=self.scene_ready)
+        if scene:
+            self._scene_input("key")
+
+        def press():
+            self.overlay = _perform_key(key, self.overlay, self.ps, self.reg,
+                                        self.hud, budget=self.scene_ready)
+        # the A key is the person's own consent to the microphone
+        self._window_input(press)
 
     @property
     def _flash_state(self):
@@ -990,9 +1194,12 @@ class Host:
         """
         if not self.auto.on or self.mode is None or self.ui is None:
             return
-        # a mode may keep looks out of the autopilot's pool (AUTO_SKIP;
-        # physarum's is empty now: the paper fades and casts take the budget)
+        # a mode may keep looks out of the autopilot's pool (AUTO_SKIP, or
+        # auto_skip(ui) when the pool turns on the rig; physarum's leaves
+        # out only the air looks, and only while they cannot write)
         skip = getattr(self.mode, "AUTO_SKIP", ())
+        if callable(getattr(self.mode, "auto_skip", None)):
+            skip = self.mode.auto_skip(self.ui)
         # a re-cast a press beat to the budget waits here (only the latest)
         held = getattr(self, "_auto_cast", None)
         if held is not None and held[0] != self.mode.id:
@@ -1022,15 +1229,26 @@ class Host:
 
     def _draw_waiting_note(self, img):
         """No frame has ever arrived (DESIGN.md §6.4): a plain-language
-        on-canvas explanation — never a traceback, never a frozen gray box."""
-        h, w = img.shape[:2]
-        uu = _u(h)
-        ix = int(w * 0.035)                    # title-safe inset (§5)
-        put_outlined(img, "waiting for camera...",
-                     (ix, h // 2), max(int(1.0 * uu), 10), AMBER)
-        put_outlined(img, "check camera permissions in System Settings",
-                     (ix, h // 2 + int(1.4 * uu)), max(int(0.75 * uu), 8),
-                     AMBER)
+        on-canvas explanation — never a traceback, never a frozen gray box.
+        The words follow why there is no picture (`dtouch.firstrun`)."""
+        from .firstrun import camera_card, draw_card
+        src = self._source
+        headline, lines = camera_card(getattr(src, "state", "missing"),
+                                      getattr(src, "why", None))
+        draw_card(img, headline, lines)
+
+    def _waiting_key(self, key):
+        """A key pressed on the waiting card. C is a person asking for the
+        camera when the card is waiting for exactly that; every other key
+        goes the normal way."""
+        src = self._source
+        if key in (ord("c"), ord("C")) \
+                and getattr(src, "state", None) == "consent":
+            src.grant()
+            self.cam_name = getattr(src, "name", self.cam_name)
+            return True
+        self._route_key(key)
+        return False
 
     # ----- preset plumbing (per-mode: looks, bank, setlist — DESIGN.md §7) -----
     def _load_presets(self):
@@ -1161,6 +1379,12 @@ class Host:
         look that half-loaded is a bug — DESIGN.md §9); the guard stays for
         anything it cannot foresee. Returns True when the look was applied."""
         try:
+            if self.control is not None:
+                # the look wins over anything still gliding toward a value
+                # it sets
+                self.control.look_landing(name, {
+                    w.attr for w, _, _ in look_writes(
+                        self.ui.spec, cfg, self.mode.DEFAULTS)})
             skipped = apply_look(self.ui, self.ui.spec, cfg,
                                  self.mode.DEFAULTS)
             # optional mode hook: look data that is not a panel control
@@ -1366,9 +1590,11 @@ class Host:
             self.mode.on_resize(nw, nh)
             ui.w, ui.h = nw, nh   # AUTOSIZE window refits on next imshow
         if ui.audio and self.mic is None:
-            self.mic = LiveMic(); self.mic.start()
-        elif not ui.audio and self.mic is not None:
-            self.mic.stop(); self.mic = None
+            self._open_mic()
+        elif not ui.audio:
+            self._mic_person = False     # consent is for the switch they flipped
+            if self.mic is not None:
+                self.mic.stop(); self.mic = None
         if ui.record and self.writer is None:
             self._start_recording()
         elif not ui.record and self.writer is not None:
@@ -1376,14 +1602,79 @@ class Host:
             self.hud.toasts.hint("saved " + self.rec_path)   # filename toast on stop
             self.writer = None
 
+    # ----- microphone: consent is checked where the device is opened -----
+    def _mic_may_open(self):
+        """(allowed, why) for opening the microphone now. A person's own
+        press in the window is consent; otherwise the launch's is needed
+        (`dtouch.consent.mic_allowed`). ``LIGHTEATER_ALLOW_MIC=0`` is a no
+        for both."""
+        no = mic_forbidden()
+        if no is not None:
+            return False, no
+        if self._mic_person:
+            return True, "a person turned it on in the window"
+        return mic_allowed()
+
+    def _open_mic(self):
+        """Open the microphone for Sound react, or switch Sound react back
+        off and say why. Every way the switch can come on ends here: the A
+        key, the panel row, a launch flag, a saved look, the control
+        surface. Only the first two are a person's own consent."""
+        ok, why = self._mic_may_open()
+        if not ok:
+            self.ui.audio = False
+            self._mic_person = False
+            self.hud.toasts.flash("sound react off", AMBER)
+            self.hud.toasts.hint("microphone not opened - " + why, AMBER)
+            if self.control is not None:
+                self.control.mic_refused(why)
+            return
+        self.mic = LiveMic()
+        if self.mic.start() is False:
+            # the device said no (no microphone, or the system refused it):
+            # the look keeps running, it just does not react. Say where the
+            # switch is instead of leaving a control that does nothing.
+            from .oscompat import microphone_settings_hint
+            self.hud.toasts.flash("microphone did not open", AMBER)
+            self.hud.toasts.hint(microphone_settings_hint(), AMBER, ttl=6.0)
+
+    def _window_input(self, act):
+        """Run one act of a person at the window (a key, a click). If it
+        turned Sound react on, that was their consent to the microphone."""
+        ui = self.ui
+        before = bool(ui.audio) if ui is not None else False
+        act()
+        ui = self.ui
+        if ui is not None and bool(ui.audio) and not before:
+            self._mic_person = True
+
     # ----- recorder (DESIGN.md §6.4: a take that can't start never ends the show) -----
+    def _record(self, frame):
+        """Write one frame of the take, through the flash floor on the
+        take's own clock.
+
+        The loop's limiter measures the picture in real time, which is what
+        the projector shows. A take is written one frame per loop turn and
+        plays at `REC_FPS` whatever the loop's pace was, so a loop running
+        slower than that makes a file that plays faster than it was
+        measured. Each take therefore has a limiter of its own, fed frame
+        i at i / REC_FPS: the file holds the floor at the speed it plays.
+        A new writer is a new take, with a fresh count."""
+        take = self._take
+        if take is None or take[0] is not self.writer:
+            take = self._take = [self.writer, FlashLimiter(), 0]
+        frame = take[1].process(frame, take[2] / float(REC_FPS))
+        take[2] += 1
+        self.writer.append_data(frame)
+
     def _rec_path(self):
         """A recording filename that is not already taken. Names are
         second-resolution, so stopping and restarting a take inside one second
         used to reuse the name and silently truncate the first file — the
         take you just made, gone. Same same-second suffix pattern the preset
         auto-namer uses."""
-        base = os.path.join(REC_DIR, "rec_%s" % time.strftime("%Y%m%d_%H%M%S"))
+        base = os.path.join(self.rec_dir or REC_DIR,
+                            "rec_%s" % time.strftime("%Y%m%d_%H%M%S"))
         path, n = base + ".mp4", 2
         while os.path.exists(path):
             path, n = "%s_%d.mp4" % (base, n), n + 1
@@ -1400,9 +1691,10 @@ class Host:
         the recordings, not the show."""
         path = None
         try:
-            os.makedirs(REC_DIR, exist_ok=True)
+            os.makedirs(self.rec_dir or REC_DIR, exist_ok=True)
             path = self._rec_path()
-            self.writer = imageio.get_writer(path, fps=24, macro_block_size=8)
+            self.writer = imageio.get_writer(path, fps=REC_FPS,
+                                             macro_block_size=8)
         except Exception as e:                       # noqa: BLE001 — §6.4
             self.writer = None
             self.ui.record = False                   # disarm; don't retry every frame
@@ -1592,6 +1884,7 @@ class Host:
                 ui._hot = []
                 self.menu.rects = draw_menu(bgr, frame, self.menu.cards,
                                             self.menu.sel, boot=self.menu.boot)
+                self.flow_debug.covered()     # the menu is over the strip
                 # HIDDEN-state HUD = toasts + blackout tick only
                 self.hud.draw(bgr, OverlayState.HIDDEN,
                               blackout=self.ps.blackout)
@@ -1618,6 +1911,8 @@ class Host:
                               camera_lost=camera_lost,
                               camera_black=camera_black,
                               status_max_x=status_max_x)
+                self.flow_debug.draw(bgr, frame, mode, self.overlay)
+                self.hand_rig.draw_hud(bgr, self.overlay)
             if self.ps.help_open:
                 # help carries the active mode's accent (§5 one-accent)
                 draw_help(bgr, self.help_rows, accent=mode.accent)
@@ -1644,7 +1939,7 @@ class Host:
             # never raises: a camera that will not open yields no frames and
             # keeps retrying, so the window still opens on the 'waiting for
             # camera' card and the operator can read it and quit (§6.4)
-            self._source = CameraSource(self._device)
+            self._source = CameraSource(self._device, ask=self.camera_ask)
         self.cam_name = getattr(self._source, "name", "source")
         cam_error = getattr(self._source, "error", None)
         if cam_error is not None:
@@ -1665,7 +1960,8 @@ class Host:
             # crash-restart resume (DESIGN.md §6.4): state.json is the single
             # last-mode/last-preset authority (see dtouch.presets docstring)
             st = _presets.load_state(self.state_path)
-            if st.get("mode") in (None, mode.id):
+            # an old mode id (dtouch.renames) still owns the look it saved
+            if _renames.mode_id(st.get("mode")) in (None, mode.id):
                 preset = st.get("preset")
         if preset is None:
             preset = mode.safe_look()
@@ -1692,11 +1988,11 @@ class Host:
         mattes = list(getattr(mode, "mattes", [])) or [""]
         boot_palette = (getattr(getattr(mode, "pf", None), "palette", None)
                         or palettes[0])
-        ui = self.ui = OverlayUI(rw, rh, list(self.all_presets.keys()),
-                                 palettes, mattes,
-                                 preset=preset,
-                                 matte=getattr(mode, "matte_kind", mattes[0]),
-                                 palette=boot_palette)
+        ui = self.ui = self.UI(rw, rh, list(self.all_presets.keys()),
+                               palettes, mattes,
+                               preset=preset,
+                               matte=getattr(mode, "matte_kind", mattes[0]),
+                               palette=boot_palette)
         ui.accent = mode.accent
         # panel clicks that switch the whole picture take the shared flash
         # budget too (overlay_ui._activate)
@@ -1730,6 +2026,10 @@ class Host:
                 cv2.setMouseCallback(self.WIN, self._on_mouse)
             # Key routing goes through the command registry (DESIGN.md
             # principle 7) — the full perform layer, panel shown or not.
+            self._wire_keys()
+        elif self.control is not None:
+            # no window, but a control surface: named commands are how it
+            # acts, so the whole registry is wired
             self._wire_keys()
         else:
             _register_quit(self.reg, self.ps, self.hud.toasts)
@@ -1782,6 +2082,10 @@ class Host:
                 # imshow, waitKey, key routing) runs whether or not it
                 # succeeded, so even a failure that repeats every single frame
                 # still leaves a window that explains itself and answers `q`.
+                # remote control: the inbox is drained here, once per
+                # iteration and outside the produce half, so a source that
+                # yields nothing still answers a client
+                self._control_pump()
                 try:
                     if self.pending_mode is not None:
                         mode_id, self.pending_mode = self.pending_mode, None
@@ -1820,13 +2124,13 @@ class Host:
                                 self.hud.draw(waiting, self.overlay,
                                               blackout=self.ps.blackout)
                                 cv2.imshow(self.WIN, waiting)
-                                self._route_key(cv2.waitKey(1) & 0xFF)
+                                self._waiting_key(cv2.waitKey(1) & 0xFF)
                                 if self.ps.quit or ui.quit:
                                     break
                                 if cv2.getWindowProperty(
                                         self.WIN, cv2.WND_PROP_VISIBLE) < 0:
                                     break
-                            if self.max_frames is not None:
+                            if self.max_frames is not None or self._stop:
                                 break
                             # waiting is not spinning: throttle, and headless
                             # (no card, no key pump, no output at all) give up
@@ -1872,7 +2176,15 @@ class Host:
                     levels = (self.mic.levels()
                               if self.mic is not None and self.mic.available
                               else None)
+                    self.hand_rig.tick(frame)
+                    # MOSH reads the camera once, before the mode: a GL mode
+                    # that runs the rack itself (signal_done) tears with the
+                    # same plan inside its own passes
+                    self.mosh_plan = self._plan_mosh(frame, dt)
                     out = mode.step(frame, levels, dt)
+                    if (self.mosh_plan is not None
+                            and not getattr(mode, "signal_done", False)):
+                        out = self.mosh.apply(out, self.mosh_plan)
 
                     # SIGNAL rack post-FX (DESIGN.md §2.4). Applied here on
                     # purpose: after the mode's render + video composite (so it
@@ -1903,10 +2215,17 @@ class Host:
                         # recorded; the UI/HUD still draw on top per overlay state
                         # (DESIGN.md §6.2).
                         out[:] = 0
+                    # The flash floor (WCAG 2.3.1): the frame that leaves is
+                    # measured here, after everything that can change it and
+                    # before the recorder and the window, so both get the
+                    # limited picture. A frame that does not flash comes back
+                    # as the same array. The window is held on the loop's
+                    # clock; the take is held again on its own (`_record`).
+                    out = self.limiter.process(out)
                     if self.writer is not None:
                         try:
                             # the writer takes RGB `out` directly
-                            self.writer.append_data(out)
+                            self._record(out)
                         except (KeyboardInterrupt, SystemExit):
                             raise
                         except Exception as e:       # noqa: BLE001 — §6.4
@@ -1938,6 +2257,9 @@ class Host:
                         # destroy the held picture for good — the output would
                         # stay black after blackout was disarmed.
                         out = np.zeros_like(out)
+                    # the held or blank frame is what leaves this iteration,
+                    # so the flash floor measures it too
+                    out = self.limiter.process(out)
                     # containment without a throttle is a busy loop: a produce
                     # half that fails every frame has nothing to wait on, and
                     # this used to spin at 983 iterations/sec behind a frozen
@@ -1951,8 +2273,10 @@ class Host:
                     last_out = out
                     self._frame_ok = True
                     fail_streak = 0
+                self.last_out = out
 
                 count += 1
+                self.frame_count = count
                 # fps counts PRESENTED frames (DESIGN.md §6.2). Counting loop
                 # iterations meant a failing loop reported its own spin rate:
                 # the HUD and the `i` readout showed 953.5 fps while the
@@ -2002,14 +2326,21 @@ class Host:
                     # NOT quit on minimize.
                     if cv2.getWindowProperty(self.WIN, cv2.WND_PROP_VISIBLE) < 0:
                         break
+                if self._stop:
+                    break
                 if self.max_frames is not None and count >= self.max_frames:
                     break
+                if self.fps_cap and not self.show:
+                    self._pace()
         finally:
+            if self.control is not None:
+                self.control.shutdown()
             if self.writer is not None:
                 self.writer.close(); print("saved", self.rec_path)
                 self.writer = None
             if self.mic is not None:
                 self.mic.stop(); self.mic = None
+            self.hand_rig.stop()
             if hasattr(self._source, "release"):
                 self._source.release()
             if self.mode is not None:

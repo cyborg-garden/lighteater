@@ -150,6 +150,21 @@ the most-used combo. The rack contributes a `Section("SIGNAL", …)` appended to
 every mode's panel; its state saves *inside each mode's looks* under
 `"signal": {…}` so a glitched look recalls on one keystroke. `G` toggles it.
 
+**Mosh is a rack option, not a mode step** (dtouch/mosh.py). It tears the
+picture along the performer's motion and runs first, before the glitch
+chain, with Glitch on or off; Melt and Hold show only while it is on, and
+panic turns it off with Glitch. The shell reads the camera's flow once a
+frame and hands both backends the same plan: the shell applies it in numpy,
+or a GL mode that runs the rack itself applies it in its own passes
+(`SignalRackGL`, `mosh.frag`). When Physarum's `G` moves the rack between
+those backends, the torn picture is handed over (one readback at the
+change), so the tear survives it. Each torn pixel is either the live or the
+held picture, never a blend, so a two-tone mode stays two-tone. A mode with
+a soft picture sets `MOSH_SOFT` (Physarum does): its tear frays at the
+block edges, drags each pixel by the block drags blended between their
+centres so thin veins bend along the motion, and does not bleed, so it
+melts into the picture instead of sitting on it as boxes or grey speckle.
+
 **In Dither the rack's dither row is suppressed** — Dither owns
 dithering as the primary image; two visible dither subsystems in one panel is
 exactly the bolted-features incoherence this overhaul exists to kill. (Judge
@@ -548,20 +563,28 @@ lowercase; an uppercase-only table would silently demand Shift).
 | `1`–`9` | `preset.recall.N` (current mode's bank) | toast `3 - embers` (ASCII hyphen: Hershey has no middle dot) |
 | `[` / `]` | `preset.prev` / `preset.next` (setlist) | same toast |
 | `p` / `d` / `o` | `mode.particles` / `mode.dithergirl` / `mode.physarum` | boot card + center flash |
+| `n` | `mode.sand` | boot card + center flash |
 | `m` | `menu.open` | menu |
 | `f` | `layer.flock` (Particles) | toast |
+| `u` | `mode.chrome` (Chrome) | boot card + center flash |
+| `y` | `chrome.fold` (Chrome): fold off / 2 / 4, cross-faded; takes the shared budget | toast |
 | `x` | `physarum.swap` (Physarum) — body/field points trade places | toast |
 | `b` / `w` | `physarum.burst` / `physarum.wave` (Physarum) — pour agents on the subject / radial ripple | toast |
+| `;` | `mode.afterself` (every letter is taken; `t` hands back) | boot card + center flash |
+| `h` / `f` | `afterself.shape` / `afterself.flip` (Afterself): smooth, tiles, rows / the still room lags instead; both take the flash budget | toast |
+| `k` / `y` | `sand.paper` / `sand.fold` (Sand): black sand on paper, fading over 0.3 s and flipping at most once per 0.5 s / mirror fold off, 2, 4 | toast |
 | `g` | `layer.glitch` (rack) | toast |
 | `Space` | `output.blackout` toggle (recorded too; UI responsive) | toast + amber corner tick while armed |
-| `0` | `preset.panic` — mode's `safe_look()` in <1 s; disarms blackout AND the SIGNAL rack (glitch off) — panic must restore a known-good *picture*, not just known-good params | amber `RESET` |
+| `0` | `preset.panic` — mode's `safe_look()` in <1 s; disarms blackout AND the SIGNAL rack (glitch and mosh off) — panic must restore a known-good *picture*, not just known-good params | amber `RESET` |
 | `a` | `audio.toggle` | toast |
 | `r` | `record.toggle` | red dot; filename toast on stop |
 | `v` | `video_bg.toggle` (Particles) | toast |
 | `i` | `debug.toggle` — fps/frame-time/res HUD line (graft: Contract) | HUD line |
+| `` ` `` | `flow.debug`: flow, energy and charge as three small pictures, HUD and PANEL only; never in the output or a recording (principle 2) | toast + the strip |
 | `?` | `help.overlay` — live key map on a plate over the scrim; any key closes | — |
 | `q` | quit: first press toasts `q again to quit`, second within 2 s quits | toast |
 | `s` | `preset.save` (PANEL state only — edit action) | name toast |
+| `t` | `pilot.handback` (hand the controls to the agent; §10) | toast |
 
 Param nudging without the panel: `,`/`.` select prev/next control in spec
 order (OSD shows name + value + bar), `-`/`=` nudge by 1/40 of range
@@ -734,3 +757,95 @@ tests pin: every v1 fixture applies to identical engine state before and after.
 - FS/Riemersma at full res: amber inline warning, never silent drops.
 - Deviations needing explicit sign-off: Flocking-as-layer (vs issue #7's mode
   list), Esc repurposing, `gui.py` deletion.
+
+---
+
+## 10. Remote control, the pilot lease and the flash floor
+
+The instrument has a second input surface beside the keys and the mouse: a
+control core (`dtouch/control.py`) that an agent, a script or another view
+drives. It serves principle 7 (every action is a named command; the
+keyboard and a remote surface are both bindings) and it adds no control to
+the panel.
+
+- **One surface, generated.** Every control declared in a panel spec has a
+  public id, `<mode|signal|global>.<look key>`, and is described, read and
+  written by value. State with no panel row (physarum's ink paper and mirror
+  fold, the autopilot, the overlay state, blackout) is an agent-only
+  parameter: an id, a type and a tip, and no row. That is how the surface for
+  agents stays rich while the panel stays small.
+- **The loop owns the instrument.** A request is queued and handled once per
+  frame on the loop thread. Nothing reaches the UI state, the registry or a
+  renderer from another thread.
+- **The pilot lease.** Exactly one of three flies: a person, the autopilot,
+  or an agent (`Host.pilot`). A person's scene input (a scene key, a panel
+  click, a menu pick: the same set that releases AUTO) takes the controls
+  and pauses the agent, whose changes are then refused with the reason. The
+  person hands back with `t` or the hand-back command. The agent never takes
+  the controls itself. Casts and toggles do not take them, the same rule
+  AUTO follows. When a person or the autopilot takes over, the agent's
+  glides stop where they are and its queued changes are dropped. A look
+  recalled by anyone stops a glide on a control that look sets.
+- **Who is asking is a credential.** A session has two tokens: the session
+  token, whose holder is the agent, and the person's. The server takes the
+  actor from the token a request carries and never from the request body;
+  the hand-back needs the person's. The `lighteater` command reaches for
+  the person's token only for `handback` and `--as human`, and only from a
+  terminal or with `LIGHTEATER_AS_PERSON=1`. Both tokens sit in one file
+  that one OS user can read, so this separates a careless or scripted
+  caller from the person; it does not defend against a process that
+  deliberately reads the person's token as that same user.
+- **One flash budget, in order.** A remote look, mode, cycle, toggle or
+  gated command takes the same one-change-per-half-second budget a key
+  does. A change that finds it busy waits its turn and the reply says when
+  it lands. Remote slider moves are slew-limited: the whole range takes two
+  seconds.
+- **The flash floor.** The frame that leaves is measured
+  (`dtouch/flashguard.py`): at most three flashes a second (WCAG 2.3.1),
+  general and red, whoever asked for the change. It sits after blackout and
+  before the recorder and the window. It has no switch. A frame that does
+  not flash passes as the same bytes. Every pixel is measured, on tiles
+  that overlap by half, so a pattern that keeps a region's mean steady
+  (checks or bars swapping light for dark) is still seen. Tile size is a
+  trade between resolving small checks and reading a dither's grain as a
+  flash: general flashes are counted on tiles a fifteenth of the frame
+  height, strong swings on tiles half that, red on tiles twice it. The
+  module docstring states what that resolves and what it does not. A take
+  is held a second time on its own clock (`Host._record`), because the file
+  plays at a fixed rate whatever the loop's pace was.
+- **Seeing.** `snapshot` returns the post-FX, pre-overlay frame: the
+  recorder's picture, never the panel or the HUD (principle 2).
+- **Consent.** The camera opens only for a launch with a terminal or
+  `LIGHTEATER_ALLOW_CAMERA=1`; `=0` is a hard no. The microphone follows the
+  same rule, and the check sits where the device is opened
+  (`Host._open_mic`), so it holds for a launch flag, a saved look and every
+  request over the control surface, whichever credential it carries. A
+  person's A key or click on the Sound react row in the window is their own
+  consent. `LIGHTEATER_ALLOW_MIC=0` is a no for that as well.
+- **Local only.** The server binds 127.0.0.1 on a random port and needs the
+  token from a session file only the user can read. The file is created new
+  and private, never through a link, in a folder that is checked to be a
+  real directory this user owns; a client reads sessions only from such a
+  folder. An idle connection is dropped after ten seconds.
+- **The control page.** The controls can also live in a browser tab: the
+  server serves `dtouch/gui_static/` under `/gui/`, and the page is one
+  more client of the routes above (`dtouch/gui_static/shared/le.js`). The
+  output window stays a clean picture. A browser cannot send a token, so
+  `lighteater gui` asks with the person's credential for a nonce that
+  works once, opens the browser at it, and the server trades it for an
+  HttpOnly, SameSite=Strict cookie that stands for the person. A request
+  with that cookie must carry this server's own Origin on a POST, and every
+  page goes out under a policy that allows this origin and nothing else.
+- **Three ways in, one set of rules.** The `lighteater` command, plain
+  HTTP and the MCP server (`lighteater mcp`, `dtouch/mcp.py`) all reach the
+  same core. The MCP server carries only the session token, so it is
+  always the agent. Help for a caller that is nearly right (a near-miss id
+  matched, the nearest named, a refusal's advice, how much the picture
+  changed in words) lives on the caller's side (`dtouch/assist.py`); the
+  core answers exactly.
+- **Recipes are data.** A recipe (`docs/recipes/*.json`) is a cue list with
+  a name and a sentence, written in fractions of its length so it plays at
+  any length. It is played as a cue list and checked like one.
+
+`docs/AGENT.md` is the guide for an agent using it. `docs/GUI.md` is the
+guide for writing a skin for the control page.

@@ -10,10 +10,13 @@ finishes writing without waiting on anyone. A kill is then always safe:
 kill, join with a timeout, close our ends, and whatever half-message was in
 a pipe is discarded with it.
 
-Nor does the app block on the request pipe. A job is written to a
-non-blocking pipe against a deadline (SEND_S): a worker frozen in a way that
-stops it reading (stopped, swapped out, wedged in a C call) makes `submit`
-return False in bounded time, and the mode treats that worker as lost.
+Nor does the app block on the request pipe. A job is written against a
+deadline (SEND_S): a worker frozen in a way that stops it reading (stopped,
+swapped out, wedged in a C call) makes `submit` return False in bounded
+time, and the mode treats that worker as lost. How a pipe is written
+against a deadline differs per OS and lives in `dtouch.oscompat`
+(`pipe_writer`): a non-blocking descriptor and `select` on macOS and Linux,
+a sending thread with a timed wait on Windows.
 
 The protocol, one job at a time:
   worker -> app   ("ready",)                  once its imports are done
@@ -21,7 +24,8 @@ The protocol, one job at a time:
   worker -> app   (job, "ok", result) or (job, "error", repr)
 
 The worker watches its parent and exits the moment the app is gone (a force
-quit never runs shutdown), so it is never left re-parented to launchd.
+quit never runs shutdown), so it is never left running by itself
+(`dtouch.oscompat.wait_for_parent_exit`).
 
 `io_s` counts the seconds the app spent waiting on the pipes (for room to
 write, for a reply to finish arriving, and the whole of a failed submit), so
@@ -30,17 +34,20 @@ Pickling and the copies themselves stay in: they grow with the pixels.
 
 `ThreadWorker` has the same interface over a daemon thread, for tests that
 monkeypatch the bend (a spawned process cannot see the patch).
+`InlineWorker` runs each bend in the caller as it is submitted, for headless
+renders and tests that need every frame bent in order (a picture that does
+not depend on how fast the machine is).
 """
 from __future__ import annotations
 
 import multiprocessing
 import multiprocessing.process
 import os
-import selectors
-import struct
 import threading
 import time
 from multiprocessing.reduction import ForkingPickler
+
+from . import oscompat
 
 KILL_JOIN_S = 1.0          # how long a kill waits for the process to go...
 KILL_REJOIN_S = 0.5        # ...and once more, before letting go of it
@@ -48,10 +55,8 @@ SEND_S = 0.5               # a job not fully written by now: the worker is froze
 
 
 def _watch_parent(parent):
-    while True:
-        if os.getppid() != parent:
-            os._exit(0)
-        time.sleep(0.5)
+    if oscompat.wait_for_parent_exit(parent):
+        os._exit(0)
 
 
 def _worker_main(requests, replies, parent):
@@ -73,20 +78,13 @@ def _worker_main(requests, replies, parent):
             os._exit(0)
 
 
-def _frame(obj):
-    """`obj` framed as multiprocessing.Connection.recv expects it (a 4-byte
-    big-endian length, or -1 and an 8-byte length past 2 GB)."""
-    data = bytes(ForkingPickler.dumps(obj))
-    n = len(data)
-    head = struct.pack("!i", n) if n <= 0x7FFFFFFF else struct.pack("!iQ", -1, n)
-    return head + data
-
-
 class ProcessWorker:
     """One bend at a time in a spawned process. Every method returns in
     bounded time."""
 
-    def __init__(self):
+    def __init__(self, writer=None):
+        """`writer` builds the deadline writer over the request pipe
+        (default: the one for this OS, `dtouch.oscompat.pipe_writer`)."""
         ctx = multiprocessing.get_context("spawn")
         req_r, self._req_w = ctx.Pipe(duplex=False)
         self._rep_r, rep_w = ctx.Pipe(duplex=False)
@@ -96,7 +94,7 @@ class ProcessWorker:
         self._proc.start()
         req_r.close()                         # EOF reaches each side when the
         rep_w.close()                         # other one goes
-        os.set_blocking(self._req_w.fileno(), False)
+        self._writer = (writer or oscompat.pipe_writer)(self._req_w)
         self.born = time.perf_counter()       # the startup timeout counts from here
         self.ready = False
         self.busy = False
@@ -108,26 +106,10 @@ class ProcessWorker:
     def pid(self):
         return self._proc.pid
 
-    def _write(self, buf, deadline):
-        fd = self._req_w.fileno()
-        view = memoryview(buf)
-        with selectors.DefaultSelector() as sel:
-            sel.register(fd, selectors.EVENT_WRITE)
-            while view:
-                left = deadline - time.perf_counter()
-                if left <= 0:
-                    return False
-                t0 = time.perf_counter()
-                ready = sel.select(left)
-                self.io_s += time.perf_counter() - t0
-                if not ready:
-                    return False
-                try:
-                    n = os.write(fd, view)
-                except BlockingIOError:
-                    continue
-                view = view[n:]
-        return True
+    def _write(self, payload, deadline):
+        ok, waited = self._writer.write(payload, deadline)
+        self.io_s += waited
+        return ok
 
     def submit(self, fn, *args):
         """Start a job; False when the worker is not ready, busy, dead, or
@@ -138,8 +120,8 @@ class ProcessWorker:
         t0 = time.perf_counter()
         io0 = self.io_s
         try:
-            buf = _frame((self._job, fn, args))
-            ok = self._write(buf, time.perf_counter() + SEND_S)
+            payload = bytes(ForkingPickler.dumps((self._job, fn, args)))
+            ok = self._write(payload, time.perf_counter() + SEND_S)
         except (BrokenPipeError, OSError):
             ok = False
         if not ok:
@@ -161,7 +143,10 @@ class ProcessWorker:
                 data = self._rep_r.recv_bytes()   # waits for the rest to arrive
                 self.io_s += time.perf_counter() - t0
                 msg = ForkingPickler.loads(data)  # work: grows with the pixels
-            except (EOFError, OSError):
+            except (EOFError, OSError, AssertionError):
+                # AssertionError: on Windows, multiprocessing's PipeConnection
+                # asserts that the rest of a long message is waiting, and a
+                # worker killed partway through writing a frame left none
                 self.dead = True
                 break
             if msg == ("ready",):
@@ -247,3 +232,18 @@ class ThreadWorker:
     def kill(self):
         self.dead = True
         self._slot = None
+
+
+class InlineWorker(ThreadWorker):
+    """The same interface, bending in the caller at submit: the reply is
+    ready on the next poll. Never use it for a live show: a slow bend
+    stalls the display with it."""
+
+    def submit(self, fn, *args):
+        if self.dead or self._slot is not None:
+            return False
+        try:
+            self._slot = [True, "ok", fn(*args)]
+        except Exception as e:                # noqa: BLE001
+            self._slot = [True, "error", repr(e)]
+        return True

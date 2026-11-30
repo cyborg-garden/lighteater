@@ -377,6 +377,7 @@ class DitherGirlMode:
     accent = ACCENT
     accepts_still = True
     blurb = "live + still\ndithering"      # home-menu card copy (DESIGN.md §3)
+    COMMAND_HELP = {}            # no mode-local commands (see ParticlesMode)
     # §2.4: the rack hides what we own — Dither owns ALL dither quality
     # controls (dither row + Pixel/Bits/Gamma/Bias), not just the dither
     # cycle; two visible dither subsystems in one panel is the
@@ -447,6 +448,33 @@ class DitherGirlMode:
         "ascii stream": dict(algorithm="ASCII", bits=3.0, gamma=True,
                              bias="light", contrast=1.4, scale=30.0,
                              palette="green phosphor", matte="off"),
+        # The Mosh looks sit after every older look on purpose: a mode that
+        # never stored a bank seeds its first BANK_SEED_MAX built-ins onto
+        # keys 1-7 (shell._seed_bank_setlist), so inserting them earlier
+        # would shift every older look off its key, the owner's CCCCCC
+        # included. The Stage skin leads Dither with them on its own
+        # (gui_static/skins/stage/words.js FAVOURITES).
+        # The menu's fine dither with the SIGNAL rack's MOSH on: moving
+        # drags the dots along your motion in short torn streaks and holds
+        # the smear; hold still and it rebuilds. The owner named Mosh over
+        # Dither one of her favourite effects. It stays strictly two-tone
+        # (every torn pixel is the live picture or the held one). The fine
+        # 2 px cells keep the tear the same grain as the dots: MOSH drags
+        # by single pixels in 1 px tall streaks, which at coarse Scales cut
+        # the cells and read as grey fuzz. A
+        # little more Contrast, Melt and Hold than the defaults gives
+        # longer, denser smears. The web page has no rack; it lists these
+        # apart (dtouch/dither_looks.py web_mosh) for its MOSH host.
+        "mosh": dict(algorithm="Blue noise", bits=1.0, gamma=True,
+                     bias="auto", contrast=1.15, scale=360.0,
+                     palette="mono", matte="off",
+                     signal=dict(mosh="tear", melt=2.6, hold=3.0)),
+        # `mosh` in Bayer's cross-hatch on green phosphor: the same tear,
+        # read as an old terminal's screen.
+        "mosh phosphor": dict(algorithm="Bayer", bits=1.0, gamma=True,
+                              bias="auto", contrast=1.15, scale=360.0,
+                              palette="green phosphor", matte="off",
+                              signal=dict(mosh="tear", melt=2.6, hold=3.0)),
     }
 
     # apply="reset" merges a look over these (store keys — DESIGN.md §7).
@@ -564,7 +592,7 @@ class DitherGirlMode:
         return [
             Section("TEMPLATES", [PresetList()]),
             Section("SOURCE", [
-                Cycle("input", "input_idx", ["camera", "still..."], save=False),
+                Cycle("input", "input_idx", ["camera", "still"], save=False),
                 Cycle("matte", "dg_matte_idx", list(MATTES_DG), save_key="matte"),
                 Toggle("Matte bg black", "dg_matte_black", save_key="matte_black",
                        show_when=_matte_on_ui,
@@ -596,6 +624,7 @@ class DitherGirlMode:
                           "mostly-bright picture. Auto decides per frame. "
                           "The diffusion dithers self-correct and ignore it."),
                 Slider("Contrast", "dg_contrast", 0.25, 3.0, save_key="contrast",
+                       hand="L",
                        tip="Push tones apart before dithering. High contrast "
                            "survives stream compression."),
                 # engine_snaps=False: the pixel dithers round Scale themselves,
@@ -631,6 +660,7 @@ class DitherGirlMode:
                 # (show_when=_tint_on_ui), so the reveal unfolds BELOW the
                 # slider being dragged instead of shoving it down mid-drag.
                 Slider("Tint", "dg_tint", 0.0, 1.0, save_key="tint",
+                       hand="R",
                        tip="How far to steer the palette toward Hue. 0 = the "
                            "palette exactly as named."),
                 # engine_snaps=False: tint_rgb consumes hue as a float — the

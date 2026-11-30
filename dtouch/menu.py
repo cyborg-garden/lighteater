@@ -270,8 +270,10 @@ def hint_baseline(h):
 
 def draw_menu(img, cam_bgr, cards, sel, boot=False):
     """Render the menu over `img` (BGR, in place): 1-bit blue-noise-dithered
-    live camera under a 65% scrim, 'lighteater' top-left, a centered row of mode
-    cards. Returns the click rects [(rect, card), ...]."""
+    live camera under a 65% scrim, 'lighteater' top-left, the mode cards
+    centered in as few rows as fit the title-safe width (balanced, so seven
+    modes, AUTO and the reserved card are a row of five over a row of four).
+    Returns the click rects [(rect, card), ...]."""
     h, w = img.shape[:2]
     uu = u(h)
 
@@ -295,15 +297,21 @@ def draw_menu(img, cam_bgr, cards, sel, boot=False):
     tpx = int(1.4 * uu)
     put_outlined(img, "lighteater", (ix, iy + tpx), tpx, INK)
 
-    # centered row of cards
+    # centered rows of cards: as many to a row as fit inside the title-safe
+    # margins, the rows balanced and each one centered
     n = len(cards)
     cw, ch, gap = int(10.0 * uu), int(7.0 * uu), int(1.5 * uu)
-    total = n * cw + (n - 1) * gap
-    x0 = max((w - total) // 2, ix)
-    y0 = (h - ch) // 2
+    fit = max(1, (w - 2 * ix + gap) // (cw + gap))
+    rows = -(-n // fit) if n else 1
+    per = -(-n // rows) if n else 1
+    top = (h - (rows * ch + (rows - 1) * gap)) // 2
     rects = []
     for i, c in enumerate(cards):
-        x = x0 + i * (cw + gap)
+        r, k = divmod(i, per)
+        in_row = min(per, n - r * per)
+        total = in_row * cw + (in_row - 1) * gap
+        x = max((w - total) // 2, ix) + k * (cw + gap)
+        y0 = top + r * (ch + gap)
         rect = (x, y0, x + cw, y0 + ch)
         color = c.accent if c.enabled else DIM
         selected = i == sel

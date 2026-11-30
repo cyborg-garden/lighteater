@@ -19,6 +19,7 @@ from dtouch.dither_looks import (GOLDENS_PATH, LOOKS_PATH, dumps_goldens,
 from dtouch.modes.dithergirl import (LEGIBILITY_FLOOR, PALETTES, DitherGirlMode,
                                      contrast_ratio, palette_pair)
 from dtouch.rack_gl import load_shared_shader
+from dtouch import oscompat
 
 from test_physarum_gl import _lint_es300
 
@@ -40,6 +41,26 @@ def looks():
 @pytest.fixture(scope="module")
 def goldens():
     return json.loads(_load(GOLDENS_PATH))
+
+
+def test_the_linear_lut_is_the_same_on_every_computer():
+    """The sRGB curve's power is taken in float64 and rounded once, so the
+    LUT is the correctly rounded one wherever it is built. In float32 the
+    Mac's maths library was an ulp off at codes 71 and 180, and the JSON
+    below then depended on the computer that wrote it."""
+    from dtouch.dither import srgb_to_linear
+    x = np.arange(256, dtype=np.float32) / np.float32(255.0)
+    base = ((x + np.float32(0.055)) / np.float32(1.055)).astype(np.float64)
+    want = np.where(x <= 0.04045, x / np.float32(12.92),
+                    (base ** float(np.float32(2.4))).astype(np.float32))
+    assert np.array_equal(srgb_to_linear(x), want.astype(np.float32))
+    # and the way back, which builds the encode tables (numpy's float32
+    # pow on an AVX-512 machine is not the Mac's either)
+    from dtouch.dither import linear_to_srgb
+    curve = (x.astype(np.float64) ** float(np.float32(1.0 / 2.4))).astype(np.float32)
+    back = np.where(x <= 0.0031308, x * np.float32(12.92),
+                    np.float32(1.055) * curve - np.float32(0.055))
+    assert np.array_equal(linear_to_srgb(x), back.astype(np.float32))
 
 
 def test_looks_json_is_the_generated_text():
@@ -66,7 +87,7 @@ def test_shared_frag_stays_inside_glsl_es_300():
 def test_shared_frag_compiles_under_330_core():
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     try:
@@ -98,6 +119,49 @@ def test_web_builtin_names_exist_and_are_renderable(looks):
         assert look["palette"] in looks["palettes"]
     assert set(looks["web_algos"]) <= set(looks["ordered"])
     assert set(looks["builtin"]) == set(DitherGirlMode.BUILTIN)
+
+
+def test_the_page_is_not_offered_a_look_that_needs_mosh(looks):
+    """The web page has no SIGNAL rack, so a built-in that turns Mosh on
+    would render there as a plain dither under a name that promises a
+    tear. It is left out of web_builtin."""
+    torn = [n for n, look in DitherGirlMode.BUILTIN.items()
+            if look.get("signal", {}).get("mosh", "off") != "off"]
+    assert torn, "no built-in look turns Mosh on"
+    assert not set(torn) & set(looks["web_builtin"])
+
+
+def test_the_mosh_looks_are_listed_apart_for_a_page_with_mosh(looks):
+    """A page that hosts the browser-shared MOSH unit (../mosh/) offers the
+    looks that turn it on from web_mosh: every renderable one, in the
+    desktop's order, and nothing else."""
+    torn = [n for n, look in DitherGirlMode.BUILTIN.items()
+            if look.get("signal", {}).get("mosh", "off") != "off"
+            and look["algorithm"] in looks["web_algos"]]
+    assert looks["web_mosh"] == torn
+    assert {"mosh", "mosh phosphor"} <= set(looks["web_mosh"])
+
+
+# Dither's number-key slots as they shipped before the Mosh looks. A fresh
+# bank seeds the first BANK_SEED_MAX built-ins onto keys 1..N in order, so
+# a new look inserted mid-list moves every look after it off its key.
+DITHER_KEY_SLOTS = {"1": "menu", "2": "CCCCCC", "3": "classic",
+                    "4": "newsprint", "5": "phosphor", "6": "stream-safe",
+                    "7": "riemersma still"}
+DITHER_LOOK_ORDER = ["menu", "CCCCCC", "classic", "newsprint", "phosphor",
+                     "stream-safe", "riemersma still", "ascii", "ascii stream"]
+
+
+def test_dither_keeps_its_original_key_slots(looks):
+    """New Dither looks go after the old ones: every look keeps the key
+    and the list position it had, and the Mosh looks are still offered."""
+    from dtouch.shell import BANK_SEED_MAX
+    order = list(DitherGirlMode.BUILTIN)
+    seeded = {str(i + 1): n for i, n in enumerate(order[:BANK_SEED_MAX])}
+    assert seeded == DITHER_KEY_SLOTS
+    assert order[:len(DITHER_LOOK_ORDER)] == DITHER_LOOK_ORDER
+    assert {"mosh", "mosh phosphor"} <= set(order)
+    assert list(looks["builtin"]) == order
 
 
 def test_matrices_are_the_desktop_thresholds(looks):
@@ -148,7 +212,7 @@ def test_shared_frag_reproduces_the_core_goldens_with_identity_enc(looks, golden
     RGBA8 texture. `.r * 255` must be every core golden's level index."""
     try:
         import moderngl
-        ctx = moderngl.create_standalone_context()
+        ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                    # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     from dtouch.rack_gl import _nearest, load_rack_shader

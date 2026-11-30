@@ -26,14 +26,21 @@ sections, its mode-local commands, and its defaults + built-in looks. The shell
 Modes register in REGISTRY (graft from Contract): one import + one line adds a
 mode to the menu, key table, and preset store.
 """
+from .. import renames as _renames
 from .bender import BenderMode
+from .chrome import ChromeMode
 from .dithergirl import DitherGirlMode
+from .lag import LagMode
 from .particles import ParticlesMode
 from .physarum import PhysarumMode
+from .sand import SandMode
 
-REGISTRY = [ParticlesMode, DitherGirlMode, PhysarumMode, BenderMode]
+REGISTRY = [ParticlesMode, DitherGirlMode, PhysarumMode, BenderMode, ChromeMode,
+            LagMode, SandMode]
 
 
 def mode_by_id(mode_id):
-    """The registered mode class for `mode_id`, or None."""
+    """The registered mode class for `mode_id`, or None. A renamed mode's
+    old id finds it too (dtouch.renames)."""
+    mode_id = _renames.mode_id(mode_id)
     return next((m for m in REGISTRY if m.id == mode_id), None)

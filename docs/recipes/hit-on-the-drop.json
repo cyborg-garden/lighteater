@@ -1,0 +1,19 @@
+{
+  "title": "Hit on the drop",
+  "description": "A crackling build that ends on a burst and a ripple at the very end. --over is the seconds from now until the drop.",
+  "mode": "physarum",
+  "look": "lightning",
+  "duration_s": 30,
+  "min_duration_s": 8,
+  "tags": ["build", "hit"],
+  "timeline": [
+    {"at": 0.0, "set": {"physarum.gain": 0.7, "physarum.exposure": 2.0,
+                        "physarum.react": 0.5},
+     "glide": 0.08, "note": "hold back"},
+    {"at": 0.1, "ramp": {"physarum.gain": 2.2, "physarum.exposure": 6.5,
+                         "physarum.react": 1.0, "physarum.evolve": 1.0},
+     "over": 0.88, "note": "the build"},
+    {"at": 1.0, "do": "physarum.burst", "note": "the drop"},
+    {"at": 1.0, "do": "physarum.wave", "note": "the drop"}
+  ]
+}

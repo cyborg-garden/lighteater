@@ -1,0 +1,225 @@
+{
+ "chrome": {
+  "sim": [
+   480,
+   270
+  ],
+  "folds": [
+   0,
+   2,
+   4
+  ],
+  "foldLabels": [
+   "off",
+   "2",
+   "4"
+  ],
+  "constants": {
+   "rise_per_s": 2.0,
+   "pour_area": 0.04,
+   "rise_min_per_s": 0.5,
+   "body_floor": 0.3,
+   "body_pillow": 0.4,
+   "body_luma": 0.3,
+   "pillow_reach": 45.0,
+   "keep_tight": 0.02,
+   "keep_runny": 0.55,
+   "slide_tight": 0.0,
+   "slide_runny": 9.0,
+   "drag_tight": 0.35,
+   "drag_runny": 1.0,
+   "blur_tight": 3.5,
+   "blur_runny": 6.0,
+   "src_tau": 0.05,
+   "matte_tau_sure": 0.02,
+   "matte_tau_unsure": 0.3,
+   "presence_s": 4.0,
+   "room_change": 0.6,
+   "crease_tight": 0.9,
+   "crease_runny": 1.8,
+   "wave_c2": 0.42,
+   "wave_keep": 0.45,
+   "wave_push": 0.9,
+   "wave_spring": 0.03,
+   "wave_deadband": 6.0,
+   "substep_s": 0.011111111111111112,
+   "substeps_max": 6,
+   "relief": 12.0,
+   "drift_hz": 0.035,
+   "film_hz": 0.02,
+   "bass_melt": 0.35,
+   "treble_film": 0.25,
+   "seam_tau": 0.6,
+   "fold_fade_s": 0.45,
+   "expo_target": 0.36,
+   "expo_tau": 1.6,
+   "expo_lo": 0.7,
+   "expo_hi": 1.5,
+   "void_lo": 0.05,
+   "void_hi": 0.55,
+   "void_soft": 0.2,
+   "grow_reach": 200.0,
+   "grow_start": 0.5,
+   "grow_rise_s": 6.0,
+   "grow_fall_s": 1.5,
+   "grow_stir": 2.0,
+   "grow_lunge": 1.5,
+   "stir_gain": 4.0,
+   "stir_tau": 0.5,
+   "grow_presence": 0.002,
+   "grow_sd_max": 256.0,
+   "grow_width_tight": 6.5,
+   "grow_width_runny": 4.5,
+   "grow_rest_tight": 0.4,
+   "grow_rest_runny": 0.45,
+   "grow_cell": 26.0,
+   "grow_height": 0.85,
+   "grow_curl_tight": 0.1,
+   "grow_curl_runny": 0.9,
+   "grow_droop_tight": 0.0,
+   "grow_droop_runny": 0.55,
+   "grow_surge": 1.5,
+   "grow_sprout": 0.25,
+   "grow_sweep": 2.5,
+   "grow_breath": 0.1,
+   "grow_breath_hz": 0.1,
+   "grow_crawl_hz": 0.012,
+   "grow_bass": 0.3,
+   "grow_rise_per_s": 4.0,
+   "grow_fall_per_s": 3.0,
+   "grow_loose_area": 400.0,
+   "grow_loose_level": 0.2,
+   "grow_ragged": 0.6,
+   "grow_drain_per_s": 1.2
+  },
+  "metals": {
+   "ember": {
+    "tint": [
+     0.92,
+     0.94,
+     1.0
+    ],
+    "film_a": [
+     1.0,
+     0.45,
+     0.1
+    ],
+    "film_b": [
+     0.1,
+     0.38,
+     1.0
+    ],
+    "rainbow": 0.0,
+    "room": 0.03
+   },
+   "silver": {
+    "tint": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "film_a": [
+     0.75,
+     0.9,
+     1.0
+    ],
+    "film_b": [
+     0.85,
+     0.75,
+     1.0
+    ],
+    "rainbow": 0.0,
+    "room": 0.09
+   },
+   "slick": {
+    "tint": [
+     0.8,
+     0.78,
+     0.95
+    ],
+    "film_a": [
+     1.0,
+     0.25,
+     0.7
+    ],
+    "film_b": [
+     0.15,
+     0.7,
+     1.0
+    ],
+    "rainbow": 1.0,
+    "room": 0.03
+   },
+   "gold": {
+    "tint": [
+     1.0,
+     0.76,
+     0.4
+    ],
+    "film_a": [
+     0.1,
+     0.75,
+     0.7
+    ],
+    "film_b": [
+     0.8,
+     0.2,
+     0.55
+    ],
+    "rainbow": 0.0,
+    "room": 0.1
+   }
+  },
+  "looks": {
+   "thorn": {
+    "melt": 0.2,
+    "sheen": 0.35,
+    "fold": "2",
+    "void": 0.25,
+    "metal": "ember",
+    "grow": 0.8
+   },
+   "moth": {
+    "melt": 0.4,
+    "sheen": 0.35,
+    "fold": "2",
+    "void": 0.25,
+    "metal": "ember",
+    "grow": 0.0
+   },
+   "mercury": {
+    "melt": 0.2,
+    "sheen": 0.1,
+    "fold": "off",
+    "void": 0.2,
+    "metal": "silver",
+    "grow": 0.0
+   },
+   "slick": {
+    "melt": 0.65,
+    "sheen": 0.8,
+    "fold": "4",
+    "void": 0.3,
+    "metal": "slick",
+    "grow": 0.0
+   },
+   "gilt": {
+    "melt": 0.5,
+    "sheen": 0.3,
+    "fold": "off",
+    "void": 0.35,
+    "metal": "gold",
+    "grow": 0.0
+   },
+   "tendril": {
+    "melt": 0.65,
+    "sheen": 0.8,
+    "fold": "off",
+    "void": 0.25,
+    "metal": "ember",
+    "grow": 0.85
+   }
+  },
+  "safeLook": "thorn"
+ }
+}

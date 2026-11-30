@@ -144,7 +144,7 @@ def test_panel_sections_and_widgets():
     by = {s.title: s.widgets for s in spec}
     # SOURCE: input cycle, matte cycle, matte-bg toggle, output res, Mirror
     src = by["SOURCE"]
-    assert isinstance(src[0], Cycle) and src[0].options == ["camera", "still..."]
+    assert isinstance(src[0], Cycle) and src[0].options == ["camera", "still"]
     assert isinstance(src[1], Cycle) and src[1].options == MATTES_DG
     assert any(isinstance(w, Toggle) and w.label == "Matte bg black" for w in src)
     assert any(isinstance(w, Toggle) and w.attr == "mirror" for w in src)

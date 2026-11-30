@@ -1,0 +1,16 @@
+{
+  "title": "Ember shoal",
+  "description": "Fire-coloured particles drift loose, then gather and swim as one shoal with long trails.",
+  "mode": "particles",
+  "look": "embers",
+  "duration_s": 60,
+  "min_duration_s": 10,
+  "tags": ["flow", "warm"],
+  "timeline": [
+    {"at": 0.1, "set": {"particles.flock": true}, "note": "they start to school"},
+    {"at": 0.15, "ramp": {"particles.align": 0.9, "particles.cohere": 0.6},
+     "over": 0.5, "note": "and move as one"},
+    {"at": 0.6, "ramp": {"particles.spark": 0.15, "particles.fade": 0.97},
+     "over": 0.38, "note": "fewer sparks, longer trails"}
+  ]
+}

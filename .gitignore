@@ -8,6 +8,7 @@ __pycache__/
 *.mp4
 !docs/**
 dtouch/assets/*.tflite
+dtouch/assets/*.task
 
 # user data written next to the app at runtime (DESIGN.md §6.4/§7):
 # saved looks, the autosaved bank/mode/preset state, and the backups the
@@ -22,6 +23,10 @@ presets.v1.bak.json
 **/*.corrupt.*.bak.json
 dtouch.egg-info/
 *.egg-info/
+
+# packaging outputs (packaging/build_*.sh)
+/build/
+/dist/
 
 # git worktrees for parallel branches
 .worktrees/

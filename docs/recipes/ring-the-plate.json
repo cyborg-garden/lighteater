@@ -1,0 +1,44 @@
+{
+  "title": "Ring the plate",
+  "description": "The plate rings harder so the sand draws finer figures around you, moves to the round plate, then calms so the sand gathers on you again.",
+  "mode": "sand",
+  "look": "white sand",
+  "duration_s": 40,
+  "min_duration_s": 10,
+  "tags": [
+    "sand",
+    "calm"
+  ],
+  "timeline": [
+    {
+      "at": 0.0,
+      "set": {
+        "sand.ring": 0.4
+      },
+      "note": "a soft plate"
+    },
+    {
+      "at": 0.05,
+      "ramp": {
+        "sand.ring": 0.9
+      },
+      "over": 0.35,
+      "note": "it rings harder"
+    },
+    {
+      "at": 0.45,
+      "set": {
+        "sand.plate": "round"
+      },
+      "note": "rings ripple out from you"
+    },
+    {
+      "at": 0.7,
+      "ramp": {
+        "sand.ring": 0.3
+      },
+      "over": 0.3,
+      "note": "it calms and the sand gathers"
+    }
+  ]
+}

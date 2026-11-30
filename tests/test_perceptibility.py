@@ -31,6 +31,7 @@ whose OFF state is not the boot state: Dither boots on `menu`, an ordered
 dither, so the row is drawn and live there — see GATE_OFF.
 """
 import itertools
+import math
 import os
 import time as _time
 from types import SimpleNamespace
@@ -40,9 +41,14 @@ import numpy as np
 import pytest
 
 import dtouch.shell as shell_mod
+from dtouch.bender_worker import InlineWorker
+from dtouch.modes.bender import BenderMode
+from dtouch.modes.chrome import ChromeMode
 from dtouch.modes.dithergirl import DitherGirlMode
+from dtouch.modes.lag import LagMode
 from dtouch.modes.particles import ParticlesMode
 from dtouch.modes.physarum import PhysarumMode
+from dtouch.modes.sand import SandMode
 from dtouch.panelspec import Cycle, Slider, Toggle, visible, walk_spec
 from dtouch.shell import Host
 
@@ -89,20 +95,22 @@ class _DetSource:
     frame-indexed noise. Same frames every run, motion for the mattes."""
     name = "det"
 
-    def __init__(self, on_read=None, w=96, h=54):
+    def __init__(self, on_read=None, w=96, h=54, stop_at=None):
         self.w, self.h = w, h
         self.i = 0
         self.on_read = on_read
+        self.stop_at = stop_at        # from this frame on the scene holds still
 
     def read(self):
         self.i += 1
         _clock["t"] += 1.0 / 30.0
         if self.on_read:
             self.on_read(self.i)
-        rng = np.random.default_rng(self.i)
+        k = self.i if self.stop_at is None else min(self.i, self.stop_at)
+        rng = np.random.default_rng(k)
         yy, xx = np.mgrid[0:self.h, 0:self.w].astype(np.float32)
-        cx = self.w * (0.45 + 0.20 * np.sin(self.i / 9.0))
-        cy = self.h * (0.5 + 0.10 * np.cos(self.i / 13.0))
+        cx = self.w * (0.45 + 0.20 * np.sin(k / 9.0))
+        cy = self.h * (0.5 + 0.10 * np.cos(k / 13.0))
         g = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2)
                    / (2 * (self.h * 0.28) ** 2))
         img = np.clip(g * 215.0 + rng.integers(0, 40, (self.h, self.w)),
@@ -124,22 +132,106 @@ class _Writer:
         pass
 
 
+class _InlineBender(BenderMode):
+    """Circuit Bender with every frame bent in the caller, at once: no
+    worker process and no wall-clock bend rate, so a render is the same
+    every run (the shell's clock is faked; the bend deadline reads the real
+    one, so it is opened for every frame)."""
+
+    def start(self, host):
+        self.host = host
+        self._reset()
+        self._worker = InlineWorker()
+
+    def _kick(self, frame, now):
+        self.next_due = -math.inf
+        BenderMode._kick(self, frame, now)
+
+
 _MODES = {
+    "bender": lambda: _InlineBender(),
     "particles": lambda: ParticlesMode(n=12000, grid=(96, 54), seed=1),
     "physarum": lambda: PhysarumMode(engine="cpu", grid=RES, n=16000,
                                      seed=7, matte="luma"),
     "dithergirl": lambda: DitherGirlMode(),
+    # the luma matte: deterministic, and the drifting blob is the performer
+    "chrome": lambda: ChromeMode(matte="luma"),
+    # GPU only: the rig skips where no GL context can be made (CI)
+    "lag": lambda: LagMode(),
+    # the motion matte: deterministic (MOG2), and the drifting blob is
+    # what moves, so the plate rings and the body pulls
+    "sand": lambda: SandMode(matte="motion"),
 }
 # Rigs for controls whose gate is the ENGINE rather than a panel state: the
 # sweep's physarum runs on the CPU fallback (deterministic, no GPU in CI),
 # where such a control is hidden and must be dead; its gate-ON side is
 # checked here, on the engine that draws it (skipped where there is none).
+class _PenHand:
+    """Stands in for the hand tracker on the sweep's clock: one pinching
+    hand drawing a slow loop, a result every frame. No camera, no model."""
+
+    def __init__(self):
+        self.ready, self.error = True, None
+        self._t = None
+
+    def start(self):
+        pass
+
+    def offer(self, frame, t):
+        self._t = t
+        return True
+
+    def poll(self):
+        if self._t is None:
+            return []
+        from hand_fixture import hand_points
+        t, self._t = self._t, None
+        return [(t, [hand_points(0.5 + 0.25 * np.cos(2.4 * t), 0.45 + 0.25 * np.sin(1.9 * t),
+                                 pinch=1.0)])]
+
+    def stop(self, wait=0.0):
+        pass
+
+
+class _PenPhysarum(PhysarumMode):
+    """The GPU rig with a scripted hand: the air pen's knobs act only with
+    a hand writing, so their gate-ON side is measured with one, on the
+    paper the air sigil looks write on."""
+
+    def look_applied(self, cfg):
+        PhysarumMode.look_applied(self, cfg)
+        self.ink_paper = True
+
+    def start(self, host):
+        PhysarumMode.start(self, host)
+        rig = getattr(host, "hand_rig", None)
+        if rig is None:                   # the stub host that only asks for the engine
+            return
+        rig.available = lambda: None
+        rig.make_tracker = _PenHand
+        rig.clock = lambda: shell_mod.time.monotonic()
+
+
 _ENGINE_MODES = {
     "physarum-gl": lambda: PhysarumMode(engine="gl", grid=RES, n=16000,
                                         seed=7, matte="luma"),
+    "physarum-gl-pen": lambda: _PenPhysarum(engine="gl", grid=RES, n=16000,
+                                            seed=7, matte="luma"),
 }
 # attr -> the rig its gate-ON perceptibility is measured on
-ENGINE_GATED = {"ph_fractal": "physarum-gl"}
+ENGINE_GATED = {"ph_fractal": "physarum-gl", "ph_pen_idx": "physarum-gl-pen",
+                "ph_pen_weight": "physarum-gl-pen", "ph_pen_dry": "physarum-gl-pen",
+                "ph_pen_feed": "physarum-gl-pen"}
+
+# Rigs whose scene is the point: the rack's MOSH Hold acts only once the
+# performer holds still, and the sweep's scene never does (its blob moves
+# every frame across the whole picture). This rig's scene moves for 3
+# frames, then holds.
+_SCENE_MODES = {
+    "bender-stop": (lambda: _InlineBender(), {"stop_at": 3}),
+}
+# attr -> the scene rig its gate-ON perceptibility is measured on
+SCENE_GATED = {"mosh_hold": "bender-stop"}
 
 _render_cache = {}
 
@@ -167,8 +259,12 @@ def _render(mode_id, overrides, tmp_path):
     real_start = Host._start_recording
     Host._start_recording = fake_start
     try:
-        make = _MODES.get(mode_id) or _ENGINE_MODES[mode_id]
-        host = Host(make(), source=_DetSource(on_read=on_read),
+        scene = {}
+        if mode_id in _SCENE_MODES:
+            make, scene = _SCENE_MODES[mode_id]
+        else:
+            make = _MODES.get(mode_id) or _ENGINE_MODES[mode_id]
+        host = Host(make(), source=_DetSource(on_read=on_read, **scene),
                     res=RES, show=False, max_frames=FRAMES, preset=None,
                     presets_path=str(tmp_path / f"{len(_render_cache)}p.json"),
                     state_path=str(tmp_path / f"{len(_render_cache)}s.json"))
@@ -207,6 +303,9 @@ SKIP = {
             "`audio` is asserted in test_gate_states_match_visibility",
     "input_idx": "system: still-image picker",
     "ph_quality_idx": "system: sim quality tier (save=False, nudge=False)",
+    "hands": "hardware: toggling it would start camera hand tracking",
+    "hand_knobs": "hands-gated; the tracker never runs here (the gate and "
+                  "the knobs are tested in test_hands_shell / test_hands_knobs)",
 }
 
 # attr -> the state overrides under which a show_when-gated control acts.
@@ -231,6 +330,23 @@ GATE_ON = {
     # engine-gated (ENGINE_GATED): the mode publishes whether its engine
     # draws the fractal veins; the ON render runs on the GPU rig
     "ph_fractal": {"ph_fractal_ok": True},
+    # the air pen: GPU only, with Hands on, writing in the ink (the
+    # fractal step on paper), the pen down for the three sliders
+    "ph_pen_idx": {"ph_fractal_ok": True, "hands": True, "ph_fractal": 1.0},
+    "ph_pen_weight": {"ph_fractal_ok": True, "hands": True, "ph_fractal": 1.0,
+                      "ph_pen_idx": 1},
+    "ph_pen_dry": {"ph_fractal_ok": True, "hands": True, "ph_fractal": 1.0,
+                   "ph_pen_idx": 1},
+    "ph_pen_feed": {"ph_fractal_ok": True, "hands": True, "ph_fractal": 1.0,
+                    "ph_pen_idx": 1},
+    # Lag: Depth 0 means no delay, so the rest of its row moves nothing
+    "lg_prism": {"lg_depth": 1.0},
+    "lg_shape_idx": {"lg_depth": 1.0},
+    "lg_flip": {"lg_depth": 1.0},
+    "lg_layer_idx": {"lg_depth": 1.0},
+    # the rack's MOSH rows act only while MOSH is on
+    "mosh_melt": {"mosh_idx": 1},
+    "mosh_hold": {"mosh_idx": 1},
 }
 
 # attr -> the state overrides under which a show_when-gated control is HIDDEN.
@@ -242,13 +358,27 @@ GATE_ON = {
 # measuring the gate rather than whichever look happens to boot.
 GATE_OFF = {
     "dg_bias_idx": {"dg_algo_idx": 2},         # Floyd-Steinberg (diffusion)
+    "lg_prism": {"lg_depth": 0.0},
+    "lg_shape_idx": {"lg_depth": 0.0},
+    "lg_flip": {"lg_depth": 0.0},
+    "lg_layer_idx": {"lg_depth": 0.0},
 }
 
 # (mode, attr) -> extra overrides for the gate-ON perceptibility check.
 # Dither mode's default mono palette is pure black/white, on which bit-crush
 # is mathematically an identity at every depth; amber's off-white ink moves.
+# Chrome's Grow roots spines only in metal that shows above the Void. The
+# rig's soft blob is a faint, blurred body whose rim barely clears the boot
+# look's Void (thorn's 0.25), so almost nothing roots there (0.03 over 4 s,
+# under the 0.75 floor); with the Void a little lower the spines root and
+# the knob moves the picture (about 10.8). A body with a clear edge grows
+# spines at that same Void 0.25 (thorn and tendril in tests/test_chrome).
 ON_EXTRA = {
     ("dithergirl", "crush"): {"dg_palette_idx": 1},
+    # the pen's line is a few pixels wide at this size; Dry shows on the
+    # broad brush (it thins and dries the line, and the slime follows)
+    ("physarum", "ph_pen_dry"): {"ph_pen_weight": 1.0},
+    ("chrome", "cr_grow"): {"cr_void": 0.15},
 }
 
 # Cycle candidates: default first three options; matte cycles skip the
@@ -258,6 +388,10 @@ CYCLE_CANDS = {
     "ph_matte_idx": [0, 1, 5],
     "dg_matte_idx": [0, 2, 6],       # off / motion / luma
     "dg_algo_idx": [0, 2, 4],        # Bayer / Floyd-Steinberg / ASCII
+    "cr_matte_idx": [0, 2, 3],       # auto / motion / luma (person needs a model)
+    "lg_shape_idx": [0, 1, 2],       # smooth / tiles / rows
+    "lg_layer_idx": [0, 1, 2, 3],    # none / chrome / web / lines
+    "sd_matte_idx": [1, 2, 3],       # motion / auto / luma (not person)
 }
 
 
@@ -284,6 +418,20 @@ def _stub_host():
 
 
 _engine_ok = {}
+_lag_ok = []
+
+
+def _skip_without_gl(mode_id):
+    """Lag has no CPU engine: its sweep needs a GL context."""
+    if mode_id != "lag":
+        return
+    if not _lag_ok:
+        m = LagMode()
+        m.start(_stub_host())
+        _lag_ok.append(m.engine == "gl")
+        m.stop()
+    if not _lag_ok[0]:
+        pytest.skip("no GL context available (CI)")
 
 
 def _engine_available(rig):
@@ -342,11 +490,12 @@ def _controls(mode_id):
 def test_every_visible_control_is_perceptible(mode_id, tmp_path):
     """visible ⇒ perceptible: in its gate-ON state (boot state for ungated
     controls), every drawn control must move the picture above the floor."""
+    _skip_without_gl(mode_id)
     failures = []
     for w, gated in _controls(mode_id):
         state = dict(GATE_ON[w.attr]) if gated else {}
         state.update(ON_EXTRA.get((mode_id, w.attr), {}))
-        rig = mode_id
+        rig = SCENE_GATED.get(w.attr, mode_id)
         if w.attr in ENGINE_GATED:
             rig = ENGINE_GATED[w.attr]
             if not _engine_available(rig):
@@ -367,6 +516,7 @@ def test_gated_controls_are_dead_exactly_where_hidden(mode_id, tmp_path):
     """gated-off ⇒ imperceptible: where a show_when gate hides a control
     (the boot state, for every current gate), the control must truly move
     nothing — otherwise the gate is hiding a live control."""
+    _skip_without_gl(mode_id)
     failures = []
     for w, gated in _controls(mode_id):
         if not gated:

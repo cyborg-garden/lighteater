@@ -1,0 +1,16 @@
+{
+  "title": "Calm paper ink",
+  "description": "Black ink on white paper, folded four ways, settling into a slow Rorschach blot that barely moves.",
+  "mode": "physarum",
+  "look": "inkblot",
+  "duration_s": 90,
+  "min_duration_s": 10,
+  "tags": ["calm", "light"],
+  "timeline": [
+    {"at": 0.0, "ramp": {"physarum.gain": 0.6, "physarum.evolve": 0.3,
+                         "physarum.react": 0.4},
+     "over": 0.3, "note": "slow it down"},
+    {"at": 0.3, "ramp": {"physarum.weave": 0.85, "physarum.decay": 0.97},
+     "over": 0.6, "note": "finer lines that stay"}
+  ]
+}

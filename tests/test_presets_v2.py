@@ -31,8 +31,12 @@ def _make_unreadable(path):
     return lambda: os.chmod(path, mode)
 
 
+# Windows has no POSIX modes: chmod 0 only sets the read-only flag, and the
+# file stays readable, so these cases cannot be made there
 unreadable_supported = pytest.mark.skipif(
-    os.geteuid() == 0, reason="root reads through a chmod 0 file")
+    os.name != "posix" or os.geteuid() == 0,
+    reason="needs a file this user cannot read: chmod 0 only sets the "
+           "read-only flag on Windows, and root reads through it")
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "presets_v1.json")
 CFG = dict(matte="auto", palette="fire", fade=0.91, exposure=1.7, spark=0.4,

@@ -52,7 +52,7 @@ from ..bender_jpeg import EFFECTS as JPEG_EFFECTS
 from ..bender_jpeg import JpegError, bend, rng32
 from ..bender_post import fold, post, show, sort_runs
 from ..bender_sensor import SENSOR_EFFECTS, STREAK_MEMORY, sensor_bend
-from ..bender_worker import ProcessWorker, ThreadWorker
+from ..bender_worker import InlineWorker, ProcessWorker, ThreadWorker
 from ..hud import AMBER
 from ..imgui import DIM
 from ..overlay_ui import RES_OPTIONS
@@ -70,8 +70,9 @@ RESPAWN_MAX_S = 16.0      # ...backing off by doubling to this...
 MAX_LOSSES = 6            # ...and given up after this many in a row
 STEP_TAU_S = 1.0          # smoothing for the step's own main-thread cost
 # Where bends run: "process" (the default, off the display's GIL;
-# dtouch.bender_worker) or "thread" (tests that monkeypatch bend_frame,
-# which a spawned process cannot see).
+# dtouch.bender_worker), "thread" (tests that monkeypatch bend_frame,
+# which a spawned process cannot see) or "inline" (headless renders that
+# need every frame bent in order; never a live show).
 POOL = "process"
 
 # The mode's perform keys, and the AUTO rule that goes with them: each one
@@ -173,6 +174,8 @@ def make_worker():
     shares this process's STREAK_MEMORY, so that is cleared here (on start
     and on every respawn alike)."""
     STREAK_MEMORY.clear()
+    if POOL == "inline":
+        return InlineWorker()
     return ThreadWorker() if POOL == "thread" else ProcessWorker()
 
 
@@ -198,6 +201,15 @@ class BenderMode:
     accepts_still = False
     blurb = "live jpeg\ndatabending"
     release_keys = "".join(COMMAND_KEYS.values())   # see COMMAND_KEYS
+    # the commands as data, name -> (key, help); see ParticlesMode.COMMAND_HELP
+    COMMAND_HELP = {
+        "bender.effect": (COMMAND_KEYS["bender.effect"], "Next bend"),
+        "bender.amount": (COMMAND_KEYS["bender.amount"], "Bend amount 25-100%"),
+        "bender.split": (COMMAND_KEYS["bender.split"], "Split (aberration)"),
+        "bender.copy": (COMMAND_KEYS["bender.copy"], "Copy runs"),
+        "bender.sort": (COMMAND_KEYS["bender.sort"], "Pixel sort"),
+        "bender.long": (COMMAND_KEYS["bender.long"], "Long exposure"),
+    }
 
     # Built-in looks (DESIGN.md §7): one per effect, in E's order, from the
     # shared table (dtouch.bender.LOOKS). The first, BENT CAM, is where the
@@ -351,7 +363,7 @@ class BenderMode:
                           "movement); the next six bend the JPEG file, the "
                           "last three the sensor."),
                 Slider("Amount", "bd_amount", 0.0, 1.0, save_key="amount",
-                       status="{:.0%}",
+                       status="{:.0%}", hand="R",
                        tip="How hard the bend bites. B steps 25/50/75/100%. "
                            "A bend that breaks the frame backs itself off."),
                 Readout(self._draw_rate),

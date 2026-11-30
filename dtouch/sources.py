@@ -8,7 +8,8 @@ Sources
 - SyntheticSource: procedural animated luminance. The zero-dependency default, so the
   whole pipeline can run and be verified with no camera permission and no input file.
 - ImageSource: a single still image (any format OpenCV reads), held for N frames.
-- VideoSource: a video file or live webcam via OpenCV's AVFoundation backend (macOS).
+- VideoSource: a video file, or a live webcam through the capture backend for
+  this OS (`dtouch.oscompat.open_capture`).
 """
 from __future__ import annotations
 
@@ -71,8 +72,9 @@ class ImageSource:
 class VideoSource:
     """A video file (path) or live webcam (integer index) via OpenCV.
 
-    On macOS the AVFoundation backend is used explicitly. Live webcam requires the
-    terminal app to hold Camera permission (System Settings -> Privacy -> Camera),
+    A webcam opens with the capture backend for this OS. On macOS the app that
+    launched this (the terminal, or LightEater itself when installed) needs
+    Camera permission in System Settings > Privacy & Security > Camera,
     otherwise frames read back black.
     """
 
@@ -81,10 +83,13 @@ class VideoSource:
         self.frames = frames
         self._i = 0
         if isinstance(spec, int):
-            self._cap = cv2.VideoCapture(spec, cv2.CAP_AVFOUNDATION)
+            from .consent import require_camera
+            require_camera()          # never open a camera unasked
+            from .oscompat import open_capture
+            self._cap, _backend = open_capture(spec)
         else:
             self._cap = cv2.VideoCapture(spec)
-        if not self._cap.isOpened():
+        if self._cap is None or not self._cap.isOpened():
             raise RuntimeError(f"could not open video source: {spec!r}")
 
     def read(self) -> Optional[np.ndarray]:

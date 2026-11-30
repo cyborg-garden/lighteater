@@ -29,6 +29,11 @@ dependencies = [
     "pyobjc-framework-AVFoundation>=10.0; sys_platform == 'darwin'",  # camera selection by name
 ]
 
+[project.scripts]
+# The one command: `lighteater` starts the instrument, the other verbs drive
+# a running one (dtouch/cli.py; docs/AGENT.md).
+lighteater = "dtouch.cli:entry"
+
 [project.optional-dependencies]
 audio = ["sounddevice>=0.4"]
 # person matte (selfie segmentation); not needed for the default.
@@ -46,4 +51,9 @@ dev = ["pytest>=8.0"]
 packages = ["dtouch", "dtouch.modes"]
 
 [tool.setuptools.package-data]
-dtouch = ["assets/*.npy", "shaders/physarum/*", "shaders/dither/*", "shaders/bender/*", "shaders/alive/*", "shaders/rack/*"]
+dtouch = ["assets/*.npy", "shaders/physarum/*", "shaders/dither/*", "shaders/bender/*", "shaders/alive/*", "shaders/flow/*", "shaders/rack/*", "shaders/history/*", "shaders/hands/*", "shaders/chrome/*",
+          "shaders/lag/*", "shaders/mosh/*", "shaders/sand/*",
+          # the control page (dtouch/gui.py serves it under /gui/)
+          "gui_static/shared/*", "gui_static/shared/fonts/*",
+          "gui_static/shared/thumbs/*", "gui_static/shared/thumbs/*/*",
+          "gui_static/skins/*", "gui_static/skins/*/*"]

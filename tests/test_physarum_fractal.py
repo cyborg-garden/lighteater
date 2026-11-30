@@ -33,7 +33,7 @@ import cv2
 import numpy as np
 import pytest
 
-from dtouch.modes.physarum import (FRACTAL_DEFAULT, INK_LOOKS, LOOK_FRACTAL,
+from dtouch.modes.physarum import (AIR_LOOKS, FRACTAL_DEFAULT, INK_LOOKS, LOOK_FRACTAL,
                                    PALETTES_PH, PhysarumMode)
 from dtouch.panelspec import apply_look, visible
 from dtouch.physarum import (BLOOM, FRACTAL, FRACTAL_MIX_FULL, FRACTAL_NL,
@@ -43,6 +43,7 @@ from dtouch.physarum_gl import (SHADER_DIR, PhysarumFieldGL, PhysarumGLUnavailab
                                 fractal_render_size, level_norms, load_shader)
 from dtouch.physarum_looks import LOOKS_PATH
 from dtouch.shell import Host
+from dtouch import oscompat
 
 from test_physarum_gl import _grown, _StubHost
 from test_shell import SyntheticSource
@@ -75,7 +76,7 @@ class _Passes:
     def __init__(self):
         try:
             import moderngl
-            self.ctx = moderngl.create_standalone_context(require=330)
+            self.ctx = oscompat.create_gl_context(moderngl)
         except Exception as e:                    # noqa: BLE001
             pytest.skip(f"no GL context available (CI): {e}")
         self._gl = moderngl
@@ -468,7 +469,7 @@ def test_looks_json_exports_the_fractal_tables():
         assert look["fractal_on"] == LOOK_FRACTAL[name] == \
             PhysarumMode.BUILTIN[name]["fractal_on"]
         assert 0.0 < look["fractal_on"] <= 1.0
-    assert set(d["builtin"]) == set(LOOK_FRACTAL)
+    assert set(d["builtin"]) == set(LOOK_FRACTAL) - set(AIR_LOOKS)
     assert d["defaults"]["fractal"] == d["defaults"]["fractal_on"] == FRACTAL_DEFAULT == 0.0
 
 

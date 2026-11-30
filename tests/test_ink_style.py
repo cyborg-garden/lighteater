@@ -17,11 +17,12 @@ import pytest
 
 from dtouch.alive import (ALIVE, FOLD_START, MIRRORS, fold_side, fold_snap,
                           paper_step, style_ready)
-from dtouch.modes.physarum import INK_LOOKS, LOOK_FRACTAL, PALETTES_PH, PhysarumMode
+from dtouch.modes.physarum import AIR_LOOKS, INK_LOOKS, LOOK_FRACTAL, PALETTES_PH, PhysarumMode
 from dtouch.physarum_alive import GLSL_VERSION_LINE, alive_source
 from dtouch.shell import AUTO_RELEASE_KEYS
 
-from test_physarum_ink import VIOLET, _booted, _field, _ink, _scene  # noqa: F401
+from test_physarum_ink import (VIOLET, _booted, _field, _ink, _keep_the_ink,  # noqa: F401
+                               _scene)
 from dtouch.modes.physarum import _lut_rows
 
 PRE = os.path.join(os.path.dirname(__file__), "fixtures", "alive", "ink_pre_style.frag")
@@ -500,7 +501,7 @@ def test_inkblot_is_a_look_on_the_fractal_step_with_paper_fold_and_veil(tmp_path
     host, _ = _booted(tmp_path)
     ui, m = host.ui, host.mode
     try:
-        assert INK_LOOKS == ("inkblot",)
+        assert INK_LOOKS == ("inkblot",) + AIR_LOOKS     # the air sigil looks are ink looks too
         names = list(PhysarumMode.BUILTIN)
         assert names.index("inkblot") == 5 and names[0] == "veinwork"   # key 6, never the landing
         cfg = PhysarumMode.BUILTIN["inkblot"]
@@ -629,6 +630,7 @@ def _paper_only_casts(host):
     ink = PhysarumMode.BUILTIN["inkblot"]
     looks = (("inkblot-black", dict(ink, ink_paper=False)), ("inkblot", ink))
     cast = lambda k: host._apply_look(*looks[k % 2])  # noqa: E731
+    _keep_the_ink(host.mode)
     cast(0)
     _lum_run(host, 60, lambda k: None, 1000)              # settle in the ink
     return _lum_run(host, 240, cast, 30)

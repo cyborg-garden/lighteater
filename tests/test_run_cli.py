@@ -120,6 +120,19 @@ def test_mode_flag_wins_over_still_and_engine_flags(launch, tmp_path):
     assert host.mode.kw["matte"] == "person"
 
 
+def test_particles_is_accepted_as_the_mode_id_it_is_everywhere_else(launch):
+    """describe, `mode` and the guide call it `particles`; `flow` is the
+    launcher's older name for the same thing and still works."""
+    by_id = launch("--mode", "particles", "--matte", "person")
+    assert isinstance(by_id.mode, FakeMode)
+    assert by_id.mode.kw["matte"] == "person"
+    by_old_name = launch("--mode", "flow", "--matte", "person")
+    assert by_old_name.mode.kw == by_id.mode.kw
+    from dtouch import cli
+    choices = cli.build_run_parser()._option_string_actions["--mode"].choices
+    assert "particles" in choices and "flow" in choices
+
+
 def test_explicit_dithergirl_mode_warns_about_dropped_engine_flags(launch,
                                                                   capsys):
     launch("--mode", "dithergirl", "--matte", "person")
@@ -213,6 +226,20 @@ def test_mode_bender_boots_circuit_bender(launch, monkeypatch):
     assert isinstance(host.mode, FakeMode)
 
 
+def test_mode_chrome_boots_chrome_and_passes_an_explicit_matte(launch, monkeypatch):
+    seen = {}
+
+    def fake(matte=None):
+        seen["matte"] = matte
+        return FakeMode()
+
+    monkeypatch.setattr(run, "ChromeMode", fake)
+    host = launch("--mode", "chrome")
+    assert isinstance(host.mode, FakeMode) and seen["matte"] is None
+    launch("--mode", "chrome", "--matte", "luma")
+    assert seen["matte"] == "luma"
+
+
 def test_a_bender_look_boots_circuit_bender(launch, empty_store, monkeypatch):
     """A preset only Circuit Bender owns resolves to it (MODE_ARG must know
     the mode, or the lookup raises KeyError at launch)."""
@@ -254,3 +281,18 @@ def test_docstring_does_not_advertise_retired_keys():
     assert "m mirror" not in doc                    # `m` is the menu
     assert "?" in doc and "BLACKOUT" in doc
     assert "recorded" in doc                        # the dangerous part, named
+
+
+# ---------- Sand: --mode sand, and --matte reaches it ----------
+
+def test_mode_sand_boots_sand_on_the_person_matte(launch, monkeypatch):
+    monkeypatch.setattr(run, "SandMode", FakeMode)
+    host = launch("--mode", "sand")
+    assert isinstance(host.mode, FakeMode) and host.mode.kw == {}
+
+
+def test_matte_reaches_sand(launch, monkeypatch, capsys):
+    monkeypatch.setattr(run, "SandMode", FakeMode)
+    host = launch("--mode", "sand", "--matte", "motion")
+    assert host.mode.kw == {"matte": "motion"}
+    assert "ignored" not in capsys.readouterr().out

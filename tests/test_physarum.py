@@ -76,6 +76,26 @@ def test_start_stop_idempotent_and_headless(tmp_path):
     m.stop()
 
 
+def test_the_cpu_fallback_notice_stays_off_stdout(tmp_path, capsys, monkeypatch):
+    """With no GL the mode says so on stderr: stdout carries `--json`
+    answers (`lighteater run --smoke --json`), and a line there broke
+    them on a computer with no graphics context."""
+    from dtouch import oscompat
+
+    def no_gl(*a, **k):
+        raise oscompat.GLUnavailable("no GL in this test")
+    monkeypatch.setattr(oscompat, "create_gl_context", no_gl)
+    host = _host(tmp_path)
+    m = PhysarumMode()
+    m.start(host)
+    m.step(_white(), None, 1 / 30)
+    m.stop()
+    out, err = capsys.readouterr()
+    assert m.engine == "cpu"
+    assert "running on CPU" in err
+    assert out == ""
+
+
 def test_step_without_ui_uses_defaults(tmp_path):
     """The soak path: step before the shell builds the shared UI state."""
     host = _host(tmp_path)
@@ -103,7 +123,7 @@ def test_status_line_is_spec_derived_and_ascii(tmp_path):
 
 def test_panel_sections():
     spec = PhysarumMode().panel_spec()
-    assert [sec.title for sec in spec] == ["TEMPLATES", "SOURCE", "MOLD", "LOOK"]
+    assert [sec.title for sec in spec] == ["TEMPLATES", "SOURCE", "MOLD", "LOOK", "PEN"]
 
 
 def test_swap_command_flips_the_points(tmp_path):
@@ -214,6 +234,28 @@ def test_builtin_points_and_palettes_are_wired():
         if pal != "video":
             lut = _palette_lut(pal)
             assert lut.shape == (256, 3) and lut.dtype == np.uint8
+
+
+def test_palette_ramps_are_exact_on_every_computer():
+    """Each entry is the even-spaced line between its stops, rounded down,
+    worked out here with exact fractions. The float ramp this replaced put
+    some whole-number entries one lower on an ARM Mac than on an x86
+    machine, so looks.json depended on the computer that built it."""
+    from fractions import Fraction
+    from math import floor
+    from dtouch.modes.physarum import _PALETTE_STOPS
+    for name, stops in _PALETTE_STOPS.items():
+        gaps = len(stops) - 1
+        want = np.zeros((256, 3), np.uint8)
+        for code in range(256):
+            at = Fraction(code * gaps, 255)
+            seg = min(floor(at), gaps - 1)
+            for c in range(3):
+                lo, hi = stops[seg][c], stops[seg + 1][c]
+                want[code, c] = floor(lo + (hi - lo) * (at - seg))
+        assert np.array_equal(_palette_lut(name), want), name
+    # black to white is the code itself
+    assert np.array_equal(_palette_lut("mono")[:, 0], np.arange(256))
 
 
 # ---------- cheap-wins round: burst / wave / palettes ----------

@@ -1,0 +1,330 @@
+# Build LightEater for macOS, Windows and Linux, and check each build works.
+#
+# Every run tests the code (the `tests` jobs, several per OS), then builds
+# the app and checks the built app headless (packaging/check_app.py: smoke
+# frames of every mode, then a session driven through the installed
+# `lighteater` command). Nothing opens a camera, a microphone or a window.
+#
+# The installers are kept as run artifacts only for a version tag (v*) or a
+# run started by hand. Nothing here makes a GitHub release or publishes
+# anything: a person downloads the artifacts and decides (docs/RELEASING.md).
+#
+# Signing happens only when its secrets are set; without them every step that
+# needs one is skipped and the builds are unsigned.
+#
+# Everything from outside that runs here is fixed: actions by commit (the
+# tag beside each is for reading), Python packages by the lock's hashes,
+# Inno Setup by version, the Ubuntu image by digest, and appimagetool and
+# the AppImage runtime by sha256 (packaging/build_linux.sh).
+name: build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+  # every pull request starts a run; the `changes` job decides whether the
+  # builds go ahead. A `paths:` filter here would be checked against at most
+  # 300 changed files, and a larger pull request would then start no run.
+  pull_request: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    # the per-OS code lives in dtouch/ and its tests in tests/: a change
+    # there runs the Windows and Linux jobs too
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.diff.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Does this change touch the app, its tests or packaging
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(git diff --name-only "$BASE...$HEAD")"
+          if grep -qE '^(packaging/|dtouch/|tests/|\.github/workflows/build\.yml$|pyproject\.toml$)' <<<"$files"; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  tests:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    name: tests ${{ matrix.name }} ${{ matrix.shard }}/${{ matrix.shards }}
+    runs-on: ${{ matrix.os }}
+    # the Windows and Linux machines draw OpenGL on the CPU (llvmpipe), and
+    # there the whole suite runs for two to four hours, so each OS runs it
+    # as several jobs at once (tests/conftest.py, shard_items)
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: macos-arm64, shard: 1, shards: 1 }
+          - { os: windows-2025, name: windows-x64, shard: 1, shards: 6 }
+          - { os: windows-2025, name: windows-x64, shard: 2, shards: 6 }
+          - { os: windows-2025, name: windows-x64, shard: 3, shards: 6 }
+          - { os: windows-2025, name: windows-x64, shard: 4, shards: 6 }
+          - { os: windows-2025, name: windows-x64, shard: 5, shards: 6 }
+          - { os: windows-2025, name: windows-x64, shard: 6, shards: 6 }
+          - { os: ubuntu-22.04, name: linux-x86_64, shard: 1, shards: 4 }
+          - { os: ubuntu-22.04, name: linux-x86_64, shard: 2, shards: 4 }
+          - { os: ubuntu-22.04, name: linux-x86_64, shard: 3, shards: 4 }
+          - { os: ubuntu-22.04, name: linux-x86_64, shard: 4, shards: 4 }
+    env:
+      PYTHONUNBUFFERED: "1"
+      # the camera and microphone stay off in every test
+      LIGHTEATER_ALLOW_CAMERA: "0"
+      LIGHTEATER_ALLOW_MIC: "0"
+      LIGHTEATER_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libportaudio2 libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri \
+            libgles2 libglib2.0-0 libxcb-cursor0
+
+      - name: Software OpenGL (Windows)
+        # the hosted Windows machines have no GPU, and the built-in driver
+        # stops at OpenGL 1.1; Mesa's llvmpipe gives the 3.3 the app needs
+        if: runner.os == 'Windows'
+        uses: ssciwr/setup-mesa-dist-win@6657792673a5d162d5f244db991ba45b4b68989f # v2.0.0
+        with:
+          version: "23.3.3"
+
+      - name: Use llvmpipe, not Mesa's D3D12 driver (Windows)
+        # left to itself Mesa picks its D3D12 driver over Microsoft's Basic
+        # Render Driver, which crashed inside a texture upload
+        if: runner.os == 'Windows'
+        run: echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+
+      - name: No GL tests on Apple Software Renderer (macOS)
+        # the hosted Macs have no GPU, and Apple's software renderer draws
+        # the GL tests 20 to 30 times slower than llvmpipe: the air sigil
+        # tests alone took 90 minutes. Refused, it counts as no GL and the
+        # GL tests skip; they run on the Linux and Windows jobs and on a Mac
+        # with a GPU. The built app below still draws with it.
+        if: runner.os == 'macOS'
+        run: echo "LIGHTEATER_REFUSE_GL=Apple Software Renderer" >> "$GITHUB_ENV"
+
+      - name: Install the locked dependencies
+        # the pip setup-python brings, not a newer one fetched unchecked
+        run: python -m pip install --require-hashes --no-deps -r packaging/requirements-lock.txt
+
+      - name: Tests (headless)
+        env:
+          LIGHTEATER_HOME: ${{ runner.temp }}/lighteater-home
+          LIGHTEATER_RUNTIME: ${{ runner.temp }}/lighteater-run
+        # each test by name as it ends, the slowest ones at the end, and
+        # every thread's stack when one test runs past 15 minutes
+        run: |
+          python -c "from dtouch import oscompat; print('GL:', oscompat.gl_probe())"
+          python -m pytest -v -p no:cacheprovider -rfEs --durations=30 \
+            -o faulthandler_timeout=900
+
+  build:
+    # an installer is built only from code whose tests all passed
+    needs: [changes, tests]
+    if: needs.changes.outputs.build == 'true'
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: macos-arm64 }
+          - { os: windows-2025, name: windows-x64 }
+          - { os: ubuntu-22.04, name: linux-x86_64 }
+    env:
+      PYTHONUNBUFFERED: "1"
+      LIGHTEATER_BUILD_DIR: ${{ github.workspace }}/build
+      LIGHTEATER_DIST_DIR: ${{ github.workspace }}/dist
+      # the camera and microphone stay off in every check
+      LIGHTEATER_ALLOW_CAMERA: "0"
+      LIGHTEATER_ALLOW_MIC: "0"
+      # secrets cannot be read in an `if:`; these say only whether one is set
+      HAS_MACOS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: System libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libportaudio2 libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri \
+            libgles2 libglib2.0-0 libxcb-cursor0
+
+      - name: Software OpenGL (Windows)
+        # the hosted Windows machines have no GPU, and the built-in driver
+        # stops at OpenGL 1.1; Mesa's llvmpipe gives the 3.3 the app needs
+        if: runner.os == 'Windows'
+        uses: ssciwr/setup-mesa-dist-win@6657792673a5d162d5f244db991ba45b4b68989f # v2.0.0
+        with:
+          version: "23.3.3"
+
+      - name: Use llvmpipe, not Mesa's D3D12 driver (Windows)
+        # left to itself Mesa picks its D3D12 driver over Microsoft's Basic
+        # Render Driver, which crashed inside a texture upload
+        if: runner.os == 'Windows'
+        run: echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+
+      - name: Install the locked dependencies
+        # the pip setup-python brings, not a newer one fetched unchecked
+        run: python -m pip install --require-hashes --no-deps -r packaging/requirements-lock.txt
+
+      - name: Signing keychain (macOS)
+        if: runner.os == 'macOS' && env.HAS_MACOS_CERT == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_IDENTITY: ${{ secrets.MACOS_IDENTITY }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: \
+            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" \
+            $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "LIGHTEATER_CODESIGN_IDENTITY=$MACOS_IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        env:
+          # used only with a signing identity, and only when all three are set
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: PYTHON=python bash packaging/build_macos.sh
+
+      - name: Inno Setup (Windows)
+        # the runner image's own copy when it has one, else a fixed
+        # version; installed before any certificate is on the disk
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version 6.7.1 -y --no-progress
+          }
+
+      - name: Signing certificate (Windows)
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'
+        env:
+          WINDOWS_CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX }}
+        run: |
+          echo "$WINDOWS_CERT_PFX_B64" | base64 --decode > "$RUNNER_TEMP/cert.pfx"
+          echo "WINDOWS_CERT_PFX=$RUNNER_TEMP/cert.pfx" >> "$GITHUB_ENV"
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $env:PYTHON = "python"
+          ./packaging/build_windows.ps1
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: PYTHON=python bash packaging/build_linux.sh
+
+      - name: Check the built app
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            python packaging/check_app.py dist/LightEater.app
+          else
+            python packaging/check_app.py dist/LightEater
+          fi
+
+      - name: Smoke the AppImage itself (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          APPIMAGE="$(ls dist/*.AppImage)"
+          LIGHTEATER_HOME="$RUNNER_TEMP/appimage-home" \
+            "$APPIMAGE" --appimage-extract-and-run --smoke
+
+      - name: Smoke the AppImage on a newer Linux (Linux)
+        # Ubuntu 24.04's Mesa is built with a newer compiler than this
+        # 22.04 machine's; the AppImage only draws there if it uses the
+        # host's C++ runtime and carries none of its own
+        if: runner.os == 'Linux'
+        run: |
+          APPIMAGE="$(basename "$(ls dist/*.AppImage)")"
+          docker run --rm -v "$PWD/dist:/dist:ro" \
+            -e LIGHTEATER_HOME=/tmp/home -e LIGHTEATER_RUNTIME=/tmp/run \
+            -e LIGHTEATER_ALLOW_CAMERA=0 -e LIGHTEATER_ALLOW_MIC=0 \
+            -e APPIMAGE_NAME="$APPIMAGE" \
+            ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b \
+            bash -euc '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+                --no-install-recommends libgl1 libegl1 libegl-mesa0 \
+                libgl1-mesa-dri libglib2.0-0t64 libportaudio2 >/dev/null
+              cd /tmp && "/dist/$APPIMAGE_NAME" --appimage-extract-and-run --smoke'
+
+      - name: Clean up the signing files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.pfx" "$RUNNER_TEMP/cert.p12"
+          if [ "$RUNNER_OS" = "macOS" ] && [ -f "$RUNNER_TEMP/signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          fi
+
+      - name: Keep the installers
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: LightEater-${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*-setup.exe
+            dist/*.tar.gz
+            dist/*.AppImage

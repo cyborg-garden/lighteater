@@ -13,6 +13,7 @@ import cv2
 from dtouch.circuit_bent import SCANLINE_ROWS, CircuitBent
 from dtouch.modes.physarum import PhysarumMode
 from dtouch.physarum import POINT_NAMES, PhysarumField
+from dtouch import oscompat
 
 GRID = (288, 162)
 N = 60_000
@@ -118,13 +119,20 @@ def test_weave_multiplies_mesh_density():
     curve used to be — i.e. the absolute count had ALREADY fallen below 25
     before the curve was touched, and steepening the curve nearly doubled it
     back. 8 keeps the floor meaningful against the current engine.
+
+    Both claims are on five seeds together, not one. The field is chaotic,
+    so a last-bit difference in floating point (an ARM Mac against an x86
+    machine) sends one seed down another path: seed 7 closed 13 cells on
+    the Mac and 4 on Linux, and over seeds 1-10 a single seed ran from 6
+    to 26 on the Mac and 4 to 21 on Linux. Seeds 1-5 at weave 0.7 close
+    61 cells on the Mac and 51 on Linux, against 12 and 11 at weave 0.
     """
     f = _scene(*GRID)
-    lum0 = _settle(_boot(weave=0.0)[1], f, 240)
-    lum1 = _settle(_boot(weave=0.7)[1], f, 240)
-    l0, l1 = _loops(lum0), _loops(lum1)
-    assert l1 >= 2 * max(l0, 1), (l0, l1)
-    assert l1 >= 8, l1
+    seeds = range(1, 6)
+    l0 = [_loops(_settle(_boot(weave=0.0, seed=s)[1], f, 240)) for s in seeds]
+    l1 = [_loops(_settle(_boot(weave=0.7, seed=s)[1], f, 240)) for s in seeds]
+    assert sum(l1) >= 2 * max(sum(l0), 1), (l0, l1)
+    assert sum(l1) >= 8 * len(seeds), l1
 
 
 def test_weave_zero_is_the_legacy_engine():
@@ -327,7 +335,7 @@ def test_quality_switch_rebuilds_gl_field():
     grid and agent count."""
     try:
         import moderngl
-        moderngl.create_standalone_context().release()
+        oscompat.create_gl_context(moderngl).release()
     except Exception as e:                        # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
     host = _Host()

@@ -244,6 +244,10 @@ class PhysarumFieldGL:
         # the ink's style options (ink.frag): {paper, fold, side, angle};
         # None is the shipped ink. The mode sets it each frame.
         self.ink_style = None
+        # the air pen (dtouch.physarum_alive step_pen): None, or this
+        # frame's segments and the pen's Dry, Feed and fold. The mode sets
+        # it each frame; a line still wet when it goes None dries out.
+        self.pen = None
         # what the alive step itself costs a frame, ms: its GPU time (timer
         # queries, read a frame late) plus the CPU time of its own calls,
         # for the host's governor. 0 until measured or while it is off.
@@ -281,8 +285,9 @@ class PhysarumFieldGL:
     # ----- GL setup -----
     def _build(self):
         import moderngl
+        from .oscompat import create_gl_context
         self._gl = moderngl
-        ctx = self.ctx = moderngl.create_standalone_context()
+        ctx = self.ctx = create_gl_context(moderngl)
         gw, gh, aw, ah = self.gw, self.gh, self.aw, self.ah
 
         fs_vs = load_shader("fullscreen.vert")
@@ -812,6 +817,7 @@ class PhysarumFieldGL:
             adt = min(max(float(self.alive_dt), 0.0), 0.1)
             if alive:
                 self._alive_do(lambda A: A.step_scene(adt), "alive scene")
+                self._alive_do(lambda A: A.step_pen(adt), "alive pen")
 
             a, b = self._points()
             fa = self._fractal_amount()
