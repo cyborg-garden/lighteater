@@ -76,6 +76,26 @@ def test_start_stop_idempotent_and_headless(tmp_path):
     m.stop()
 
 
+def test_the_cpu_fallback_notice_stays_off_stdout(tmp_path, capsys, monkeypatch):
+    """With no GL the mode says so on stderr: stdout carries `--json`
+    answers (`lighteater run --smoke --json`), and a line there broke
+    them on a computer with no graphics context."""
+    from dtouch import oscompat
+
+    def no_gl(*a, **k):
+        raise oscompat.GLUnavailable("no GL in this test")
+    monkeypatch.setattr(oscompat, "create_gl_context", no_gl)
+    host = _host(tmp_path)
+    m = PhysarumMode()
+    m.start(host)
+    m.step(_white(), None, 1 / 30)
+    m.stop()
+    out, err = capsys.readouterr()
+    assert m.engine == "cpu"
+    assert "running on CPU" in err
+    assert out == ""
+
+
 def test_step_without_ui_uses_defaults(tmp_path):
     """The soak path: step before the shell builds the shared UI state."""
     host = _host(tmp_path)

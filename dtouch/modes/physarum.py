@@ -56,6 +56,7 @@ theatrical move the instrument has), and its defaults + built-in looks.
 """
 from __future__ import annotations
 
+import sys
 import time
 
 import cv2
@@ -649,7 +650,7 @@ class PhysarumMode:
             except Exception as e:                   # noqa: BLE001 — §6.4
                 msg = f"GPU physarum unavailable, running on CPU: {e}"
                 host.hud.toasts.flash(msg[:80], AMBER)
-                print(msg)
+                print(msg, file=sys.stderr)
         self.grid = self._grid or self.CPU_GRID
         self.n = self._n or self.CPU_N
         gw, gh = self.grid
@@ -1757,7 +1758,7 @@ class PhysarumMode:
             msg = f"GPU rack unavailable, rack running on CPU: {e}"
             if host is not None:
                 host.hud.toasts.flash(msg[:80], AMBER)
-            print(msg)
+            print(msg, file=sys.stderr)
             return None
 
     # ----- the alive step's frame-time governor -----
@@ -1781,7 +1782,7 @@ class PhysarumMode:
                else "alive veins off: too slow here")
         if self.host is not None:
             self.host.hud.toasts.flash(msg, AMBER)
-        print(msg, f"({cost_ms:.1f} ms)")
+        print(msg, f"({cost_ms:.1f} ms)", file=sys.stderr)
 
     # ----- SIGNAL on the GPU -----
     def _ensure_glout(self, rw, rh):
@@ -1843,5 +1844,5 @@ class PhysarumMode:
             msg = f"GPU rack unavailable, rack running on CPU: {e}"
             if host is not None:
                 host.hud.toasts.flash(msg[:80], AMBER)
-            print(msg)
+            print(msg, file=sys.stderr)
             return None
