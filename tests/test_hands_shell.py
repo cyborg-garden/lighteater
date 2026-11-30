@@ -536,7 +536,8 @@ def _assert_glides_out(seen, k):
     died). From there the left hand's span eases to zero over LOST_S in
     frame-sized steps, the hand stays put, the hands read as not enabled,
     and once it is gone the mode is handed NO_HANDS."""
-    full = seen[k - 1][1][0][0, 2]
+    # a plain float: pytest 9 refuses a numpy float32 as approx's `abs`
+    full = float(seen[k - 1][1][0][0, 2])
     x0, y0 = seen[k - 1][0].L.x, seen[k - 1][0].L.y
     assert full > 0.1
     n = int(round(H.LOST_S * FPS))
