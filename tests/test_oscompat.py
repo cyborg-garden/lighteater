@@ -330,6 +330,106 @@ def test_linux_told_to_use_egl_goes_straight_there():
     assert gl.calls == [{"backend": "egl"}]
 
 
+def _egl_like_gl():
+    """A moderngl stand-in whose contexts behave like glcontext's EGL
+    backend: entering makes a context current, and leaving makes NO context
+    current, where macOS, Windows and X11 put back the one before. `world`
+    holds the name of the current context."""
+    world = {"current": None}
+
+    class Mglo:
+        def __init__(self, name):
+            self.name = name
+
+        def __enter__(self):
+            world["current"] = self.name
+
+        def __exit__(self, *exc):
+            world["current"] = None
+
+        def release(self):
+            pass
+
+    class Context:
+        def __init__(self, name):
+            self.mglo = Mglo(name)
+
+        def __enter__(self):
+            self.mglo.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            self.mglo.__exit__(*exc)
+
+        def release(self):
+            self.mglo.release()
+
+    made = []
+
+    def create_standalone_context(**kw):
+        if kw.get("backend") != "egl":
+            raise RuntimeError("cannot open display")
+        ctx = Context("ctx%d" % len(made))
+        made.append(ctx)
+        world["current"] = ctx.mglo.name       # a new context is current
+        return ctx
+
+    gl = types.SimpleNamespace(Context=Context,
+                               create_standalone_context=create_standalone_context)
+    return gl, world
+
+
+def test_an_egl_context_is_current_again_after_a_with_block():
+    """`with ctx:` then a bare `ctx.program(...)` worked on macOS and Windows
+    and failed on Linux with "cannot create program": glcontext's EGL exit
+    left no context current. Leaving puts back the context from before."""
+    gl, world = _egl_like_gl()
+    ctx = oscompat.create_gl_context(gl, "linux", {})
+    assert world["current"] == "ctx0"
+    with ctx:
+        assert world["current"] == "ctx0"
+    assert world["current"] == "ctx0"
+    with ctx:
+        with ctx:
+            pass
+        assert world["current"] == "ctx0"
+    assert world["current"] == "ctx0"
+
+
+def test_leaving_one_egl_context_puts_back_the_other():
+    gl, world = _egl_like_gl()
+    a = oscompat.create_gl_context(gl, "linux", {})
+    b = oscompat.create_gl_context(gl, "linux", {})
+    assert world["current"] == "ctx1"
+    with a:
+        assert world["current"] == "ctx0"
+    assert world["current"] == "ctx1"
+    with b:
+        with a:
+            pass
+        assert world["current"] == "ctx1"
+    b.release()
+    with a:
+        pass
+    assert world["current"] is None                # a released one stays gone
+
+
+def test_a_real_context_still_draws_after_a_with_block():
+    try:
+        import moderngl
+        ctx = oscompat.create_gl_context(moderngl)
+    except Exception as e:                    # noqa: BLE001
+        pytest.skip(f"no GL context available (CI): {e}")
+    vs = "#version 330 core\nvoid main() { gl_Position = vec4(0.0); }"
+    fs = "#version 330 core\nout vec4 o;\nvoid main() { o = vec4(1.0); }"
+    try:
+        with ctx:
+            ctx.program(vertex_shader=vs, fragment_shader=fs)
+        ctx.program(vertex_shader=vs, fragment_shader=fs)
+    finally:
+        ctx.release()
+
+
 def test_no_context_at_all_is_one_plain_sentence():
     gl = FakeGL(set())
     with pytest.raises(oscompat.GLUnavailable) as e:

@@ -308,6 +308,71 @@ def gl_attempts(platform=None, environ=None):
     return [{}, {"backend": "egl"}]
 
 
+# The context this thread made current through an EGL context (and the
+# ones to put back when a `with` block ends). OpenGL's current context is
+# per thread, so this is too.
+_egl_current = threading.local()
+_restoring_classes = {}
+
+
+def _egl_state():
+    if not hasattr(_egl_current, "stack"):
+        _egl_current.ctx, _egl_current.stack = None, []
+    return _egl_current
+
+
+def _restoring_class(base):
+    """`base` (moderngl.Context) with a `with` block that ends by putting
+    back the context that was current before it."""
+    cls = _restoring_classes.get(base)
+    if cls is not None:
+        return cls
+
+    class RestoringContext(base):
+        def __enter__(self):
+            state = _egl_state()
+            state.stack.append(state.ctx)
+            base.__enter__(self)
+            state.ctx = self
+            return self
+
+        def __exit__(self, *exc):
+            state = _egl_state()
+            base.__exit__(self, *exc)
+            state.ctx = None
+            before = state.stack.pop() if state.stack else None
+            if before is not None and not getattr(
+                    before, "_lighteater_released", False):
+                base.__enter__(before)
+                state.ctx = before
+
+        def release(self):
+            self._lighteater_released = True
+            state = _egl_state()
+            if state.ctx is self:
+                state.ctx = None
+            base.release(self)
+
+    RestoringContext.__name__ = base.__name__
+    RestoringContext.__qualname__ = base.__qualname__
+    _restoring_classes[base] = RestoringContext
+    return RestoringContext
+
+
+def _restore_on_exit(ctx, moderngl):
+    """Make an EGL context's `with` block end the way it does on macOS,
+    Windows and X11: with the context from before still current.
+    glcontext's EGL backend instead leaves no context current, so a GL call
+    after any `with ctx:` failed ("cannot create program") on Linux only.
+    A new context is current, so it is recorded as this thread's."""
+    base = getattr(moderngl, "Context", None)
+    if base is None or not isinstance(ctx, base):
+        return ctx
+    ctx.__class__ = _restoring_class(base)
+    _egl_state().ctx = ctx
+    return ctx
+
+
 def create_gl_context(moderngl=None, platform=None, environ=None):
     """A standalone OpenGL context, or `GLUnavailable` in plain words.
 
@@ -321,7 +386,10 @@ def create_gl_context(moderngl=None, platform=None, environ=None):
     errors = []
     for kwargs in gl_attempts(platform, environ):
         try:
-            return moderngl.create_standalone_context(**kwargs)
+            ctx = moderngl.create_standalone_context(**kwargs)
+            if kwargs.get("backend") == "egl":
+                ctx = _restore_on_exit(ctx, moderngl)
+            return ctx
         except Exception as e:                        # noqa: BLE001
             errors.append("%s: %s" % (kwargs.get("backend", "default"),
                                       str(e).strip() or type(e).__name__))
