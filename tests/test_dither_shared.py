@@ -43,6 +43,19 @@ def goldens():
     return json.loads(_load(GOLDENS_PATH))
 
 
+def test_the_linear_lut_is_the_same_on_every_computer():
+    """The sRGB curve's power is taken in float64 and rounded once, so the
+    LUT is the correctly rounded one wherever it is built. In float32 the
+    Mac's maths library was an ulp off at codes 71 and 180, and the JSON
+    below then depended on the computer that wrote it."""
+    from dtouch.dither import srgb_to_linear
+    x = np.arange(256, dtype=np.float32) / np.float32(255.0)
+    base = ((x + np.float32(0.055)) / np.float32(1.055)).astype(np.float64)
+    want = np.where(x <= 0.04045, x / np.float32(12.92),
+                    (base ** float(np.float32(2.4))).astype(np.float32))
+    assert np.array_equal(srgb_to_linear(x), want.astype(np.float32))
+
+
 def test_looks_json_is_the_generated_text():
     assert _load(LOOKS_PATH) == dumps_looks(), \
         "dither_looks.json is stale: run `python -m dtouch.dither_looks`"
