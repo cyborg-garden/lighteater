@@ -54,6 +54,13 @@ def test_the_linear_lut_is_the_same_on_every_computer():
     want = np.where(x <= 0.04045, x / np.float32(12.92),
                     (base ** float(np.float32(2.4))).astype(np.float32))
     assert np.array_equal(srgb_to_linear(x), want.astype(np.float32))
+    # and the way back, which builds the encode tables (numpy's float32
+    # pow on an AVX-512 machine is not the Mac's either)
+    from dtouch.dither import linear_to_srgb
+    curve = (x.astype(np.float64) ** float(np.float32(1.0 / 2.4))).astype(np.float32)
+    back = np.where(x <= 0.0031308, x * np.float32(12.92),
+                    np.float32(1.055) * curve - np.float32(0.055))
+    assert np.array_equal(linear_to_srgb(x), back.astype(np.float32))
 
 
 def test_looks_json_is_the_generated_text():

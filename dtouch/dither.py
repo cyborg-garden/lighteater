@@ -53,13 +53,15 @@ def linear_to_srgb(x: np.ndarray) -> np.ndarray:
     """Linear light [0, 1] → sRGB-encoded values [0, 1].
 
     Inverse of :func:`srgb_to_linear` (piecewise, γ=2.4 segment).
-    Vectorised; returns float32.
+    Vectorised; returns float32. The power is taken in float64 and rounded
+    once, as in srgb_to_linear.
     """
     x = np.asarray(x, dtype=np.float32)
     x = np.clip(x, 0.0, None)
+    curve = (x.astype(np.float64) ** float(np.float32(1.0 / 2.4))).astype(np.float32)
     return np.where(x <= 0.0031308,
                     x * 12.92,
-                    1.055 * x ** (1.0 / 2.4) - 0.055).astype(np.float32)
+                    1.055 * curve - 0.055).astype(np.float32)
 
 
 # 256-entry forward LUT: the pipeline's frames come from uint8, so quantising
