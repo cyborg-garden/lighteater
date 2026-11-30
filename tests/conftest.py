@@ -111,9 +111,61 @@ def skip_if_contended():
 
 
 # GL renderers that draw on the CPU: Mesa's llvmpipe and softpipe (the
-# Linux and Windows CI machines), SwiftShader, and Windows' own fallbacks
+# Linux and Windows CI machines), SwiftShader, Windows' own fallbacks, and
+# the Mac's when it has no GPU (GitHub's macOS machines)
 SOFTWARE_GL = ("llvmpipe", "softpipe", "swiftshader",
-               "microsoft basic render", "gdi generic")
+               "microsoft basic render", "gdi generic",
+               "apple software renderer")
+
+
+_GL_HERE = []
+
+
+def gl_here():
+    """Whether this computer gives a graphics context at all (asked once)."""
+    if not _GL_HERE:
+        from dtouch import oscompat
+        _GL_HERE.append(oscompat.gl_probe()[0])
+    return _GL_HERE[0]
+
+
+def _for_want_of_gl(exc):
+    """The GLUnavailable somewhere in `exc`'s chain, else None."""
+    from dtouch.oscompat import GLUnavailable
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, GLUnavailable):
+            return exc
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
+def skip_for_want_of_gl(exc):
+    """Skip when `exc` failed for want of a graphics context on a computer
+    that has none, as every GPU test does where none can be made. Where GL
+    works the same error is a real failure, and this does nothing."""
+    why = _for_want_of_gl(exc)
+    if why is not None and not gl_here():
+        pytest.skip("no GL context available (CI): %s" % why)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item):
+    try:
+        return (yield)
+    except Exception as e:                     # noqa: BLE001
+        skip_for_want_of_gl(e)
+        raise
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    try:
+        return (yield)
+    except Exception as e:                     # noqa: BLE001
+        skip_for_want_of_gl(e)
+        raise
 
 
 def is_software_gl(ctx):
