@@ -464,6 +464,15 @@ class Check:
                                 st.get("fps"), ", downloaded a model" if fetched else ""))
         if not started:
             self.explain.append("hands")
+            # say why: the reply to the switch and what status gives as the reason
+            print("      hands set: %s" % json.dumps(body)[:400])
+            print("      hands now: %s" % json.dumps(st.get("hands", {}))[:400])
+            for name in sorted(os.listdir(self.home)):
+                if name.endswith(".log"):
+                    with open(os.path.join(self.home, name), encoding="utf-8",
+                              errors="replace") as fh:
+                        tail = fh.read().splitlines()[-25:]
+                    print("      %s:\n        %s" % (name, "\n        ".join(tail)))
         self.verb("set", "global.hands", "false", "--as", "human",
                   person=True)
         self.verb("handback", person=True)
