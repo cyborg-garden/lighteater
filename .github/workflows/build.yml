@@ -70,7 +70,9 @@ jobs:
     if: needs.changes.outputs.build == 'true'
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # the Windows and Linux machines draw OpenGL on the CPU (llvmpipe),
+    # and the suite's GL tests take well over an hour there
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -122,7 +124,12 @@ jobs:
         env:
           LIGHTEATER_HOME: ${{ runner.temp }}/lighteater-home
           LIGHTEATER_RUNTIME: ${{ runner.temp }}/lighteater-run
-        run: python -m pytest -q -p no:cacheprovider
+        # each test by name as it ends, the slowest ones at the end, and
+        # every thread's stack when one test runs past 15 minutes
+        run: |
+          python -c "from dtouch import oscompat; print('GL:', oscompat.gl_probe())"
+          python -m pytest -v -p no:cacheprovider -rfEs --durations=30 \
+            -o faulthandler_timeout=900
 
       - name: Signing keychain (macOS)
         if: runner.os == 'macOS' && env.HAS_MACOS_CERT == 'true'
