@@ -175,10 +175,13 @@ def test_a_name_picks_the_camera_on_linux(monkeypatch):
     from dtouch import camera
     cams = [(0, "Integrated Camera", "v4l2"), (2, "USB Capture HDMI", "v4l2")]
     monkeypatch.setattr(camera, "list_cameras", lambda: cams)
-    assert camera.resolve_device("hdmi") == (2, "USB Capture HDMI")
-    assert camera.resolve_device("builtin") == (0, "Integrated Camera")
-    assert camera.resolve_device(2) == (2, "USB Capture HDMI")
-    assert camera.resolve_device(7) == (7, "index 7")
+    # on Linux by name, whatever this computer is (on Windows 'builtin' and
+    # an index skip the slow listing on purpose)
+    linux = dict(platform="linux")
+    assert camera.resolve_device("hdmi", **linux) == (2, "USB Capture HDMI")
+    assert camera.resolve_device("builtin", **linux) == (0, "Integrated Camera")
+    assert camera.resolve_device(2, **linux) == (2, "USB Capture HDMI")
+    assert camera.resolve_device(7, **linux) == (7, "index 7")
 
 
 def test_builtin_lists_the_cameras_once(monkeypatch):
