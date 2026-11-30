@@ -11,11 +11,47 @@ from dtouch.sand_looks import (FIXTURES_JSON_PATH, SAND_JSON_PATH, dumps, dumps_
                                fixtures_payload, flux_inputs, payload)
 
 
+def _close(a, b, where="fixtures"):
+    """Same shape and strings, numbers within float32 noise: the fixtures run
+    float32 sin and cos, whose last digit differs between systems."""
+    if isinstance(a, dict):
+        assert isinstance(b, dict) and a.keys() == b.keys(), where
+        for k in a:
+            _close(a[k], b[k], f"{where}.{k}")
+    elif isinstance(a, list):
+        assert isinstance(b, list) and len(a) == len(b), where
+        for i, (x, y) in enumerate(zip(a, b)):
+            _close(x, y, f"{where}[{i}]")
+    elif isinstance(a, float) or isinstance(b, float):
+        assert abs(a - b) <= 1e-5 + 1e-5 * abs(b), f"{where}: {a} vs {b}"
+    else:
+        assert a == b, where
+
+
 def test_files_match_the_exporter():
-    for path, text in ((SAND_JSON_PATH, dumps()), (FIXTURES_JSON_PATH, dumps_fixtures())):
-        with open(path, "r", encoding="utf-8") as fh:
-            assert fh.read() == text, f"{path} is stale: python -m dtouch.sand_looks"
+    # the table the page ships is exact on every system
+    with open(SAND_JSON_PATH, "r", encoding="utf-8") as fh:
+        assert fh.read() == dumps(), f"{SAND_JSON_PATH} is stale: python -m dtouch.sand_looks"
+    with open(FIXTURES_JSON_PATH, "r", encoding="utf-8") as fh:
+        on_disk = json.load(fh)
+    try:
+        _close(on_disk, json.loads(dumps_fixtures()))
+    except AssertionError as e:
+        raise AssertionError(
+            f"{FIXTURES_JSON_PATH} is stale ({e}): python -m dtouch.sand_looks") from None
     assert dumps() == dumps() and dumps_fixtures() == dumps_fixtures()
+
+
+def test_the_fixture_check_catches_a_real_change():
+    j = json.loads(dumps_fixtures())
+    _close(j, json.loads(dumps_fixtures()))
+    bumped = json.loads(dumps_fixtures())
+    bumped["flux"]["total"] *= 1.001
+    try:
+        _close(j, bumped)
+    except AssertionError:
+        return
+    raise AssertionError("a 0.1% change slipped through")
 
 
 def test_tables_read_back_to_the_module():

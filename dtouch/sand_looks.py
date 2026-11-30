@@ -65,7 +65,10 @@ def _constants():
     for n, k in S.ROUND:
         rr, jv = S._radial(n, k)
         rnd.append({"n": n, "k": k, "zero": S.bessel_zero(n, k),
-                    "peak": float(np.abs(S.bessel_j(
+                    # float32, like every other number here: the float64
+                    # value differs in its last digit between systems' maths
+                    # libraries
+                    "peak": _f(np.abs(S.bessel_j(
                         n, np.linspace(0.0, 6.0, 3001)[np.linspace(0.0, 6.0, 3001) <= S.ROUND_RIM]
                         * S.bessel_zero(n, k) / S.ROUND_RIM)).max())})
     return {
