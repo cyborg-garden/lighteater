@@ -143,7 +143,10 @@ class ProcessWorker:
                 data = self._rep_r.recv_bytes()   # waits for the rest to arrive
                 self.io_s += time.perf_counter() - t0
                 msg = ForkingPickler.loads(data)  # work: grows with the pixels
-            except (EOFError, OSError):
+            except (EOFError, OSError, AssertionError):
+                # AssertionError: on Windows, multiprocessing's PipeConnection
+                # asserts that the rest of a long message is waiting, and a
+                # worker killed partway through writing a frame left none
                 self.dead = True
                 break
             if msg == ("ready",):

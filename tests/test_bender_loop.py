@@ -319,6 +319,33 @@ def test_a_killed_worker_is_replaced_and_bending_goes_on(tmp_path):
     m.stop()
 
 
+@pytest.mark.parametrize("cut_off", [
+    EOFError(), BrokenPipeError(),
+    # Windows' PipeConnection asserts that more of a long message is waiting
+    # (multiprocessing/connection.py, _get_more_data) and finds none when
+    # the worker was killed partway through writing it
+    AssertionError()])
+def test_a_reply_cut_off_by_a_kill_is_a_dead_worker(cut_off):
+    from dtouch import bender_worker as W
+
+    class Pipe:
+        def poll(self, timeout):
+            return True                    # a reply has started to arrive
+
+        def recv_bytes(self):
+            raise cut_off
+
+    class Proc:
+        def is_alive(self):
+            return False
+
+    w = W.ProcessWorker.__new__(W.ProcessWorker)
+    w._rep_r, w._proc = Pipe(), Proc()
+    w.dead, w.busy, w.ready, w.io_s, w._job = False, True, True, 0.0, 1
+    assert w.poll() == ("dead", None)
+    assert w.dead and not w.busy
+
+
 def test_stop_leaves_no_worker_behind_and_reentry_bends(tmp_path):
     import time
     host = _booted(tmp_path)
