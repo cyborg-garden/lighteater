@@ -208,7 +208,9 @@ The AppImage mounts itself with FUSE and needs only `fusermount` or
 PATH works the same.
 
 Sound react needs PortAudio from the system (`sudo apt install
-libportaudio2`); without it the app runs with no sound input. The camera
+libportaudio2`); without it the app runs with no sound input. Hands needs
+OpenGL ES from the system (`sudo apt install libgles2`); without it Hands
+says which library is missing and stays off. The camera
 needs the person in the `video` group on most systems, and the microphone
 needs PulseAudio or PipeWire.
 

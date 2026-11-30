@@ -7,9 +7,10 @@
 # Run it with the build environment's Python first on PATH, or name one:
 #   PYTHON=/path/to/venv/bin/python bash packaging/build_linux.sh
 # The environment is Python 3.12 with packaging/requirements-lock.txt
-# installed (docs/RELEASING.md). The machine needs PortAudio and the GL and
-# EGL libraries the app is built against:
-#   sudo apt-get install libportaudio2 libgl1 libegl1 libxcb-cursor0
+# installed (docs/RELEASING.md). The machine needs PortAudio, the GL and
+# EGL libraries the app is built against, and OpenGL ES, which MediaPipe's
+# hand tracking loads:
+#   sudo apt-get install libportaudio2 libgl1 libegl1 libgles2 libxcb-cursor0
 # Build on the oldest Linux the app should open on: the AppImage carries this
 # machine's Python, which needs this glibc or newer (Ubuntu 22.04 gives 2.35).
 #
