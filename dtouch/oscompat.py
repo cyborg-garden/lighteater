@@ -373,13 +373,32 @@ def _restore_on_exit(ctx, moderngl):
     return ctx
 
 
+# Renderer names (comma separated, any case, a part of the name is enough)
+# to treat as no graphics context. CI sets it on GitHub's macOS machines,
+# which have no GPU: Apple Software Renderer draws the GL tests 20 to 30
+# times slower than Mesa's llvmpipe, too slow for them to finish.
+REFUSE_GL_ENV = "LIGHTEATER_REFUSE_GL"
+
+
+def _refused_renderer(ctx, environ):
+    """The renderer's name when `environ` refuses it, else None."""
+    wanted = [s.strip().lower()
+              for s in str(environ.get(REFUSE_GL_ENV, "")).split(",")]
+    wanted = [s for s in wanted if s]
+    if not wanted:
+        return None
+    name = str(ctx.info.get("GL_RENDERER", ""))
+    return name if any(s in name.lower() for s in wanted) else None
+
+
 def create_gl_context(moderngl=None, platform=None, environ=None):
     """A standalone OpenGL context, or `GLUnavailable` in plain words.
 
     On Linux a failed first try is followed by EGL. glcontext's EGL
     backend needs no display: it takes a graphics device straight from the
     EGL device platform (device 0; ``GLCONTEXT_DEVICE_INDEX`` picks
-    another). The environment is read, never changed."""
+    another). A renderer named in ``LIGHTEATER_REFUSE_GL`` counts as a
+    failed try. The environment is read, never changed."""
     if moderngl is None:
         import moderngl
     environ = os.environ if environ is None else environ
@@ -387,12 +406,19 @@ def create_gl_context(moderngl=None, platform=None, environ=None):
     for kwargs in gl_attempts(platform, environ):
         try:
             ctx = moderngl.create_standalone_context(**kwargs)
-            if kwargs.get("backend") == "egl":
-                ctx = _restore_on_exit(ctx, moderngl)
-            return ctx
         except Exception as e:                        # noqa: BLE001
             errors.append("%s: %s" % (kwargs.get("backend", "default"),
                                       str(e).strip() or type(e).__name__))
+            continue
+        refused = _refused_renderer(ctx, environ)
+        if refused is not None:
+            ctx.release()
+            errors.append("%s: %s is refused by %s" % (
+                kwargs.get("backend", "default"), refused, REFUSE_GL_ENV))
+            continue
+        if kwargs.get("backend") == "egl":
+            ctx = _restore_on_exit(ctx, moderngl)
+        return ctx
     raise GLUnavailable(
         "this computer did not give LightEater a graphics context "
         "(OpenGL 3.3 is needed): " + "; ".join(errors))

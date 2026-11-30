@@ -440,6 +440,50 @@ def test_no_context_at_all_is_one_plain_sentence():
     assert "Traceback" not in text
 
 
+class _Released:
+    """A FakeGL whose contexts note their release."""
+
+    def __init__(self, renderers):
+        self.renderers, self.released = dict(renderers), []
+
+    def create_standalone_context(self, **kw):
+        name = kw.get("backend", "default")
+        if name not in self.renderers:
+            raise RuntimeError("no %s here" % name)
+        return types.SimpleNamespace(
+            info={"GL_RENDERER": self.renderers[name]}, backend=name,
+            release=lambda: self.released.append(name))
+
+
+def test_a_refused_renderer_is_no_context():
+    """GitHub's macOS machines have no GPU, and Apple Software Renderer
+    draws the GL tests far too slowly to finish; CI names it in
+    LIGHTEATER_REFUSE_GL and the tests skip as they do with no GL."""
+    gl = _Released({"default": "Apple Software Renderer"})
+    env = {oscompat.REFUSE_GL_ENV: "Apple Software Renderer"}
+    with pytest.raises(oscompat.GLUnavailable) as e:
+        oscompat.create_gl_context(gl, "darwin", env)
+    assert "Apple Software Renderer" in str(e.value)
+    assert oscompat.REFUSE_GL_ENV in str(e.value)
+    assert gl.released == ["default"]
+    ok, why = oscompat.gl_probe(gl, "darwin", env)
+    assert ok is False and oscompat.REFUSE_GL_ENV in why
+
+
+def test_refusing_one_renderer_keeps_the_others():
+    env = {oscompat.REFUSE_GL_ENV: " software renderer , swiftshader"}
+    gl = _Released({"default": "Apple M2 Max"})
+    assert oscompat.create_gl_context(gl, "darwin", env).backend == "default"
+    # on Linux a refused X11 renderer still leaves EGL to try
+    gl = _Released({"default": "SwiftShader", "egl": "llvmpipe (LLVM 15)"})
+    assert oscompat.create_gl_context(gl, "linux", env).backend == "egl"
+    assert gl.released == ["default"]
+    # unset or empty refuses nothing
+    gl = _Released({"default": "Apple Software Renderer"})
+    for env in ({}, {oscompat.REFUSE_GL_ENV: ""}, {oscompat.REFUSE_GL_ENV: " , "}):
+        assert oscompat.create_gl_context(gl, "darwin", env).backend == "default"
+
+
 def test_the_probe_answers_in_words_either_way():
     assert oscompat.gl_probe(FakeGL({"default"}), "darwin", {}) == \
         (True, "fake default")
