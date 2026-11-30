@@ -730,8 +730,11 @@ def test_physarum_torn_patches_keep_refreshing_while_the_dancer_moves(tmp_path,
     assert torn_any > 0.05, torn_any                  # MOSH really tore the mold
     # the slowest a still block heals (Hold + its spread), plus a margin
     bound = int(MO.TICK_HZ * (MO.DEFAULT_HOLD + MO.SPREAD_S)) + 15
+    # measured: 0.037 before the block bleed, 0.0019 after it on the Mac
+    # and 0.0020 on llvmpipe (the mold is a GPU simulation, so its pixels
+    # differ by renderer); the bound sits between with room both ways
     frozen = float((worst > bound).mean())
-    assert frozen < 0.002, (frozen, int(worst.max()), bound)
+    assert frozen < 0.005, (frozen, int(worst.max()), bound)
 
 
 def test_dither_stays_two_tone_with_mosh_on(tmp_path, monkeypatch):
