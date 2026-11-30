@@ -295,11 +295,15 @@ def test_the_fetch_command_is_the_apps_own_inside_the_app(monkeypatch):
     import sys
     assert T.fetch_command() == T.FETCH_COMMAND
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable",
-                        "/Apps/LightEater.app/Contents/MacOS/LightEater")
+    # the app's folder in this computer's own path form (backslashes on
+    # Windows, where lighteater-cli.exe sits beside LightEater.exe)
+    folder = os.path.join(os.sep + "Apps", "LightEater.app", "Contents", "MacOS")
+    monkeypatch.setattr(sys, "executable", os.path.join(folder, "LightEater"))
     cmd = T.fetch_command()
-    assert cmd == ('"/Apps/LightEater.app/Contents/MacOS/lighteater-cli" '
-                   'hands-model')
+    assert cmd == '"%s" hands-model' % os.path.join(folder, "lighteater-cli")
+    if os.sep == "/":
+        assert cmd == ('"/Apps/LightEater.app/Contents/MacOS/lighteater-cli" '
+                       'hands-model')
     assert cmd in T.no_model()
 
 
