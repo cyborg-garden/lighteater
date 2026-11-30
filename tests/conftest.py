@@ -24,6 +24,7 @@ Two more things keep it honest:
   than hidden inside a round number.
 """
 import os
+import re
 import time
 
 import numpy as np
@@ -235,6 +236,35 @@ def perf_reference():
     ~6 ms per perf test to re-time it, which is nothing next to being wrong.
     """
     return reference_ms()
+
+
+# CI runs the suite on each OS as several jobs at once: there the GL tests
+# draw on the CPU and the whole suite takes hours. "k/n" runs shard k of n.
+SHARD_ENV = "LIGHTEATER_TEST_SHARD"
+
+
+def shard_items(items, spec):
+    """(kept, dropped) for shard "k/n" of `items`: every n-th one from the
+    k-th, so neighbouring tests (a slow test's parametrisations) are dealt
+    out over the shards rather than heaped into one."""
+    m = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", spec)
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        raise ValueError("%s must be k/n with 1 <= k <= n, not %r"
+                         % (SHARD_ENV, spec))
+    k, n = int(m.group(1)), int(m.group(2))
+    kept = [it for i, it in enumerate(items) if i % n == k - 1]
+    dropped = [it for i, it in enumerate(items) if i % n != k - 1]
+    return kept, dropped
+
+
+def pytest_collection_modifyitems(config, items):
+    spec = os.environ.get(SHARD_ENV)
+    if not spec:
+        return
+    kept, dropped = shard_items(items, spec)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = kept
 
 
 @pytest.fixture(scope="session", autouse=True)

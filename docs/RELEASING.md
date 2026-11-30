@@ -67,8 +67,15 @@ On macOS keep the build and dist folders out of anything iCloud syncs
 ### Build on GitHub
 
 `.github/workflows/build.yml` runs on macOS 15, Windows Server 2025 and
-Ubuntu 22.04. Each job installs the lock, runs the tests headless, builds,
-and runs `check_app.py` on the result. It runs for a pull request that
+Ubuntu 22.04. The `tests` jobs install the lock and run the tests
+headless. Those machines have no GPU, so the Windows and Linux ones draw
+OpenGL on the CPU with Mesa's llvmpipe; there the suite takes hours, and
+each OS runs it as several shards at once (`LIGHTEATER_TEST_SHARD=k/n`,
+shard k of n). The Mac's own software renderer is 20 to 30 times slower
+again, so the Mac job sets `LIGHTEATER_REFUSE_GL` to it and the GL tests
+skip there; run the whole suite on a Mac with a GPU before a release.
+Once every shard passes, one `build` job per OS builds and runs
+`check_app.py` on the result. The workflow runs for a pull request that
 touches `dtouch/`, `tests/`, `packaging/`, `pyproject.toml` or the workflow,
 for a pushed tag starting with `v`, and when started by hand from the
 Actions tab. A first `changes` job reads the pull request's whole diff and
@@ -83,7 +90,7 @@ To release:
 1. Change `version` in `pyproject.toml`. If a dependency changed, run
    `sh packaging/lock.sh` and read the diff.
 2. Merge, then tag the commit: `git tag v0.2.0 && git push origin v0.2.0`.
-3. Wait for the three jobs, download the artifacts, try each one.
+3. Wait for the three `build` jobs, download the artifacts, try each one.
 4. Make the GitHub release by hand and attach the files. The source is
    public under AGPL-3.0, so the release page links to it.
 

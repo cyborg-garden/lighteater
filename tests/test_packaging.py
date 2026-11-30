@@ -394,7 +394,7 @@ def test_workflow_runs_for_changes_to_the_per_os_code():
     # the choice is made by a `changes` job from the full git diff instead
     trigger = wf[wf.index("pull_request:"):wf.index("permissions:")]
     assert "paths:" not in trigger and "paths-ignore:" not in trigger
-    changes = wf[wf.index("\n  changes:"):wf.index("\n  build:")]
+    changes = wf[wf.index("\n  changes:"):wf.index("\n  tests:")]
     match = re.search(r"grep -qE '([^']+)'", changes)
     assert match, "the changes job has no path pattern"
     pattern = re.compile(match.group(1))
@@ -404,6 +404,11 @@ def test_workflow_runs_for_changes_to_the_per_os_code():
     for f in ("docs/RELEASING.md", "README.md", "experiments/x.py"):
         assert not pattern.search(f), f
     assert 'git diff --name-only "$BASE...$HEAD"' in changes
+    tests = wf[wf.index("\n  tests:"):wf.index("\n  build:")]
+    assert "needs: changes" in tests
+    assert "if: needs.changes.outputs.build == 'true'" in tests
+    # the installers come only from code whose tests passed
     build = wf[wf.index("\n  build:"):]
-    assert "needs: changes" in build
+    assert "needs: [changes, tests]" in build
     assert "if: needs.changes.outputs.build == 'true'" in build
+    assert "pytest" in tests and "pytest" not in build
