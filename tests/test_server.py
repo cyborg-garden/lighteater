@@ -357,7 +357,15 @@ def test_a_connection_that_says_nothing_is_dropped(live, monkeypatch, capfd):
     assert _threads() <= before
     for s in socks:
         s.settimeout(2)
-        assert s.recv(1) == b""              # the server hung up
+        try:
+            got = s.recv(1)
+        except (ConnectionAbortedError, ConnectionResetError):
+            # Windows reports the server's hang-up as an aborted or reset
+            # connection (WSAECONNABORTED, WSAECONNRESET), not an end of file
+            if os.name != "nt":
+                raise
+            got = b""
+        assert got == b""                    # the server hung up
         s.close()
     assert js(live, "GET", "/status")[0] == 200
     assert "Traceback" not in capfd.readouterr().err
