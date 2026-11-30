@@ -18,6 +18,11 @@ Parity metrics, stated per case:
   blurred (sigma=4) mean-absolute-error bound — the dither pattern's
   statistics, i.e. the LOOK, must be identical.
 
+On a CPU renderer (llvmpipe, the Linux and Windows CI) the bit-exact cases
+hold to conftest.assert_gpu_matches_cpu instead: llvmpipe reads an 8-bit
+texel one float32 step off k / 255, so an exact threshold tie can fall
+the other way.
+
 Every GPU test skips (not fails) where no GL context can be created; the
 plan-refactor tests and the CPU-engine gating test run everywhere.
 """
@@ -30,6 +35,8 @@ from dtouch.modes.physarum import PhysarumMode, _colorize, _palette_lut
 from dtouch.modes.particles import composite_video_bg
 from dtouch.overlay_ui import sync_signal
 from dtouch import oscompat
+
+from conftest import assert_gpu_matches_cpu, is_software_gl
 
 H, W = 288, 512          # rack-level test frames
 OUT_RES = (640, 368)     # mode-level output
@@ -49,8 +56,13 @@ def gl_ctx():
         ctx = oscompat.create_gl_context(moderngl)
     except Exception as e:                       # noqa: BLE001
         pytest.skip(f"no GL context available (CI): {e}")
+    global _SOFTWARE
+    _SOFTWARE = is_software_gl(ctx)
     yield ctx
     ctx.release()
+
+
+_SOFTWARE = False        # the gl_ctx in use draws on the CPU
 
 
 def _gpu_process(ctx, rack, cb, frame):
@@ -82,7 +94,7 @@ def _run_both(ctx, frames, **kw):
 
 def _assert_exact(cpu, gpu):
     for i, (a, b) in enumerate(zip(cpu, gpu)):
-        np.testing.assert_array_equal(a, b, err_msg=f"frame {i}")
+        assert_gpu_matches_cpu(a, b, _SOFTWARE, err_msg=f"frame {i}")
 
 
 def _blurred_mae(a, b, sigma=4):

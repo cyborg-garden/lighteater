@@ -32,7 +32,7 @@ from dtouch.mosh import (RackMosh, bleed_weight, mosh, mosh_blocks,
                          mosh_reach, mosh_thresholds, mosh_vectors)
 from dtouch.shell import Host
 
-from conftest import assert_within, best_ms
+from conftest import assert_gpu_matches_cpu, assert_within, best_ms, is_software_gl
 from flow_scenes import DancerScene, DotScene, backdrop, to_bgr, window_room
 from test_perceptibility import _clock, _FakeTime, _InlineBender, _Writer
 
@@ -1074,7 +1074,7 @@ def test_the_gpu_rack_with_mosh_draws_what_the_cpu_rack_does(gl_ctx):
             rack.run(cbg, cbg.plan(h, w), src, mosh=plan)
             got = rack.read()
             src.release()
-            np.testing.assert_array_equal(want, got, err_msg=f"frame {i}")
+            assert_gpu_matches_cpu(want, got, is_software_gl(gl_ctx), err_msg=f"frame {i}")
             torn += int(not np.array_equal(cpu.prev, live))
             if i == 26:                # both started clean, as a new backend does
                 assert np.array_equal(cpu.prev, RackMosh().apply(live, plan))

@@ -116,6 +116,12 @@ SOFTWARE_GL = ("llvmpipe", "softpipe", "swiftshader",
                "microsoft basic render", "gdi generic")
 
 
+def is_software_gl(ctx):
+    """Whether `ctx` draws on the CPU (SOFTWARE_GL)."""
+    name = str(ctx.info.get("GL_RENDERER", "")).lower()
+    return any(s in name for s in SOFTWARE_GL)
+
+
 def skip_if_software_gl(ctx):
     """Skip a GPU timing on a renderer that draws on the CPU.
 
@@ -123,10 +129,29 @@ def skip_if_software_gl(ctx):
     frame of a shader costs what the processor takes to rasterise it, many
     times the card's, so the number says nothing about the shader. Every
     other test of the same code still runs there."""
-    name = str(ctx.info.get("GL_RENDERER", ""))
-    if any(s in name.lower() for s in SOFTWARE_GL):
+    if is_software_gl(ctx):
         pytest.skip("a GPU timing on %s, which draws on the CPU: it would "
-                    "measure the processor, not the shader" % name)
+                    "measure the processor, not the shader"
+                    % ctx.info.get("GL_RENDERER", ""))
+
+
+def assert_gpu_matches_cpu(cpu, gpu, software, err_msg=""):
+    """The GPU's uint8 frame against the CPU's: bit for bit on a graphics
+    card. llvmpipe turns an 8-bit texel into a float as k * (1/255), one
+    float32 step under k / 255, so a value exactly on a rounding or dither
+    threshold can fall the other way: with `software`, at most 0.2% of the
+    values may differ by more than one level, and the picture blurred at
+    sigma 4 by under half a level on average. A wrong stage moves far more."""
+    if not software:
+        np.testing.assert_array_equal(cpu, gpu, err_msg=err_msg)
+        return
+    import cv2
+    a, b = cpu.astype(np.float32), gpu.astype(np.float32)
+    d = np.abs(a - b)
+    assert float((d > 1).mean()) < 0.002, (err_msg, float((d > 1).mean()))
+    mae = float(np.abs(cv2.GaussianBlur(a, (0, 0), 4)
+                       - cv2.GaussianBlur(b, (0, 0), 4)).mean())
+    assert mae < 0.5, (err_msg, mae)
 
 
 def assert_within(measured_ms, ratio, reference, what, margin=PERF_MARGIN):
