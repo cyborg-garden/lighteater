@@ -13,8 +13,12 @@ uniform int u_w;
 
 layout(location = 0) out vec4 f_color;
 
+// GLSL leaves % undefined for a negative operand (Mesa's llvmpipe gives
+// a different column 0 than the Mac), so x is lifted to >= 0 first; the
+// division is of two positive numbers
 int wrapx(int x) {
-    return ((x % u_w) + u_w) % u_w;
+    if (x < 0) x += u_w * ((u_w - 1 - x) / u_w);
+    return x % u_w;
 }
 
 void main() {
