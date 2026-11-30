@@ -10,7 +10,7 @@ The split is the rack's own (dtouch.circuit_bent): `RackMosh.plan()` reads
 the camera once a frame (the shared flow, dtouch.flow) and owns every value
 that changes from frame to frame; the pixel work is a pure function of the
 plan. `RackMosh.apply()` is the numpy backend and
-`dtouch.rack_gl.SignalRackGL` (dtouch/shaders/rack/mosh.frag) the GPU one,
+`dtouch.rack_gl.SignalRackGL` (dtouch/shaders/mosh/mosh.frag) the GPU one,
 and the two agree pixel for pixel (tests/test_mosh.py).
 
 Per block, the flow at the block's centre, times Melt, in whole pixels, is
