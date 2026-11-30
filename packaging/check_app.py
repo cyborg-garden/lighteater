@@ -171,6 +171,13 @@ def bundle_min_macos(root):
 HOST_LIBS = ("libstdc++.so", "libgcc_s.so")
 
 
+def said_about(text, word, last=20):
+    """The session's last `last` lines that mention `word` (any case)."""
+    lines = [ln.strip() for ln in (text or "").splitlines()
+             if word.lower() in ln.lower()]
+    return lines[-last:]
+
+
 def carried_host_libs(root):
     """The libraries under `root` that should be the host's, relative to
     it (packaging/LightEater.spec says why)."""
@@ -215,6 +222,7 @@ class Check:
         self.env.pop("LIGHTEATER_SESSION", None)
         self.rows = []
         self.session = None
+        self.explain = []       # subjects of failed session checks
 
     def note(self, name, ok, detail=""):
         self.rows.append({"check": name, "ok": bool(ok), "detail": str(detail)})
@@ -448,12 +456,14 @@ class Check:
         time.sleep(2.0)
         code2, st = self.verb("status")
         fetched = os.path.isdir(os.path.join(self.home, "models"))
-        self.note("Hands starts in the app",
-                  code == 0 and ok and hands.get("ready")
-                  and st.get("hands", {}).get("on") and not fetched,
-                  "ready %s, on %s, fps %s%s" % (
-                      hands.get("ready"), st.get("hands", {}).get("on"),
-                      st.get("fps"), ", downloaded a model" if fetched else ""))
+        started = self.note("Hands starts in the app",
+                            code == 0 and ok and hands.get("ready")
+                            and st.get("hands", {}).get("on") and not fetched,
+                            "ready %s, on %s, fps %s%s" % (
+                                hands.get("ready"), st.get("hands", {}).get("on"),
+                                st.get("fps"), ", downloaded a model" if fetched else ""))
+        if not started:
+            self.explain.append("hands")
         self.verb("set", "global.hands", "false", "--as", "human",
                   person=True)
         self.verb("handback", person=True)
@@ -468,6 +478,11 @@ class Check:
             rc = None
         self.note("stop ends the session", code == 0 and rc == 0,
                   "exit %s" % rc)
+        if rc is not None and self.explain:
+            said = self.session.stdout.read()
+            for word in self.explain:
+                for line in said_about(said, word):
+                    print("      the session said: %s" % line)
         self.kill()
 
     def kill(self):

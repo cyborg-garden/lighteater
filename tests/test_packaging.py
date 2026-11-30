@@ -359,6 +359,23 @@ def test_linux_build_leaves_the_cpp_runtime_to_the_host():
     assert spec.index("a.binaries = [") < spec.index("coll = COLLECT(")
 
 
+def test_a_failed_check_shows_what_the_session_said_about_it():
+    """A session check that fails names its subject; when the session ends,
+    its own lines about that subject are printed under the table (Hands
+    once failed on CI with only "on False" to go on)."""
+    check_app = _load("check_app")
+    said = ("ready\nhands unavailable: hands need the system library "
+            "libGLESv2.so.2 (sudo apt install libgles2 on Debian and Ubuntu)\n"
+            "frame 30\nHANDS ON\n")
+    assert check_app.said_about(said, "hands") == [
+        "hands unavailable: hands need the system library libGLESv2.so.2 "
+        "(sudo apt install libgles2 on Debian and Ubuntu)", "HANDS ON"]
+    assert check_app.said_about(said, "matte") == []
+    many = "".join("hands %d\n" % i for i in range(50))
+    assert check_app.said_about(many, "hands") == [
+        "hands %d" % i for i in range(30, 50)]
+
+
 def test_check_app_finds_a_carried_cpp_runtime(tmp_path):
     check_app = _load("check_app")
     lib = tmp_path / "_internal"
