@@ -139,7 +139,8 @@ class MediaPipeDetector:
         if not os.path.isfile(path):
             raise HandsUnavailable(no_model())
         try:
-            import mediapipe as mp
+            from . import mp_import
+            mp = mp_import.load()
             from mediapipe.tasks import python
             from mediapipe.tasks.python import vision
         except ImportError as e:

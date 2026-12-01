@@ -55,15 +55,13 @@ def person_model_path():
 
 def person_ready():
     """True when the person matte can be built with no download: mediapipe
-    imports and the model is already on disk. A mode that would like the
-    person matte by default asks this first, so starting it never fetches."""
+    is installed and the model is already on disk. A mode that would like the
+    person matte by default asks this first, so starting it never fetches.
+    Imports nothing: modes ask it while the render loop runs."""
     if not os.path.exists(person_model_path()):
         return False
-    try:
-        import mediapipe  # noqa: F401
-        return True
-    except Exception:                                   # noqa: BLE001
-        return False
+    from . import mp_import
+    return mp_import.available()
 
 
 def _norm(a: np.ndarray) -> np.ndarray:
@@ -130,7 +128,8 @@ class PersonMatte:
 
     def __init__(self, model_path: str = None):
         model_path = ensure_person_model(model_path)
-        import mediapipe as mp
+        from . import mp_import
+        mp = mp_import.load()
         from mediapipe.tasks import python
         from mediapipe.tasks.python import vision
         self._mp = mp
