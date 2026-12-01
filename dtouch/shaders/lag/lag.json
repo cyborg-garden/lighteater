@@ -105,7 +105,8 @@
   "sameHi": 0.09,
   "sameLo": 0.03,
   "sliceEdge": 0.2,
-  "smoothGain": 8.0
+  "smoothGain": 8.0,
+  "soundFloor": 0.3
  },
  "looks": {
   "late self": {
