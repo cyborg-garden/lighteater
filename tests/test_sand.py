@@ -1287,3 +1287,20 @@ def test_a_hard_kick_turns_the_figure_over_for_a_moment():
     # past kick_lift 1 the lines push the sand away instead of gathering it
     assert S.SAND["kick_lift"] > 1.0
     assert np.corrcoef(calm.ravel(), f.V.ravel())[0, 1] < -0.5
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_a_driving_beat_never_flashes(paper):
+    """Hard hits twice a second over a quiet bed: the sand bursts off its
+    lines on every beat, and mean luma still moves under 0.1 a frame."""
+    m = _mode(sd_paper=paper)
+    m.paper_on, m.paper_amt = paper, 1.0 if paper else 0.0
+
+    def beat(i):
+        hit = i % 15 < 3
+        return {"amp": 0.95 if hit else 0.25, "bass": 0.9 if hit else 0.2, "mid": 0.4, "treble": 0.3}
+    frames = _run(m, 180, lambda i: _dot_frame(i, True), audio=beat)
+    lums = [_lum(f) for f in frames]
+    assert max(abs(b - a) for a, b in zip(lums, lums[1:])) < 0.1
+    # the beats really move the picture
+    assert _mad(frames[-15], frames[-12]) > FLOOR
