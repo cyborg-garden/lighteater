@@ -71,7 +71,7 @@ DASH_ROWS = 30                # a bleed streak is the picture's height / this
 # (bleed_offset) steps by a near-golden share of 256, so each block's turns
 # come round evenly: a moving block rebuilds about every 1 / this frames
 # and never waits much past twice that.
-SOFT_BLEED = 0.04
+SOFT_BLEED = 0.06
 SOFT_CELL = 4                 # a soft tear frays in cells of a block / this
 # smooth_drags adds this many blocks' worth of drag before its floor
 # division, so the division only ever sees a positive number; a drag is
@@ -80,8 +80,8 @@ SMOOTH_BIAS = 1 << 14
 MELT = (0.2, 3.0)             # how far motion drags, times the flow
 HOLD = (0.3, 6.0)             # seconds still before blocks return
 DEFAULT_MELT = 2.0
-DEFAULT_HOLD = 1.5
-SPREAD_S = 1.2                # each block waits up to this much longer
+DEFAULT_HOLD = 0.8
+SPREAD_S = 0.6                # each block waits up to this much longer
 TICK_HZ = 30                  # the stillness timer counts these
 TIMER_MAX = 255               # ticks: the timer saturates here (8.5 s)
 # A frame whose brightness jumps (the flow's fitted gain off 1 by more than
