@@ -38,8 +38,9 @@ Both are written by `python -m dtouch.sand_looks`. Never edit them by hand:
 ## sand_fixtures.json
 
 Scalar rules (`substeps_for`, `canvas_size`, `pebble_amount`, `ink_top`,
-`centroid`, `ladder_pos`), runs of the stateful ones (`PitchRange`,
-`Ladder`, `FigureFade`, `paper_step`), small figures on both plates and the
+`centroid`, `ladder_pos`, `sound_drive`, `sound_ring`, `paper_grain`), runs
+of the stateful ones (`PitchRange`, `Ladder`, `FigureFade`, `paper_step`,
+`Kick`), small figures on both plates and the
 landing density, a four-substep flux run (`flux_faces`, `flux_apply`) and
 `motion_drive`, on fields the docstrings of `flux_inputs` and
 `drive_fields` in `dtouch/sand_looks.py` describe. Arrays are row-major,

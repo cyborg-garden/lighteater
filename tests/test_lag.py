@@ -782,3 +782,15 @@ def test_every_program_compiles_under_330_core():
             ctx.program(vertex_shader=vs, fragment_shader=fs).release()
     finally:
         ctx.release()
+
+
+def test_with_sound_on_the_music_sets_how_late_you_arrive():
+    """The owner, 2026-12-01: sound did nothing visible in Afterself. With
+    Sound react on, a quiet stretch brings you nearly live and full bass
+    trails you furthest; without sound the look's depth holds."""
+    from dtouch.lag import LAG, bass_depth
+    assert bass_depth(1.0, 0.0, False) == 1.0
+    assert bass_depth(1.0, 1.0, False) == 1.0
+    assert bass_depth(1.0, 0.0, True) == LAG["soundFloor"] < 0.5
+    assert bass_depth(1.0, 1.0, True) == 1.0 + LAG["bassGain"]
+    assert bass_depth(1.4, 1.0, True) == LAG["depthMax"]

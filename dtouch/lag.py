@@ -99,8 +99,12 @@ LAG = {
     "prismSlew": 0.006,
     # an open palm (Hands on) asks for the full depth inside this many spans
     "handRadius": 1.2,
-    # bass nudges depth up by this share at full level and sens 1
+    # with Sound react on the music sets how late you arrive: the depth
+    # runs from `soundFloor` of the look's in a quiet stretch to (1 +
+    # bassGain) of it at full bass (sens 1), so the trail breathes with
+    # the song. Without sound the look's depth holds
     "bassGain": 0.5,
+    "soundFloor": 0.3,
     "bassTau": 0.25,           # s
     # the live frame shows where D is under one slice, mixed out by D
     "liveBelow": 1.0,
@@ -239,6 +243,17 @@ def step_delay(d, target, prism):
 def smoothstep(lo, hi, x):
     t = min(max((x - lo) / (hi - lo), 0.0), 1.0)
     return t * t * (3.0 - 2.0 * t)
+
+
+def bass_depth(depth, bass, sound):
+    """The depth this frame: the look's, or with sound on (`sound` True)
+    from soundFloor of it in silence to (1 + bassGain) of it at full
+    `bass` (smoothed), held to depthMax."""
+    d = float(depth)
+    if sound:
+        f = LAG["soundFloor"]
+        d *= f + (1.0 - f + LAG["bassGain"]) * max(float(bass), 0.0)
+    return min(d, LAG["depthMax"])
 
 
 def ema(current, target, dt, tau):

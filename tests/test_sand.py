@@ -1215,3 +1215,92 @@ def test_a_frame_of_gravel_within_budget(perf_reference, grain):
     # the same wider margin as the fine render, for the same reason
     assert_within(best_ms(render), GRAVEL_RENDER_RATIO, perf_reference,
                   "sand render 1080p, grain %g" % grain, margin=3.0)
+
+
+# ----- sound leads the plate (the owner, 2026-12-01: "sound should be the
+# defining feature of the sand one") -------------------------------------
+
+def test_with_sound_on_the_sound_not_the_dance_drives_the_plate():
+    motion = np.array([[1.0, 0.2]], np.float32)
+    assert np.allclose(S.sound_drive(motion, None), motion)
+    got = S.sound_drive(motion, 0.1)
+    assert np.allclose(got, [[S.SAND["sound_motion"], 0.1]])
+    assert np.allclose(S.sound_drive(motion, 0.9), [[0.9, 0.9]])
+
+
+def test_loud_sound_outweighs_the_body():
+    assert S.sound_ring(0.6, 0.0) == pytest.approx(0.6)
+    assert S.sound_ring(0.6, 1.0) == pytest.approx(0.6 + 0.4 * S.SAND["sound_ring"])
+    assert S.sound_ring(0.6, 0.5) < S.sound_ring(0.6, 1.0)
+
+
+def test_a_beat_kicks_and_steady_sound_does_not():
+    k = S.Kick()
+    steady = [k.step(0.5, DT) for _ in range(90)]
+    assert steady[-1] < 0.01, steady[-1]
+    hit = k.step(0.95, DT)
+    assert hit > 0.99, hit
+    after = [k.step(0.95, DT) for _ in range(int(0.6 / DT))]
+    assert after[-1] < 0.15, after[-1]
+    assert all(b <= a + 1e-9 for a, b in zip(after, after[1:]))
+    quiet = S.Kick()
+    assert max(quiet.step(0.0, DT) for _ in range(30)) == 0.0
+
+
+def test_a_kick_shakes_the_figure_loose_and_sets_grains_dancing():
+    def run(kick):
+        f = S.SandField(grid=(160, 90))
+        for _ in range(60):
+            f.step(DT, drive=1.0, ring=1.0)
+        before = f.d.std()
+        f.step(DT, drive=1.0, ring=1.0, kick=kick)
+        return before, f.d.std(), float(f.shake.min())
+    b0, a0, s0 = run(0.0)
+    b1, a1, s1 = run(1.0)
+    assert b0 == pytest.approx(b1)
+    assert a1 < a0 - 0.02 * b0, (a0, a1)
+    assert s1 >= S.SAND["kick_dance"] - 1e-6 and s0 < s1
+
+
+def test_with_sound_on_a_beat_reaches_the_sand_in_the_mode():
+    room = np.full((234, 416, 3), 90, np.uint8)
+    m = _mode()
+    _run(m, 60, lambda i: room, audio={"amp": 0.2, "bass": 0.2, "mid": 0.2, "treble": 0.2})
+    _run(m, 1, lambda i: room, audio={"amp": 0.95, "bass": 0.9, "mid": 0.5, "treble": 0.3})
+    assert m.kick.k > 0.9
+    _run(m, 1, lambda i: room, audio=None)
+    assert m.kick.k == 0.0
+
+
+def test_on_paper_the_grains_are_big_enough_to_read():
+    assert S.paper_grain(1.0, 0.0) == 1.0
+    assert S.paper_grain(1.0, 1.0) == S.SAND["paper_grain"] > 1.0
+    assert S.paper_grain(1.0, 0.5) == pytest.approx(1.0 + 0.5 * (S.SAND["paper_grain"] - 1.0))
+    assert S.paper_grain(3.0, 1.0) == 3.0
+
+
+def test_a_hard_kick_turns_the_figure_over_for_a_moment():
+    f = S.SandField(grid=(160, 90))
+    f.step(DT, drive=1.0, ring=1.0)
+    calm = f.V.copy()
+    f.step(DT, drive=1.0, ring=1.0, kick=1.0)
+    # past kick_lift 1 the lines push the sand away instead of gathering it
+    assert S.SAND["kick_lift"] > 1.0
+    assert np.corrcoef(calm.ravel(), f.V.ravel())[0, 1] < -0.5
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_a_driving_beat_never_flashes(paper):
+    """Hard hits twice a second over a quiet bed: the sand bursts off its
+    lines on every beat, and mean luma still moves under 0.1 a frame."""
+    m = _mode(sd_paper=paper)
+    m.paper_on, m.paper_amt = paper, 1.0 if paper else 0.0
+
+    def beat(i):
+        hit = i % 15 < 3
+        return {"amp": 0.95 if hit else 0.25, "bass": 0.9 if hit else 0.2, "mid": 0.4, "treble": 0.3}
+    frames = _run(m, 180, lambda i: _dot_frame(i, True), audio=beat)
+    lums = [_lum(f) for f in frames]
+    assert max(abs(b - a) for a, b in zip(lums, lums[1:])) < 0.1
+    # the beats really move the picture
+    assert _mad(frames[-15], frames[-12]) > FLOOR

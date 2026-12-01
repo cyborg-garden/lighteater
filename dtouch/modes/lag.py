@@ -40,7 +40,7 @@ import numpy as np
 
 from .. import hands as _hands
 from ..hud import AMBER
-from ..lag import LAG, LAYERS, SHAPES, ema, step_prism
+from ..lag import LAG, LAYERS, SHAPES, bass_depth, ema, step_prism
 from ..overlay_ui import RES_OPTIONS
 from ..panelspec import Cycle, PresetList, Section, Slider, Toggle
 
@@ -237,7 +237,7 @@ class LagMode:
         if audio_levels is not None:
             bass = float(audio_levels.get("bass", 0.0)) * float(self._ui("sens", 1.0))
         self.bass = ema(self.bass, bass, dt, LAG["bassTau"])
-        depth = min(self.depth() * (1.0 + LAG["bassGain"] * self.bass), LAG["depthMax"])
+        depth = bass_depth(self.depth(), self.bass, audio_levels is not None)
         return dict(res=tuple(self.host.res), depth=depth, prism=self.prism,
                     shape=self.shape(), flip=self.flip(),
                     hands=_hands.of(self.host), seed=float(self.frames),

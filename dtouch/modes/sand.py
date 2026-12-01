@@ -162,6 +162,7 @@ class SandMode:
         self.steady = None            # the steadied person matte
         self.ladder = S.Ladder()      # which figure, with memory
         self.pitch = S.PitchRange()   # the music's pitch, against its range
+        self.kick = S.Kick()          # the beats, from the loudness alone
         self.tick = 0                 # frames drawn: the dancing grains' clock
 
     # ----- lifecycle -----
@@ -409,11 +410,19 @@ class SandMode:
 
         self.level, drive = S.motion_drive(f.energy, m)
         snd = self._sound(audio_levels, dt)
+        ring = float(self._ui("sd_ring", self.DEFAULTS["ring"]))
+        kick = 0.0
         if snd is not None:
+            # with sound on, the sound draws the figure: it drives the
+            # plate, outweighs the body as it gets louder, and its beats
+            # kick the sand
             sdrive, pitch, amp = snd
-            drive = np.maximum(drive, np.float32(sdrive))
+            drive = S.sound_drive(drive, sdrive)
+            ring = S.sound_ring(ring, amp)
+            kick = self.kick.step(amp, dt)
             pos = S.ladder_pos(self.level, pitch)
         else:
+            self.kick = S.Kick()
             pos = S.ladder_pos(self.level)
         pair = S.PAIRS[self.ladder.step(pos, dt)]
 
@@ -423,10 +432,9 @@ class SandMode:
         if hs.L.on or hs.R.on:
             hv = S.hand_field(hs, gw, gh)
 
-        ring = float(self._ui("sd_ring", self.DEFAULTS["ring"]))
         self.sand.step(dt, energy=f.energy, charge=f.charge, flow=f.flow,
                        drive=drive, pair=pair, ring=ring, plate=self.plate(),
-                       hands_v=hv, matte=m,
+                       hands_v=hv, matte=m, kick=kick,
                        luma=cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
                        * np.float32(1.0 / 255.0))
 
