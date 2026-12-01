@@ -166,7 +166,25 @@ SAND = {
     "pitch_memory": 10.0,
     "pitch_span": 0.08,
     "pitch_gate": 0.05,
-    "pitch_share": 0.6,
+    "pitch_share": 0.7,
+    # with sound on, the sound is the plate's drive: the performer's motion
+    # rings it at only `sound_motion` of its own strength, so the music,
+    # not the dance, draws the figure, and a quiet stretch lets it settle.
+    # The louder the sound the more the plate outweighs the body's basin:
+    # the ring rises toward 1 by `sound_ring` of the loudness
+    "sound_motion": 0.3,
+    "sound_ring": 0.8,
+    # a beat kicks the sand: a jump in loudness over its own easing (over
+    # `kick_slow` s) of `kick_rise` is a full kick, which dies over
+    # `kick_decay` s. A kick shakes the sand loose everywhere
+    # (`kick_settle` of diffusion a face, a substep) and sets `kick_dance`
+    # of the grains jumping, so the figure blurs on the beat and draws
+    # itself again between them
+    "kick_slow": 0.15,
+    "kick_rise": 0.25,
+    "kick_decay": 0.25,
+    "kick_settle": 0.2,
+    "kick_dance": 0.3,
     # the landing: the sand starts already gathered on PAIRS[LANDING]'s nodal
     # lines (the plate not ringing), so an empty room shows a quiet figure.
     # The lines' width (in plate amplitude) and the sand left between them
@@ -208,7 +226,12 @@ SAND = {
     "rake": 2.4,
     "light": (-0.6, -0.8),
     "rake_soft": 1.2,
-    # paper: a flip fades over `paper_fade` s, at most once per `paper_gap`
+    # paper: a flip fades over `paper_fade` s, at most once per `paper_gap`.
+    # dark grains on light paper read fainter than light ones on black, so
+    # on paper a grain is at least `paper_grain` output pixels across
+    # (faded in with the paper): the same share of the page is sand, in
+    # dots big enough to read
+    "paper_grain": 1.5,
     "paper_fade": 0.3,
     "paper_gap": 0.5,
     # hands: a pinch well and an open-palm hill (depth, radius in heights)
@@ -495,6 +518,43 @@ def ladder_pos(energy, pitch=None, share=SAND["pitch_share"]):
         return e
     p = float(np.clip(pitch, 0.0, 1.0))
     return float(np.clip(share * p + (1.0 - share) * e, 0.0, 1.0))
+
+
+def sound_drive(motion, sound, share=SAND["sound_motion"]):
+    """The plate's drive with sound on: the sound's drive (0..1), or the
+    motion's (a number or a map) at `share` of its strength, whichever is
+    more. Without sound (None) the motion drives it alone."""
+    m = np.asarray(motion, np.float32)
+    if sound is None:
+        return m
+    return np.maximum(m * np.float32(share), np.float32(sound))
+
+
+def sound_ring(ring, amp, k=SAND["sound_ring"]):
+    """The plate's pull against the body's while the sound is `amp` loud
+    (0..1): `ring` in silence, rising toward 1 by `k` of the loudness."""
+    r = float(np.clip(ring, 0.0, 1.0))
+    a = float(np.clip(amp, 0.0, 1.0))
+    return r + (1.0 - r) * k * a
+
+
+class Kick:
+    """A beat from the loudness alone: how far it jumps over its own
+    easing, as a share of SAND["kick_rise"], held while it decays over
+    SAND["kick_decay"]. 0 in steady sound or silence, 1 on a hard hit."""
+
+    def __init__(self):
+        self.slow = 0.0
+        self.k = 0.0
+
+    def step(self, amp, dt):
+        a = float(np.clip(amp, 0.0, 1.0))
+        dt = max(float(dt), 0.0)
+        ts, td = SAND["kick_slow"], SAND["kick_decay"]
+        hit = float(np.clip((a - self.slow) / SAND["kick_rise"], 0.0, 1.0))
+        self.slow += (a - self.slow) * (1.0 - math.exp(-dt / ts) if ts > 0 else 1.0)
+        self.k = max(self.k * (math.exp(-dt / td) if td > 0 else 0.0), hit)
+        return self.k
 
 
 def pick_pair(energy, pitch=None):
@@ -864,7 +924,7 @@ class SandField:
 
     def step(self, dt, energy=None, charge=None, flow=None, drive=0.0,
              pair=None, ring=0.6, plate=None, hands_v=None, matte=None,
-             luma=None):
+             luma=None, kick=0.0):
         """Advance one frame.
 
         energy, charge: the flow unit's fields (any size, 0..1) or None.
@@ -888,8 +948,11 @@ class SandField:
         body the edges of a held copy of it (SAND["portrait_band"]) are
         shallow grooves, so the sand inside draws the body's own features
         (a face, the folds of a sleeve) and sensor noise does not redraw
-        them."""
+        them.
+        kick: a beat (Kick, 0..1): shakes the sand loose everywhere and
+        sets grains dancing, so the figure blurs on the beat."""
         dt = max(float(dt), 0.0)
+        kick = float(np.clip(kick, 0.0, 1.0))
         w, h = self.w, self.h
         up, down = SAND["drive_tau"], SAND["release_tau"]
         ku = np.float32(1.0 - math.exp(-dt / up) if up > 0 else 1.0)
@@ -942,6 +1005,8 @@ class SandField:
                                        - np.float32(SAND["calm_inside"]) * calm)
         plate = figure_now * self.drive
         self.shake = np.broadcast_to(plate, (h, w)).astype(np.float32)
+        if kick > 0.0:
+            self.shake = np.maximum(self.shake, np.float32(kick * SAND["kick_dance"]))
         V = (np.float32(ring) * plate
              + np.float32((1.0 - ring) * SAND["body_depth"])
              * (np.float32(1.0) - reach))
@@ -984,6 +1049,8 @@ class SandField:
                 + np.float32(SAND["plate_settle"] * ring) * ringing)
         if energy is not None:
             diff += np.float32(SAND["shake"]) * e
+        if kick > 0.0:
+            diff = diff + np.float32(SAND["kick_settle"] * kick)
         faces = flux_faces(self.V, ux, uy, diff * k, gain=SAND["gain"] * k)
         d = flux_apply(self.d, faces)
         for _ in range(n - 1):
@@ -1260,6 +1327,14 @@ def pebble_mean(res, canvas, amount, paper=False):
     return _PEBBLE_MEANS[key]
 
 
+def paper_grain(grain, paper, least=SAND["paper_grain"]):
+    """The grain size render() draws: `grain`, but on paper (0..1) at least
+    1 + (least - 1) x paper output pixels, so dark grains on light paper
+    are big enough to read."""
+    p = float(np.clip(paper, 0.0, 1.0))
+    return max(float(grain), 1.0 + (float(least) - 1.0) * p)
+
+
 def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
            paper=0.0, paper_ink=(22, 20, 24), paper_ground=(236, 230, 214),
            rake=SAND["rake"], fill=SAND["fill"], dance=None, tick=0):
@@ -1282,6 +1357,7 @@ def render(d, res, grain=1.0, ink=(236, 232, 222), ground=(6, 6, 8),
     somewhere new each frame. The density does not change, so neither does
     the brightness; on a still plate the grains are static."""
     w, h = int(res[0]), int(res[1])
+    grain = paper_grain(grain, paper)
     cw, ch = canvas_size(res, grain)
     # the light's slope per BASE_H row, so the relief reads the same at any grid
     s = d.shape[0] / float(BASE_H)

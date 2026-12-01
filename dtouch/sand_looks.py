@@ -188,6 +188,8 @@ LADDER_RUN = ([(0.0, 1 / 30)] * 20 + [(1.0, 1 / 30)] * 30 + [(0.43, 1 / 30)] * 3
 FADE_RUN = ([((2, 5), 1 / 30)] * 10 + [((1, 2), 1 / 30)] * 80 + [((3, 8), 0.1)] * 30
             + [((3, 8), 1 / 30)] * 10)
 PAPER_RUN = [(True, 1 / 30)] * 6 + [(False, 0.05)] * 4 + [(True, 0.5)] * 2
+KICK_RUN = ([(0.2, 1 / 30)] * 20 + [(0.9, 1 / 30)] * 10 + [(0.9, 0.1)] * 5
+            + [(0.3, 1 / 30)] * 10 + [(0.8, 1 / 30)] * 3 + [(0.0, 0.25)] * 4)
 
 
 def _runs():
@@ -200,6 +202,8 @@ def _runs():
     for pair, dt in FADE_RUN:
         cur, nxt, t = fade.step(pair, dt)
         fades.append([list(cur), list(nxt), t])
+    kick = S.Kick()
+    kicks = [kick.step(a, dt) for a, dt in KICK_RUN]
     amt, papers = 0.0, []
     for on, dt in PAPER_RUN:
         amt = S.paper_step(amt, on, dt)
@@ -209,6 +213,7 @@ def _runs():
         "ladder": {"in": [list(f) for f in LADDER_RUN], "rung": ladder},
         "fade": {"in": [[list(pr), dt] for pr, dt in FADE_RUN], "out": fades},
         "paper": {"in": [list(f) for f in PAPER_RUN], "amount": papers},
+        "kick": {"in": [list(f) for f in KICK_RUN], "kick": kicks},
     }
 
 
@@ -239,6 +244,10 @@ def _fixtures():
                      ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (0.2, 0.5, 0.3), (0.9, 0.1, 0.4))],
         "ladderPos": [[e, p, S.ladder_pos(e, p)] for e in (0.0, 0.3, 1.0, 1.4)
                       for p in (None, 0.0, 0.5, 1.0)],
+        "soundDrive": [[mo, sd, float(S.sound_drive(mo, sd))] for mo in (0.0, 0.4, 1.0)
+                       for sd in (None, 0.0, 0.2, 0.9)],
+        "soundRing": [[r, a, S.sound_ring(r, a)] for r in (0.0, 0.6, 1.0) for a in (0.0, 0.5, 1.0)],
+        "paperGrain": [[g, p, S.paper_grain(g, p)] for g in (1.0, 1.2, 3.0) for p in (0.0, 0.5, 1.0)],
         "runs": _runs(),
         "figures": _figures(),
         "flux": _flux(),
