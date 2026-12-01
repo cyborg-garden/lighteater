@@ -101,7 +101,11 @@ if WITH_PERSON:
     mp_datas, mp_binaries, mp_hidden = collect_all("mediapipe")
     datas += mp_datas
     binaries += mp_binaries
-    hiddenimports += mp_hidden
+    hiddenimports += [m for m in mp_hidden if not m.startswith("matplotlib")]
+    # matplotlib is only for mediapipe's plotting helpers, which LightEater
+    # never calls; dtouch.mp_import imports mediapipe without it, and
+    # leaving it out skips its font scan on every launch
+    excludes += ["matplotlib"]
     for candidate in (os.path.join(BUILD, "models", MODEL),
                       os.path.join(ROOT, "dtouch", "assets", MODEL)):
         if os.path.isfile(candidate):
