@@ -1277,3 +1277,13 @@ def test_on_paper_the_grains_are_big_enough_to_read():
     assert S.paper_grain(1.0, 1.0) == S.SAND["paper_grain"] > 1.0
     assert S.paper_grain(1.0, 0.5) == pytest.approx(1.0 + 0.5 * (S.SAND["paper_grain"] - 1.0))
     assert S.paper_grain(3.0, 1.0) == 3.0
+
+
+def test_a_hard_kick_turns_the_figure_over_for_a_moment():
+    f = S.SandField(grid=(160, 90))
+    f.step(DT, drive=1.0, ring=1.0)
+    calm = f.V.copy()
+    f.step(DT, drive=1.0, ring=1.0, kick=1.0)
+    # past kick_lift 1 the lines push the sand away instead of gathering it
+    assert S.SAND["kick_lift"] > 1.0
+    assert np.corrcoef(calm.ravel(), f.V.ravel())[0, 1] < -0.5

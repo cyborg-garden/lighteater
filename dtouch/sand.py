@@ -176,15 +176,17 @@ SAND = {
     "sound_ring": 0.8,
     # a beat kicks the sand: a jump in loudness over its own easing (over
     # `kick_slow` s) of `kick_rise` is a full kick, which dies over
-    # `kick_decay` s. A kick shakes the sand loose everywhere
-    # (`kick_settle` of diffusion a face, a substep) and sets `kick_dance`
-    # of the grains jumping, so the figure blurs on the beat and draws
-    # itself again between them
+    # `kick_decay` s. A kick throws the sand off the lines: the figure's
+    # pull turns over by `kick_lift` of the kick (past 1 the lines push sand
+    # away), it shakes loose everywhere (`kick_settle` of diffusion a face,
+    # a substep) and `kick_dance` of the grains jump, so the figure bursts
+    # on the beat and draws itself again between them
     "kick_slow": 0.15,
     "kick_rise": 0.25,
     "kick_decay": 0.25,
     "kick_settle": 0.2,
     "kick_dance": 0.3,
+    "kick_lift": 1.5,
     # the landing: the sand starts already gathered on PAIRS[LANDING]'s nodal
     # lines (the plate not ringing), so an empty room shows a quiet figure.
     # The lines' width (in plate amplitude) and the sand left between them
@@ -1007,7 +1009,8 @@ class SandField:
         self.shake = np.broadcast_to(plate, (h, w)).astype(np.float32)
         if kick > 0.0:
             self.shake = np.maximum(self.shake, np.float32(kick * SAND["kick_dance"]))
-        V = (np.float32(ring) * plate
+        lift = np.float32(1.0 - SAND["kick_lift"] * kick)
+        V = (np.float32(ring) * plate * lift
              + np.float32((1.0 - ring) * SAND["body_depth"])
              * (np.float32(1.0) - reach))
         if luma is not None:
